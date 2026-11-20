@@ -185,7 +185,8 @@ impl<'a> Checker<'a> {
                 let root = self.input.clone();
                 let (t, mm, mn) = self.walk_path(&root, &p, at)?;
                 if let Ty::Opaque { reason } = &t {
-                    self.warn("TYPE_OPAQUE", at, format!("field has unsupported type: {reason}"));
+                    let m = format!("field has an unsupported type and cannot be used in a mapping: {reason}");
+                    return self.err("TYPE_OPAQUE", at, m);
                 }
                 Some(n(Op::Field { path: p }, t, mm, mn, at, vec![]))
             }

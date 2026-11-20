@@ -1,0 +1,11 @@
+[package]
+name = "contractlens-verify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obligation generator, SMT-LIB encoder, isolated solver supervisor, witness validation, empirical fallback and composition"
+
+[dependencies]
+contractlens-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }

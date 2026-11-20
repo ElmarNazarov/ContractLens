@@ -1,0 +1,143 @@
+//! Deterministic, boundary-biased value generator for empirical fallback testing (CL-FR-21).
+//! Generated values are filtered through the domain guard, so every sample is a legal input.
+use crate::witness::{date_for, ts_for};
+use contractlens_core::decimal::{pow10, I64_MAX, I64_MIN};
+use contractlens_core::schema::{pattern_matches, Ty};
+use contractlens_core::value::{check_value, Value};
+use std::collections::BTreeMap;
+
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: u64) -> Self {
+        Rng(seed ^ 0x9E37_79B9_7F4A_7C15)
+    }
+    pub fn next(&mut self) -> u64 {
+        // xorshift64*
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    pub fn below(&mut self, n: u64) -> u64 {
+        if n == 0 { 0 } else { self.next() % n }
+    }
+    pub fn chance(&mut self, pct: u64) -> bool {
+        self.below(100) < pct
+    }
+    fn range(&mut self, lo: i128, hi: i128) -> i128 {
+        if hi <= lo {
+            return lo;
+        }
+        let span = (hi - lo) as u128;
+        let r = ((self.next() as u128) << 64 | self.next() as u128) % (span + 1);
+        lo + r as i128
+    }
+}
+
+pub struct Gen<'a> {
+    pub rng: Rng,
+    /// String literals of the mapping (enum cases, comparison constants): sampled preferentially.
+    pub literals: &'a [String],
+}
+
+impl<'a> Gen<'a> {
+    fn int_in(&mut self, lo: i128, hi: i128) -> i128 {
+        let picks = [lo, hi, 0, 1, -1, lo.saturating_add(1), hi.saturating_sub(1)];
+        if self.rng.chance(45) {
+            let c = picks[self.rng.below(picks.len() as u64) as usize];
+            if (lo..=hi).contains(&c) {
+                return c;
+            }
+        }
+        if self.rng.chance(50) {
+            // small magnitudes are where rounding/collision effects show
+            let s = self.rng.range(-1000, 1000);
+            if (lo..=hi).contains(&s) {
+                return s;
+            }
+        }
+        self.rng.range(lo, hi)
+    }
+
+    fn string(&mut self, min: u32, max: Option<u32>, pattern: Option<&String>) -> String {
+        let max = max.unwrap_or(min.max(12)).min(64);
+        for _ in 0..20 {
+            let s = if !self.literals.is_empty() && self.rng.chance(40) {
+                self.literals[self.rng.below(self.literals.len() as u64) as usize].clone()
+            } else {
+                let len = self.rng.range(min as i128, max.max(min) as i128) as usize;
+                let alpha: &[u8] = match self.rng.below(4) {
+                    0 => b"0123456789",
+                    1 => b"ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                    2 => b"abcdefghijklmnopqrstuvwxyz",
+                    _ => b"abcXYZ019 -_.",
+                };
+                (0..len).map(|_| alpha[self.rng.below(alpha.len() as u64) as usize] as char).collect()
+            };
+            if pattern.is_none_or(|p| pattern_matches(p, &s).unwrap_or(false)) {
+                return s;
+            }
+        }
+        String::new()
+    }
+
+    pub fn value(&mut self, ty: &Ty, depth: u32) -> Value {
+        match ty {
+            Ty::Bool => Value::Bool(self.rng.chance(50)),
+            Ty::Int { min, max } => Value::Int(self.int_in(min.map(|x| x as i128).unwrap_or(I64_MIN), max.map(|x| x as i128).unwrap_or(I64_MAX))),
+            t @ Ty::Decimal { scale, max_fraction_digits, .. } => {
+                let (lo, hi) = t.decimal_unit_bounds().unwrap_or((I64_MIN, I64_MAX));
+                let mut u = self.int_in(lo, hi);
+                if let Some(fd) = max_fraction_digits {
+                    if fd < scale {
+                        let q = pow10(scale - fd).unwrap_or(1);
+                        u = u.div_euclid(q) * q;
+                    }
+                }
+                Value::Dec { units: u, scale: *scale }
+            }
+            Ty::Enum { values } => Value::Str(values[self.rng.below(values.len() as u64) as usize].clone()),
+            Ty::String { min_len, max_len, pattern, .. } => Value::Str(self.string(*min_len, *max_len, pattern.as_ref())),
+            Ty::Identifier { max_len, pattern, .. } => Value::Str(self.string(1, *max_len, pattern.as_ref())),
+            Ty::Date => Value::Str(date_for(self.rng.below(40_000) as u128)),
+            Ty::Timestamp => Value::Str(ts_for(self.rng.below(3_000_000_000) as u128)),
+            Ty::Record { fields, .. } => {
+                let mut m = BTreeMap::new();
+                for f in fields {
+                    if matches!(f.ty, Ty::Opaque { .. }) {
+                        continue;
+                    }
+                    if !f.required && self.rng.chance(15) {
+                        continue;
+                    }
+                    if f.nullable && self.rng.chance(15) {
+                        m.insert(f.name.clone(), Value::Null);
+                        continue;
+                    }
+                    m.insert(f.name.clone(), self.value(&f.ty, depth + 1));
+                }
+                Value::Rec(m)
+            }
+            Ty::Vector { item, min_len, max_len, .. } => {
+                let hi = max_len.unwrap_or(min_len + 4).min(min_len + 6);
+                let n = self.rng.range(*min_len as i128, hi as i128) as usize;
+                Value::List((0..n).map(|_| self.value(item, depth + 1)).collect())
+            }
+            _ => Value::Null,
+        }
+    }
+
+    /// A legal input of `ty`, or None if none was found within the attempt budget.
+    pub fn sample(&mut self, ty: &Ty) -> Option<Value> {
+        for _ in 0..50 {
+            let v = self.value(ty, 0);
+            if check_value(&v, ty, "").is_ok() {
+                return Some(v);
+            }
+        }
+        None
+    }
+}
