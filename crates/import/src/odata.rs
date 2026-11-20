@@ -1,0 +1,183 @@
+//! OData v3/v4 CSDL `$metadata` subset (CL-FR-06). The document is supplied by the caller
+//! (never fetched). DTDs/entities are rejected. Entity, complex and enum types are modeled;
+//! navigation properties and unknown EDM types are retained as unsupported.
+use crate::ImportOptions;
+use contractlens_core::diag::Diagnostic;
+use contractlens_core::schema::{Field, OpaqueConstraint, SchemaIr, SourceLoc, Ty};
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::Reader;
+use std::collections::BTreeMap;
+
+fn attrs(e: &BytesStart) -> BTreeMap<String, String> {
+    let mut m = BTreeMap::new();
+    for a in e.attributes().flatten() {
+        let k = a.key.local_name().as_ref().to_string();
+        let v = a.value.to_string()
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&");
+        m.insert(k, v);
+    }
+    m
+}
+
+fn edm_type(t: &str, a: &BTreeMap<String, String>, enums: &[String], complex: &[String]) -> Ty {
+    if let Some(inner) = t.strip_prefix("Collection(").and_then(|x| x.strip_suffix(')')) {
+        return Ty::Vector { item: Box::new(edm_type(inner, &BTreeMap::new(), enums, complex)), min_len: 0, max_len: None, unique: false };
+    }
+    let num = |k: &str| a.get(k).and_then(|x| x.parse::<u32>().ok());
+    match t {
+        "Edm.String" => Ty::String { min_len: 0, max_len: num("MaxLength"), pattern: None, format: None },
+        "Edm.Boolean" => Ty::Bool,
+        "Edm.Byte" => Ty::Int { min: Some(0), max: Some(255) },
+        "Edm.SByte" => Ty::Int { min: Some(-128), max: Some(127) },
+        "Edm.Int16" => Ty::Int { min: Some(i16::MIN as i64), max: Some(i16::MAX as i64) },
+        "Edm.Int32" => Ty::Int { min: Some(i32::MIN as i64), max: Some(i32::MAX as i64) },
+        "Edm.Int64" => Ty::int(),
+        "Edm.Decimal" => match (num("Precision"), a.get("Scale").map(|s| s.as_str())) {
+            (Some(p), Some(s)) if p <= 18 && s.parse::<u32>().is_ok() => {
+                Ty::Decimal { precision: p, scale: s.parse().unwrap_or(0), min: None, max: None, max_fraction_digits: None }
+            }
+            (Some(p), None) if p <= 18 => Ty::Decimal { precision: p, scale: 0, min: None, max: None, max_fraction_digits: None },
+            _ => Ty::Opaque { reason: "Edm.Decimal without Precision ≤ 18 and numeric Scale (variable/floating scale)".into() },
+        },
+        "Edm.Double" | "Edm.Single" => Ty::Opaque { reason: format!("{t} is binary floating point") },
+        "Edm.DateTimeOffset" => Ty::Timestamp,
+        "Edm.Date" => Ty::Date,
+        "Edm.DateTime" => Ty::Opaque { reason: "Edm.DateTime (v3) has no offset; culture/time zone unknown".into() },
+        "Edm.Guid" => Ty::Identifier { namespace: "guid".into(), max_len: Some(36), pattern: None },
+        other => {
+            let short = other.rsplit('.').next().unwrap_or(other);
+            if enums.iter().any(|e| e == short) || complex.iter().any(|e| e == short) {
+                Ty::Ref { name: short.to_string() }
+            } else {
+                Ty::Opaque { reason: format!("EDM type {other} not modeled") }
+            }
+        }
+    }
+}
+
+pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Result<SchemaIr, Vec<Diagnostic>> {
+    // Pass 1: collect type names so references resolve regardless of declaration order.
+    let mut enums: Vec<String> = vec![];
+    let mut complex: Vec<String> = vec![];
+    let mut version = String::new();
+    {
+        let mut r = Reader::from_str(text);
+        let mut nodes = 0usize;
+        loop {
+            match r.read_event() {
+                Ok(Event::DocType(_)) => return Err(vec![Diagnostic::error("XML_DTD", "", "DTD declarations are not allowed (entity expansion risk)")]),
+                Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                    nodes += 1;
+                    if nodes > opts.limits.max_nodes {
+                        return Err(vec![Diagnostic::error("LIMIT_NODES", "", "metadata exceeds node limit")]);
+                    }
+                    let a = attrs(&e);
+                    match e.local_name().as_ref() {
+                        "Edmx" => version = a.get("Version").cloned().unwrap_or_default(),
+                        "EnumType" => enums.extend(a.get("Name").cloned()),
+                        "EntityType" | "ComplexType" => complex.extend(a.get("Name").cloned()),
+                        _ => {}
+                    }
+                }
+                Ok(Event::Eof) => break,
+                Err(e) => return Err(vec![Diagnostic::error("XML_SYNTAX", "", e.to_string())]),
+                _ => {}
+            }
+        }
+    }
+    if !(version.starts_with('4') || version.starts_with('1') || version.starts_with('3')) {
+        return Err(vec![Diagnostic::error("ODATA_VERSION", "/Edmx", format!("unsupported or missing edmx Version '{version}'"))]);
+    }
+    let mut s = SchemaIr::new(name, "odata", &version, digest.to_string());
+    let mut r = Reader::from_str(text);
+    let mut cur: Option<(String, Vec<Field>, bool)> = None; // (name, fields, is_entity)
+    let mut cur_enum: Option<(String, Vec<String>)> = None;
+    let mut keys: Vec<String> = vec![];
+    let mut in_key = false;
+    loop {
+        let ev = r.read_event();
+        let (e, empty) = match ev {
+            Ok(Event::Start(e)) => (Some(e), false),
+            Ok(Event::Empty(e)) => (Some(e), true),
+            Ok(Event::End(e)) => {
+                match e.local_name().as_ref() {
+                    "EntityType" | "ComplexType" => {
+                        if let Some((n, mut fields, _)) = cur.take() {
+                            for f in fields.iter_mut() {
+                                if keys.contains(&f.name) {
+                                    f.annotations.identity = true;
+                                    f.nullable = false;
+                                }
+                            }
+                            keys.clear();
+                            s.entities.insert(n, Ty::Record { fields, closed: false });
+                        }
+                    }
+                    "EnumType" => {
+                        if let Some((n, mut v)) = cur_enum.take() {
+                            v.sort();
+                            s.entities.insert(n, Ty::Enum { values: v });
+                        }
+                    }
+                    "Key" => in_key = false,
+                    _ => {}
+                }
+                continue;
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(vec![Diagnostic::error("XML_SYNTAX", "", e.to_string())]),
+            _ => continue,
+        };
+        let Some(e) = e else { continue };
+        let a = attrs(&e);
+        match e.local_name().as_ref() {
+            "EntityType" | "ComplexType" => {
+                if !empty {
+                    cur = Some((a.get("Name").cloned().unwrap_or_default(), vec![], e.local_name().as_ref() == "EntityType"));
+                }
+                if a.get("BaseType").is_some() {
+                    s.unsupported.push(OpaqueConstraint { path: a.get("Name").cloned().unwrap_or_default(), keyword: "BaseType".into(), value: serde_json::Value::String(a["BaseType"].clone()), reason: "type inheritance not modeled".into() });
+                }
+            }
+            "Key" => in_key = true,
+            "PropertyRef" if in_key => keys.extend(a.get("Name").cloned()),
+            "Property" => {
+                if let Some((tn, fields, _)) = cur.as_mut() {
+                    let pname = a.get("Name").cloned().unwrap_or_default();
+                    let ty = edm_type(a.get("Type").map(|s| s.as_str()).unwrap_or(""), &a, &enums, &complex);
+                    let nullable = a.get("Nullable").map(|v| v != "false").unwrap_or(true);
+                    let mut f = Field::new(&pname, ty, !nullable, nullable);
+                    f.source = Some(SourceLoc { pointer: format!("{tn}/{pname}"), line: None });
+                    if a.contains_key("DefaultValue") {
+                        f.default = a.get("DefaultValue").map(|d| serde_json::Value::String(d.clone()));
+                    }
+                    fields.push(f);
+                }
+            }
+            "NavigationProperty" => {
+                let path = format!("{}/{}", cur.as_ref().map(|c| c.0.as_str()).unwrap_or(""), a.get("Name").cloned().unwrap_or_default());
+                s.unsupported.push(OpaqueConstraint { path, keyword: "NavigationProperty".into(), value: serde_json::Value::Null, reason: "navigation properties (relationships) are not part of the payload shape".into() });
+            }
+            "EnumType" if !empty => {
+                cur_enum = Some((a.get("Name").cloned().unwrap_or_default(), vec![]));
+                if a.get("IsFlags").map(|v| v == "true").unwrap_or(false) {
+                    s.unsupported.push(OpaqueConstraint { path: a.get("Name").cloned().unwrap_or_default(), keyword: "IsFlags".into(), value: serde_json::Value::Bool(true), reason: "flag enums are not modeled".into() });
+                }
+            }
+            "Member" => {
+                if let Some((_, v)) = cur_enum.as_mut() {
+                    v.extend(a.get("Name").cloned());
+                }
+            }
+            _ => {}
+        }
+    }
+    if s.entities.is_empty() {
+        return Err(vec![Diagnostic::error("SCHEMA_EMPTY", "", "no EntityType/ComplexType/EnumType found")]);
+    }
+    Ok(crate::finish(s))
+}
