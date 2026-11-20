@@ -231,7 +231,7 @@ impl Expr {
     /// Child expressions with their JSON-pointer suffixes.
     pub fn children(&self) -> Vec<(String, &Expr)> {
         use Expr::*;
-        let one = |k: &str, e: &'_ B| vec![(format!("/{k}"), e.as_ref() as &Expr)];
+        fn one<'x>(k: &str, e: &'x B) -> Vec<(String, &'x Expr)> { vec![(format!("/{k}"), e.as_ref())] }
         match self {
             Field { .. } | Complement { .. } | Item | Lit { .. } => vec![],
             Get { value, .. } | Not { value } | IsMissing { value } | IsNull { value } | IsPresent { value } | Neg { value }

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser};
 use yaml_rust2::scanner::{Marker, TScalarStyle};
 
+#[derive(Debug)]
 pub struct Parsed {
     pub value: Value,
     /// JSON pointer -> span of the node.

@@ -36,7 +36,7 @@ pub fn unify(a: &Ty, b: &Ty) -> Option<Ty> {
         (Int { .. }, Decimal { scale, .. }) | (Decimal { scale, .. }, Int { .. }) => dec_ty(*scale),
         (Decimal { scale: s1, .. }, Decimal { scale: s2, .. }) => dec_ty((*s1).max(*s2)),
         (Enum { values: v1 }, Enum { values: v2 }) => {
-            let s: BTreeSet<String> = v1.iter().chain(v2.iter()).cloned().collect();
+            let s: BTreeSet<std::string::String> = v1.iter().chain(v2.iter()).cloned().collect();
             Enum { values: s.into_iter().collect() }
         }
         (Timestamp, Timestamp) => Timestamp,
@@ -89,7 +89,7 @@ pub fn assignable(src: &Ty, tgt: &Ty) -> Result<(), String> {
             Err("decimal to integer needs an explicit conversion (exact_minor_units, rescale or cast_exact)".into())
         }
         (Enum { values: v }, Enum { values: t }) => {
-            let extra: Vec<&String> = v.iter().filter(|x| !t.contains(x)).collect();
+            let extra: Vec<&std::string::String> = v.iter().filter(|x| !t.contains(x)).collect();
             if extra.is_empty() {
                 Ok(())
             } else {
