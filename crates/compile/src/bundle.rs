@@ -5,7 +5,8 @@
 use crate::zipfile;
 use contractlens_core::digest::sha256;
 use contractlens_core::value::canonical_json;
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, Signer};
+pub use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 pub const MANIFEST: &str = "manifest.json";
@@ -38,6 +39,9 @@ pub struct Manifest {
     pub ir_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<String>,
+    /// Versions and digests the evidence is bound to (solver, runtime, schemas, ...).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub provenance: std::collections::BTreeMap<String, String>,
     pub files: Vec<FileEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signer: Option<Signer_>,
@@ -102,6 +106,7 @@ pub struct BundleInput<'a> {
     pub name: &'a str,
     pub ir_digest: &'a str,
     pub verdict: Option<&'a str>,
+    pub provenance: std::collections::BTreeMap<String, String>,
     pub files: Vec<(String, Vec<u8>)>,
 }
 
@@ -125,6 +130,7 @@ pub fn export(input: BundleInput, key: Option<&SigningKey>) -> Result<Vec<u8>, S
         semantics: contractlens_core::SEMANTICS_VERSION.into(),
         ir_digest: input.ir_digest.into(),
         verdict: input.verdict.map(String::from),
+        provenance: input.provenance,
         files: files.iter().map(|(p, b)| FileEntry { path: p.clone(), sha256: sha256(b), size: b.len() as u64 }).collect(),
         signer: key.map(|k| {
             let pk = k.verifying_key();

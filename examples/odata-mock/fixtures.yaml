@@ -1,0 +1,4 @@
+fixtures:
+  - name: posted invoice
+    input: {Ref_Key: "3f2504e0-4f89-11d3-9a0c-0305e82c3301", Number: "00000000042", Date: "2024-03-01", Status: Posted, Total: "1500.00"}
+    expect: {key: "3f2504e0-4f89-11d3-9a0c-0305e82c3301", number: "00000000042", date: "2024-03-01", status: POSTED, total_minor: 150000}

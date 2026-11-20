@@ -1,0 +1,19 @@
+apiVersion: contractlens.io/v1
+name: order-to-invoice-explicit-loss
+description: Same mapping, with the pending/reserved merge declared as an approved equivalence.
+source: erp#Order
+target: accounting#Invoice
+mode: preserve_selected
+preserve:
+  - order_id
+  - path: status
+    equiv: [[pending, reserved]]
+lossPolicy: {reviewer: finance-integration-owner}
+mapping:
+  order_ref: {op: field, path: order_id}
+  currency: {op: field, path: currency}
+  total_cents: {op: exact_minor_units, value: {op: field, path: amount}, scale: 2}
+  state:
+    op: map_enum
+    value: {op: field, path: status}
+    cases: {pending: open, reserved: open, shipped: done, cancelled: void}

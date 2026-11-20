@@ -1,0 +1,5 @@
+"A delivered device bundle; one line can carry several serial numbers."
+type Delivery {
+  id: ID!
+  serials: [String!]!
+}

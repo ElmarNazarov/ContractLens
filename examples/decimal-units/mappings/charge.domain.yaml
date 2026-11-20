@@ -1,0 +1,13 @@
+apiVersion: contractlens.io/v1
+name: shipment-charge-cents
+description: Approved domain rule - prices carry at most 2 fraction digits and stay below 1e9.
+source: warehouse#shipments
+target: billing#Charge
+mode: preserve_selected
+domain:
+  price: {maxFractionDigits: 2, max: '999999999.99'}
+preserve: [shipment_id, price, weight_kg]
+mapping:
+  shipment: {op: field, path: shipment_id}
+  amount_cents: {op: exact_minor_units, value: {op: field, path: price}, scale: 2}
+  weight_g: {op: exact_minor_units, value: {op: field, path: weight_kg}, scale: 3}

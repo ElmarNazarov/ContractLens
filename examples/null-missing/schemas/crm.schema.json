@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Contact",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id"],
+  "properties": {
+    "id": {"type": "string"},
+    "middle_name": {"type": ["string", "null"], "description": "null = known to have none, absent = unknown"}
+  }
+}

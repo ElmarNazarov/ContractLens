@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["delivery", "serial"],
+      "properties": {"delivery": {"type": "string"}, "serial": {"type": "string"}}
+    },
+    "TicketBatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["delivery", "serials"],
+      "properties": {
+        "delivery": {"type": "string"},
+        "serials": {"type": "array", "items": {"type": "string"}, "maxItems": 8}
+      }
+    }
+  }
+}

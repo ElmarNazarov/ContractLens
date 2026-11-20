@@ -1,0 +1,10 @@
+apiVersion: contractlens.io/v1
+name: first-serial
+description: Takes only the first serial number of a delivery.
+source: shop#Delivery
+target: service#Ticket
+mode: preserve_selected
+preserve: [id, serials]
+mapping:
+  delivery: {op: field, path: id}
+  serial: {op: index, value: {op: field, path: serials}, index: 0}

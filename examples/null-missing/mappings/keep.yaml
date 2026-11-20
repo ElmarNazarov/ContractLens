@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: keep-null-missing
+source: crm#Contact
+target: mailer#RecipientV2
+mode: bijective
+mapping:
+  id: {op: field, path: id}
+  middle_name: {op: field, path: middle_name}

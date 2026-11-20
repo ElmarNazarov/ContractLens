@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+kind: Project
+name: status-collision
+schemas:
+  erp: {file: schemas/erp-openapi.yaml}
+  accounting: {file: schemas/accounting.schema.json}
+policy: {requireVerified: true, strictGate: true, requireSignature: true}
+trustedKeys: []

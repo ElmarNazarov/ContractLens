@@ -1,0 +1,2 @@
+order_id:id,channel:enum(WEB|APP|STORE),amount_cents:int
+A-1,WEB,1000

@@ -1,0 +1,2 @@
+order_id:id,online:bool,amount:decimal(12,2)
+A-1,true,10.00

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Invoice",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["order_ref", "currency", "total_cents", "state"],
+  "properties": {
+    "order_ref": {"type": "string", "maxLength": 20},
+    "currency": {"type": "string", "enum": ["EUR", "USD"]},
+    "total_cents": {"type": "integer", "minimum": 0},
+    "state": {"type": "string", "enum": ["open", "done", "void"]}
+  }
+}

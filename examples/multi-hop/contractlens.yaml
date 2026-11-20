@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+kind: Project
+name: multi-hop
+schemas:
+  shop: {file: schemas/shop.csv}
+  hub: {file: schemas/hub.csv}
+  bi: {file: schemas/bi.csv}
+policy: {requireVerified: true, strictGate: true, requireSignature: true}
+trustedKeys: []

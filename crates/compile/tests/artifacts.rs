@@ -104,12 +104,12 @@ fn files() -> Vec<(String, Vec<u8>)> {
 fn bundles_are_signed_and_tamper_evident() {
     let k = bundle::generate_key().unwrap();
     let pk = k.verifying_key();
-    let z = bundle::export(bundle::BundleInput { name: "m", ir_digest: "sha256:x", verdict: Some("verified"), files: files() }, Some(&k)).unwrap();
+    let z = bundle::export(bundle::BundleInput { name: "m", ir_digest: "sha256:x", verdict: Some("verified"), provenance: Default::default(), files: files() }, Some(&k)).unwrap();
     let v = bundle::verify(&z, &[pk], true).unwrap();
     assert_eq!(v.file("ir.json"), Some(&b"{}"[..]));
     assert!(v.signed_by.is_some());
     // Deterministic bytes.
-    assert_eq!(z, bundle::export(bundle::BundleInput { name: "m", ir_digest: "sha256:x", verdict: Some("verified"), files: files() }, Some(&k)).unwrap());
+    assert_eq!(z, bundle::export(bundle::BundleInput { name: "m", ir_digest: "sha256:x", verdict: Some("verified"), provenance: Default::default(), files: files() }, Some(&k)).unwrap());
     // Untrusted key.
     let other = bundle::generate_key().unwrap().verifying_key();
     assert!(bundle::verify(&z, &[other], true).unwrap_err().contains("untrusted"));
@@ -135,7 +135,7 @@ fn bundles_are_signed_and_tamper_evident() {
     m[0].1 = s.into_bytes();
     assert!(bundle::verify(&zipfile::write(&m).unwrap(), &[pk], true).unwrap_err().contains("signature"));
     // Unsigned bundles are rejected when a signature is required.
-    let u = bundle::export(bundle::BundleInput { name: "m", ir_digest: "sha256:x", verdict: None, files: files() }, None).unwrap();
+    let u = bundle::export(bundle::BundleInput { name: "m", ir_digest: "sha256:x", verdict: None, provenance: Default::default(), files: files() }, None).unwrap();
     assert!(bundle::verify(&u, &[pk], true).is_err());
     assert!(bundle::verify(&u, &[], false).is_ok());
     for p in ["/abs", "a/../b", "C:/x", "a\\b", "con.txt", "a/./b"] {

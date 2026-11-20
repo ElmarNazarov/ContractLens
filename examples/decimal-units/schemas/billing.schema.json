@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Charge",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["shipment", "amount_cents", "weight_g"],
+  "properties": {
+    "shipment": {"type": "string", "maxLength": 16},
+    "amount_cents": {"type": "integer", "minimum": 0, "maximum": 100000000000},
+    "weight_g": {"type": "integer", "minimum": 0, "maximum": 1000000}
+  }
+}

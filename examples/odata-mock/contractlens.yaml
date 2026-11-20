@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+kind: Project
+name: odata-mock
+schemas:
+  erp: {file: schemas/metadata.xml, format: odata}
+  portal: {file: schemas/portal.schema.json}
+policy: {requireVerified: true, strictGate: true, requireSignature: true}
+trustedKeys: []

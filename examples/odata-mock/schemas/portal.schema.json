@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Invoice",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["key", "number", "date", "status", "total_minor"],
+  "properties": {
+    "key": {"type": "string", "x-identifier": "guid", "maxLength": 36},
+    "number": {"type": "string", "maxLength": 11},
+    "date": {"type": "string", "format": "date"},
+    "status": {"type": "string", "enum": ["DRAFT", "POSTED", "CANCELLED"]},
+    "total_minor": {"type": "integer", "minimum": -999999999999999, "maximum": 999999999999999},
+    "comment": {"type": ["string", "null"]}
+  }
+}

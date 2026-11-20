@@ -1,0 +1,4 @@
+fixtures:
+  - name: two serials
+    input: {id: D1, serials: [SN-1, SN-2]}
+    expect: {delivery: D1, serials: [SN-1, SN-2]}

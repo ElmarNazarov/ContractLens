@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Recipient": {
+      "type": "object", "additionalProperties": false, "required": ["id", "middle_name"],
+      "properties": {"id": {"type": "string"}, "middle_name": {"type": "string"}}
+    },
+    "RecipientV2": {
+      "type": "object", "additionalProperties": false, "required": ["id"],
+      "properties": {"id": {"type": "string"}, "middle_name": {"type": ["string", "null"]}}
+    }
+  }
+}

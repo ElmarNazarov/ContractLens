@@ -1,0 +1,13 @@
+apiVersion: contractlens.io/v1
+name: collapse-null-missing
+source: crm#Contact
+target: mailer#Recipient
+mode: preserve_selected
+preserve: [id, middle_name]
+mapping:
+  id: {op: field, path: id}
+  middle_name:
+    op: coalesce
+    value: {op: field, path: middle_name}
+    on_missing: {op: lit, value: ''}
+    on_null: {op: lit, value: ''}
