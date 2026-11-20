@@ -160,6 +160,12 @@ pub fn from_json_typed(j: &serde_json::Value, ty: &Ty, path: &str) -> Result<Val
             let mut out = BTreeMap::new();
             for f in fields {
                 let p = if path.is_empty() { f.name.clone() } else { format!("{path}.{}", f.name) };
+                if matches!(f.ty, Ty::Opaque { .. }) {
+                    // Unsupported constructs are accepted as opaque payload and never read by the
+                    // mapping (the type checker rejects any use), so they are not materialized.
+                    if f.required && !m.contains_key(&f.name) { return Err(derr(&p, "required field missing")); }
+                    continue;
+                }
                 match m.get(&f.name) {
                     None => { if f.required { return Err(derr(&p, "required field missing")); } }
                     Some(J::Null) => { if !f.nullable { return Err(derr(&p, "null not allowed")); } out.insert(f.name.clone(), Value::Null); }
@@ -214,6 +220,7 @@ pub fn check_value(v: &Value, ty: &Ty, path: &str) -> Result<(), RtError> {
         (Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp | Ty::Date, Value::Str(s)) => ty.check_string(s).map_err(e),
         (Ty::Record { fields, closed }, Value::Rec(m)) => {
             for f in fields {
+                if matches!(f.ty, Ty::Opaque { .. }) { continue; }
                 let p = if path.is_empty() { f.name.clone() } else { format!("{path}.{}", f.name) };
                 match m.get(&f.name) {
                     None | Some(Value::Missing) => if f.required { return Err(RtError::new("E_TARGET_INVALID", &p, "required field missing")) },
