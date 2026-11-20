@@ -1,0 +1,19 @@
+[package]
+name = "contractlens-compile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Artifact backends (WASM runtime patching and sandboxed host, Python/TypeScript wrappers) and signed contract bundles"
+
+[dependencies]
+contractlens-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+wasmi = "2.0.6"
+ed25519-dalek = "3.0.0"
+getrandom = "0.4.4"
+hex = "0.4"
+sha2 = "0.11"
+
+[dev-dependencies]
+contractlens-verify = { path = "../verify" }
