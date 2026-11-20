@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/import", "crates/verify"]
-default-members = ["crates/core", "crates/import", "crates/verify"]
+members = ["crates/core", "crates/import", "crates/verify", "crates/wasm-runtime", "crates/compile"]
+default-members = ["crates/core", "crates/import", "crates/verify", "crates/wasm-runtime", "crates/compile"]
 
 [workspace.package]
 version = "0.1.0"
