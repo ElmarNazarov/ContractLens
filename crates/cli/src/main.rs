@@ -1,0 +1,667 @@
+//! `contractlens` command line interface. Exit codes: 0 completed as expected, 2 invalid or
+//! policy-blocked, 3 validated violation, 4 inconclusive/unsupported, 5 infrastructure error.
+use clap::{Parser, Subcommand};
+use contractlens_compile::bundle;
+use contractlens_core::diag::{Diagnostic, Severity};
+use contractlens_engine::project::{read_text, Project, PROJECT_FILE};
+use contractlens_engine::{exit, store, suggest, Failure, Res};
+use contractlens_verify::{Report, Status};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(name = "contractlens", version, about = "Verified semantic integration compiler", long_about = None)]
+struct Cli {
+    /// Machine-readable JSON output.
+    #[arg(long, global = true)]
+    json: bool,
+    /// Project directory or contractlens.yaml (default: discovered from the current directory).
+    #[arg(long, global = true)]
+    project: Option<PathBuf>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Create a project skeleton.
+    Init {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Check toolchain, solver, runtime and project health.
+    Doctor,
+    /// Schema operations.
+    Schema {
+        #[command(subcommand)]
+        cmd: SchemaCmd,
+    },
+    /// Mapping drafting.
+    Mapping {
+        #[command(subcommand)]
+        cmd: MappingCmd,
+    },
+    /// Parse and type-check a mapping.
+    Check { mapping: PathBuf },
+    /// Verify a mapping's obligations with the SMT solver and store the result.
+    Verify {
+        mapping: PathBuf,
+        /// Proof profile (YAML/JSON: maxVectorItems, timeoutMs, memoryMb, maxObligations, totalBudgetMs).
+        #[arg(long)]
+        domain: Option<PathBuf>,
+        /// Empirical fallback samples for UNKNOWN obligations (0 disables).
+        #[arg(long, default_value_t = 2000)]
+        samples: usize,
+    },
+    /// Show the validated counterexamples of a stored result.
+    Counterexample { result: String },
+    /// List stored results.
+    Results,
+    /// Compile an adapter (wasm, python, typescript or all).
+    Compile {
+        mapping: PathBuf,
+        #[arg(long, default_value = "wasm")]
+        target: String,
+        #[arg(long, default_value = "out")]
+        out: PathBuf,
+        /// Compile even without a `verified` result (recorded in the output).
+        #[arg(long)]
+        allow_unverified: bool,
+    },
+    /// Generate host wrappers (alias of compile for python/typescript).
+    Generate {
+        #[arg(long)]
+        target: String,
+        mapping: PathBuf,
+        #[arg(long, default_value = "out")]
+        out: PathBuf,
+        #[arg(long)]
+        allow_unverified: bool,
+    },
+    /// Run fixtures and the WASM-vs-interpreter differential test.
+    Test {
+        mapping: PathBuf,
+        #[arg(long)]
+        fixtures: Option<PathBuf>,
+        #[arg(long, default_value_t = 500)]
+        samples: usize,
+    },
+    /// Verify a multi-hop composition.
+    Compose {
+        chain: PathBuf,
+        #[arg(long, default_value_t = 2000)]
+        samples: usize,
+    },
+    /// Semantic diff of two schema revisions (optionally restricted to a mapping's paths).
+    Drift {
+        old: PathBuf,
+        new: PathBuf,
+        #[arg(long)]
+        mapping: Option<PathBuf>,
+        #[arg(long)]
+        entity: Option<String>,
+    },
+    /// Signed contract bundles.
+    Bundle {
+        #[command(subcommand)]
+        cmd: BundleCmd,
+    },
+    /// CI gate on a stored result.
+    Gate {
+        result: String,
+        /// Fail on UNKNOWN and stale results too (default from project policy).
+        #[arg(long)]
+        strict: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SchemaCmd {
+    /// Import a schema and show its canonical IR, unsupported constructs and diagnostics.
+    Inspect {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        format: Option<String>,
+        /// CSV: infer types from rows (a hypothesis, flagged in diagnostics).
+        #[arg(long)]
+        infer: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum MappingCmd {
+    /// Draft a mapping from names and types (deterministic; no model unless --model).
+    Suggest {
+        #[arg(long)]
+        source: String,
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Ask the configured AI worker instead (opt-in; never approves anything).
+        #[arg(long)]
+        model: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum BundleCmd {
+    /// Export a stored result as a bundle.
+    Export {
+        result: String,
+        #[arg(long)]
+        key: Option<PathBuf>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        allow_unverified: bool,
+    },
+    /// Verify a bundle's format, digests, paths and signature.
+    Verify {
+        bundle: PathBuf,
+        #[arg(long)]
+        trusted: Vec<PathBuf>,
+        #[arg(long)]
+        allow_unsigned: bool,
+    },
+    /// Verify and re-run the bundle's obligations with the local solver.
+    Replay {
+        bundle: PathBuf,
+        #[arg(long)]
+        trusted: Vec<PathBuf>,
+        #[arg(long)]
+        allow_unsigned: bool,
+    },
+    /// Generate an Ed25519 signing key pair (`<out>.key`, `<out>.pub`).
+    Keygen { out: PathBuf },
+}
+
+struct Out {
+    json: bool,
+}
+
+impl Out {
+    fn emit(&self, v: serde_json::Value, human: impl FnOnce() -> String) {
+        if self.json {
+            println!("{}", serde_json::to_string_pretty(&v).expect("json"));
+        } else {
+            let s = human();
+            if !s.is_empty() {
+                println!("{s}");
+            }
+        }
+    }
+}
+
+fn diag_line(d: &Diagnostic) -> String {
+    let sev = match d.severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Info => "info",
+    };
+    let at = match &d.span {
+        Some(s) => format!(" (line {}, col {})", s.line, s.col),
+        None => String::new(),
+    };
+    format!("{sev}[{}] {}{at}: {}", d.code, if d.path.is_empty() { "/" } else { &d.path }, d.message)
+}
+
+fn status_word(s: Status) -> &'static str {
+    match s {
+        Status::Proved => "PROVED",
+        Status::Counterexample => "COUNTEREXAMPLE",
+        Status::Unknown => "UNKNOWN",
+        Status::NotApplicable => "NOT_APPLICABLE",
+        Status::InvalidDomain => "INVALID_DOMAIN",
+    }
+}
+
+fn report_text(id: &str, r: &Report) -> String {
+    let mut s = format!("result {id}: {}\n", r.verdict.to_uppercase());
+    if let Some(sv) = &r.solver {
+        s.push_str(&format!("solver: {} {} ({})\n", sv.name, sv.version, sv.mode));
+    } else {
+        s.push_str("solver: none (proof obligations are UNKNOWN)\n");
+    }
+    for o in &r.results {
+        s.push_str(&format!("  {:<16} {:<30} {}ms", status_word(o.status), o.id, o.elapsed_ms));
+        if let Some(e) = &o.empirical {
+            s.push_str(&format!("  [empirical {:?}, {} samples]", e.status, e.samples));
+        }
+        s.push('\n');
+        if let Some(why) = &o.reason {
+            s.push_str(&format!("      reason: {why}\n"));
+        }
+        if let Some(w) = o.witness.as_ref().filter(|w| w.validated && o.status == Status::Counterexample) {
+            s.push_str(&format!("      witness: {}\n", w.explanation));
+            for (i, x) in w.inputs.iter().enumerate() {
+                s.push_str(&format!("        input{}: {}\n", i + 1, contractlens_core::value::canonical_json(x)));
+            }
+        }
+        for n in o.narrowed.iter().chain(o.over_approximated.iter()) {
+            s.push_str(&format!("      scope: {n}\n"));
+        }
+    }
+    if !r.assumptions.is_empty() {
+        s.push_str("assumptions (approved domain rules):\n");
+        for a in &r.assumptions {
+            s.push_str(&format!("  - {a}\n"));
+        }
+    }
+    let m = &r.summary;
+    s.push_str(&format!(
+        "summary: {} proved, {} counterexample, {} unknown, {} not applicable, {} invalid domain; empirical {} pass / {} fail",
+        m.proved, m.counterexample, m.unknown, m.not_applicable, m.invalid_domain, m.tested_pass, m.tested_fail
+    ));
+    s
+}
+
+fn project(cli: &Cli) -> Res<Project> {
+    match &cli.project {
+        Some(p) if p.is_file() => Project::open(p),
+        Some(p) => Project::discover(p),
+        None => Project::discover(Path::new(".")),
+    }
+}
+
+fn require_verified(p: &Project, c: &contractlens_engine::Checked, allow: bool) -> Res<Option<String>> {
+    if allow || !p.policy().require_verified {
+        return Ok(None);
+    }
+    let ir = c.ir()?;
+    let d = ir.digest();
+    let hit = store::list(&p.store_dir()).into_iter().find(|m| m.ir_digests == vec![d.clone()] && m.verdict == "verified");
+    match hit {
+        Some(m) => Ok(Some(m.id)),
+        None => Err(Failure::new(
+            exit::INVALID,
+            "APPROVAL_REQUIRED",
+            "policy requires a `verified` result for this exact mapping IR; run `contractlens verify` or pass --allow-unverified",
+        )),
+    }
+}
+
+fn run(cli: &Cli, out: &Out) -> Res<u8> {
+    match &cli.cmd {
+        Cmd::Init { dir, name } => {
+            std::fs::create_dir_all(dir.join("schemas")).map_err(|e| Failure::infra(e.to_string()))?;
+            std::fs::create_dir_all(dir.join("mappings")).map_err(|e| Failure::infra(e.to_string()))?;
+            let f = dir.join(PROJECT_FILE);
+            if f.exists() {
+                return Err(Failure::new(exit::INVALID, "CONFLICT", format!("{} already exists", f.display())));
+            }
+            let name = name.clone().unwrap_or_else(|| {
+                std::fs::canonicalize(dir).ok().and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string())).unwrap_or_else(|| "project".into())
+            });
+            let text = format!(
+                "apiVersion: contractlens.io/v1\nkind: Project\nname: {}\n# Schemas referenced by mappings as `<name>#<Entity>`.\nschemas: {{}}\n# Approved annotation sets (applied only when their schema digest matches).\nannotations: []\npolicy:\n  requireVerified: true\n  strictGate: false\n  requireSignature: true\n# Hex Ed25519 public keys trusted for bundles.\ntrustedKeys: []\n",
+                serde_json::to_string(&name).expect("name")
+            );
+            std::fs::write(&f, text).map_err(|e| Failure::infra(e.to_string()))?;
+            let gi = dir.join(".gitignore");
+            if !gi.exists() {
+                std::fs::write(&gi, ".contractlens/\nout/\n*.key\n").map_err(|e| Failure::infra(e.to_string()))?;
+            }
+            out.emit(serde_json::json!({"created": f.display().to_string()}), || format!("created {}", f.display()));
+            Ok(exit::OK)
+        }
+        Cmd::Doctor => {
+            let p = project(cli)?;
+            let checks = contractlens_engine::doctor(&p);
+            let solver_ok = checks.iter().find(|c| c.name == "solver").map(|c| c.ok).unwrap_or(false);
+            out.emit(serde_json::to_value(&checks).expect("json"), || {
+                checks.iter().map(|c| format!("{} {:<15} {}", if c.ok { "ok  " } else { "WARN" }, c.name, c.detail)).collect::<Vec<_>>().join("\n")
+            });
+            Ok(if solver_ok { exit::OK } else { exit::INFRA })
+        }
+        Cmd::Schema { cmd: SchemaCmd::Inspect { file, format, infer } } => {
+            let p = project(cli)?;
+            let s = p.import_file(file, format.as_deref(), *infer)?;
+            out.emit(serde_json::to_value(&s).expect("json"), || {
+                let mut t = format!("schema {} ({} {}), digest {}\n", s.name, s.format, s.format_version, s.digest());
+                for (n, ty) in &s.entities {
+                    t.push_str(&format!("entity {n}: {}\n", ty.kind_name()));
+                    if let contractlens_core::schema::Ty::Record { fields, closed } = ty {
+                        for f in fields {
+                            t.push_str(&format!(
+                                "  {}{}{}: {}\n",
+                                f.name,
+                                if f.required { "" } else { "?" },
+                                if f.nullable { " (nullable)" } else { "" },
+                                serde_json::to_string(&f.ty).expect("ty")
+                            ));
+                        }
+                        if !closed {
+                            t.push_str("  (open record: extra properties allowed)\n");
+                        }
+                    }
+                }
+                for u in &s.unsupported {
+                    t.push_str(&format!("unsupported: {} at {} (retained, not assumed)\n", u.keyword, u.path));
+                }
+                for d in &s.diagnostics {
+                    t.push_str(&diag_line(d));
+                    t.push('\n');
+                }
+                t.trim_end().to_string()
+            });
+            Ok(if s.diagnostics.iter().any(|d| d.severity == Severity::Error) { exit::INVALID } else { exit::OK })
+        }
+        Cmd::Mapping { cmd: MappingCmd::Suggest { source, target, out: dst, model } } => {
+            if *model {
+                return Err(Failure::new(
+                    exit::INVALID,
+                    "POLICY_DENIED",
+                    "model-backed suggestions are off by default; enable the AI worker and use the API or MCP `suggest_mapping` (suggestions are never approvals)",
+                ));
+            }
+            let p = project(cli)?;
+            let split = |r: &str| -> (String, Option<String>) {
+                match r.split_once('#') {
+                    Some((a, b)) => (a.to_string(), Some(b.to_string())),
+                    None => (r.to_string(), None),
+                }
+            };
+            let (sn, se) = split(source);
+            let (tn, te) = split(target);
+            let here = std::env::current_dir().unwrap_or_default();
+            let ss = p.resolve_schema(&sn, None, &here)?;
+            let ts = p.resolve_schema(&tn, None, &here)?;
+            let st = ss.resolve_entity(se.as_deref()).map_err(Failure::invalid)?;
+            let tt = ts.resolve_entity(te.as_deref()).map_err(Failure::invalid)?;
+            let y = suggest::draft(source, target, &st, &tt);
+            match dst {
+                Some(d) => {
+                    std::fs::write(d, &y).map_err(|e| Failure::infra(e.to_string()))?;
+                    out.emit(serde_json::json!({"draft": d.display().to_string(), "reviewRequired": true}), || format!("draft written to {} (review required)", d.display()));
+                }
+                None => out.emit(serde_json::json!({"draft": y, "reviewRequired": true}), || y.trim_end().to_string()),
+            }
+            Ok(exit::OK)
+        }
+        Cmd::Check { mapping } => {
+            let p = project(cli)?;
+            let c = contractlens_engine::check(&p, mapping)?;
+            let ok = c.ir.is_some();
+            out.emit(
+                serde_json::json!({"ok": ok, "irDigest": c.ir.as_ref().map(|i| i.digest()), "diagnostics": c.diagnostics}),
+                || {
+                    let mut t: Vec<String> = c.diagnostics.iter().map(diag_line).collect();
+                    match &c.ir {
+                        Some(ir) => t.push(format!("ok: {} type-checks (IR {})", mapping.display(), ir.digest())),
+                        None => t.push(format!("{} does not type-check", mapping.display())),
+                    }
+                    t.join("\n")
+                },
+            );
+            Ok(if ok { exit::OK } else { exit::INVALID })
+        }
+        Cmd::Verify { mapping, domain, samples } => {
+            let p = project(cli)?;
+            let c = contractlens_engine::check(&p, mapping)?;
+            c.ir()?;
+            let profile = match domain {
+                Some(f) => contractlens_engine::project::parse_config(&read_text(f)?, &f.display().to_string())?,
+                None => p.profile(),
+            };
+            let solver = contractlens_engine::solver();
+            let o = contractlens_engine::VerifyOptions { profile, samples: *samples, keep_smt: true };
+            let name = c.name();
+            let s = contractlens_engine::verify_and_store(&p, std::slice::from_ref(&c), &name, &o, solver.as_ref())?;
+            out.emit(serde_json::json!({"resultId": s.meta.id, "report": s.report}), || report_text(&s.meta.id, &s.report));
+            Ok(contractlens_engine::verdict_exit(&s.report.verdict))
+        }
+        Cmd::Counterexample { result } => {
+            let p = project(cli)?;
+            let s = store::load(&p.store_dir(), result)?;
+            let ws: Vec<_> = s.report.results.iter().filter(|o| o.status == Status::Counterexample || o.empirical.as_ref().is_some_and(|e| e.witness.is_some())).collect();
+            out.emit(serde_json::to_value(&ws).expect("json"), || {
+                if ws.is_empty() {
+                    return format!("result {} has no counterexamples", s.meta.id);
+                }
+                let mut t = String::new();
+                for o in &ws {
+                    let w = o.witness.as_ref().or(o.empirical.as_ref().and_then(|e| e.witness.as_ref())).expect("witness");
+                    t.push_str(&format!("{} ({}): {}\n", o.id, if o.status == Status::Counterexample { "solver, validated" } else { "empirical" }, w.explanation));
+                    for (i, x) in w.inputs.iter().enumerate() {
+                        t.push_str(&format!("  input{}: {}\n", i + 1, serde_json::to_string_pretty(x).expect("json").replace('\n', "\n  ")));
+                    }
+                    t.push_str(&format!("  observed: {}\n", contractlens_core::value::canonical_json(&w.observed)));
+                }
+                t.trim_end().to_string()
+            });
+            Ok(if ws.is_empty() { exit::OK } else { exit::VIOLATION })
+        }
+        Cmd::Results => {
+            let p = project(cli)?;
+            let l = store::list(&p.store_dir());
+            out.emit(serde_json::to_value(&l).expect("json"), || l.iter().map(|m| format!("{}  {:<10} {:<13} {}", m.id, m.verdict, m.kind, m.name)).collect::<Vec<_>>().join("\n"));
+            Ok(exit::OK)
+        }
+        Cmd::Compile { mapping, target, out: dst, allow_unverified } | Cmd::Generate { target, mapping, out: dst, allow_unverified } => {
+            let p = project(cli)?;
+            let c = contractlens_engine::check(&p, mapping)?;
+            let ir = c.ir()?;
+            let rid = require_verified(&p, &c, *allow_unverified)?;
+            let compiled = contractlens_engine::compile_artifacts(ir, &c.name())?;
+            let prefix = match target.as_str() {
+                "wasm" => "wasm/",
+                "python" => "python/",
+                "typescript" | "ts" => "ts/",
+                "all" => "",
+                t => return Err(Failure::invalid(format!("unknown target '{t}' (wasm, python, typescript, all)"))),
+            };
+            let files: Vec<(String, Vec<u8>)> = compiled.files.into_iter().filter(|(n, _)| n.starts_with(prefix)).collect();
+            contractlens_engine::write_files(dst, &files)?;
+            let prov = serde_json::json!({
+                "irDigest": ir.digest(), "runtimeDigest": compiled.runtime_digest, "verifiedResult": rid,
+                "verified": rid.is_some(), "files": files.iter().map(|(n, b)| serde_json::json!({"path": n, "sha256": contractlens_core::digest::sha256(b)})).collect::<Vec<_>>()
+            });
+            std::fs::write(dst.join("contractlens-artifact.json"), serde_json::to_vec_pretty(&prov).expect("json")).map_err(|e| Failure::infra(e.to_string()))?;
+            out.emit(prov.clone(), || {
+                let mut t: Vec<String> = files.iter().map(|(n, b)| format!("wrote {}/{n} ({} bytes)", dst.display(), b.len())).collect();
+                if rid.is_none() {
+                    t.push("note: compiled without a verified result (--allow-unverified)".into());
+                }
+                t.join("\n")
+            });
+            Ok(exit::OK)
+        }
+        Cmd::Test { mapping, fixtures, samples } => {
+            let p = project(cli)?;
+            let c = contractlens_engine::check(&p, mapping)?;
+            let ir = c.ir()?;
+            let fx = match fixtures {
+                Some(f) => contractlens_engine::project::parse_config::<contractlens_engine::FixtureFile>(&read_text(f)?, &f.display().to_string())?.fixtures,
+                None => vec![],
+            };
+            let r = contractlens_engine::run_tests(ir, &fx, *samples, &[])?;
+            let failed = !r.fixtures_failed.is_empty() || !r.differential_mismatches.is_empty();
+            out.emit(serde_json::to_value(&r).expect("json"), || {
+                let mut t = vec![format!(
+                    "fixtures: {} passed, {} failed; differential ({}) cases: {}, mismatches: {}",
+                    r.fixtures_passed,
+                    r.fixtures_failed.len(),
+                    r.backend,
+                    r.differential_cases,
+                    r.differential_mismatches.len()
+                )];
+                t.extend(r.fixtures_failed.iter().map(|f| format!("  FAIL {f}")));
+                t.extend(r.differential_mismatches.iter().map(|m| format!("  MISMATCH {}", contractlens_core::value::canonical_json(m))));
+                t.join("\n")
+            });
+            Ok(if failed { exit::VIOLATION } else { exit::OK })
+        }
+        Cmd::Compose { chain, samples } => {
+            let p = project(cli)?;
+            let comp = contractlens_engine::load_composition(chain)?;
+            let base = chain.parent().map(Path::to_path_buf).unwrap_or_default();
+            let mut stages = vec![];
+            for s in &comp.stages {
+                stages.push(contractlens_engine::check(&p, &base.join(s))?);
+            }
+            let warns = contractlens_engine::handoff_warnings(&stages);
+            let o = contractlens_engine::VerifyOptions { profile: p.profile(), samples: *samples, keep_smt: true };
+            let s = contractlens_engine::verify_and_store(&p, &stages, &comp.name, &o, contractlens_engine::solver().as_ref())?;
+            out.emit(serde_json::json!({"resultId": s.meta.id, "warnings": warns, "report": s.report}), || {
+                let mut t: Vec<String> = warns.iter().map(|w| format!("warning: {w}")).collect();
+                t.push(report_text(&s.meta.id, &s.report));
+                t.join("\n")
+            });
+            Ok(contractlens_engine::verdict_exit(&s.report.verdict))
+        }
+        Cmd::Drift { old, new, mapping, entity } => {
+            let p = project(cli)?;
+            let a = p.import_file(old, None, false)?;
+            let b = p.import_file(new, None, false)?;
+            let checked = match mapping {
+                Some(m) => Some(contractlens_engine::check(&p, m)?),
+                None => None,
+            };
+            let ir = match &checked {
+                Some(c) => Some(c.ir()?),
+                None => None,
+            };
+            let mut r = contractlens_engine::drift_check(&a, &b, ir);
+            if let Some(e) = entity {
+                r.diff.changes.retain(|c| &c.entity == e);
+            }
+            out.emit(serde_json::to_value(&r).expect("json"), || {
+                let mut t = vec![];
+                for c in &r.diff.changes {
+                    t.push(format!("{:<10} {}:{} {}", format!("{:?}", c.impact).to_lowercase(), c.entity, if c.path.is_empty() { "/" } else { &c.path }, c.kind));
+                }
+                if t.is_empty() {
+                    t.push("no semantic changes".into());
+                }
+                if mapping.is_some() {
+                    t.push(if r.affected.is_empty() { "mapping not affected".into() } else { format!("mapping affected by {} change(s): re-verify", r.affected.len()) });
+                }
+                t.join("\n")
+            });
+            Ok(r.exit)
+        }
+        Cmd::Bundle { cmd } => bundle_cmd(cli, out, cmd),
+        Cmd::Gate { result, strict } => {
+            let p = project(cli)?;
+            let s = store::load(&p.store_dir(), result)?;
+            let g = contractlens_engine::gate(&p, &s, *strict || p.policy().strict_gate);
+            out.emit(serde_json::to_value(&g).expect("json"), || {
+                let mut t = vec![format!(
+                    "gate {} for result {} (verdict {}, {}{})",
+                    if g.passed { "PASSED" } else { "FAILED" },
+                    g.result_id,
+                    g.verdict,
+                    if g.strict { "strict" } else { "default" },
+                    if g.stale { ", STALE" } else { "" }
+                )];
+                t.extend(g.reasons.iter().map(|r| format!("  - {r}")));
+                t.join("\n")
+            });
+            Ok(g.exit)
+        }
+    }
+}
+
+fn keys(p: &Project, files: &[PathBuf]) -> Res<Vec<bundle::VerifyingKey>> {
+    let mut k = p.trusted_keys()?;
+    for f in files {
+        k.push(bundle::verifying_key_from_hex(&read_text(f)?).map_err(|e| Failure::invalid(format!("{}: {e}", f.display())))?);
+    }
+    Ok(k)
+}
+
+fn bundle_cmd(cli: &Cli, out: &Out, cmd: &BundleCmd) -> Res<u8> {
+    let p = project(cli)?;
+    match cmd {
+        BundleCmd::Keygen { out: o } => {
+            let k = bundle::generate_key().map_err(Failure::infra)?;
+            let sk = o.with_extension("key");
+            let pk = o.with_extension("pub");
+            if sk.exists() {
+                return Err(Failure::new(exit::INVALID, "CONFLICT", format!("{} exists", sk.display())));
+            }
+            if let Some(d) = sk.parent().filter(|d| !d.as_os_str().is_empty()) {
+                std::fs::create_dir_all(d).map_err(|e| Failure::infra(format!("{}: {e}", d.display())))?;
+            }
+            std::fs::write(&sk, hex::encode(k.to_bytes())).map_err(|e| Failure::infra(e.to_string()))?;
+            std::fs::write(&pk, hex::encode(k.verifying_key().to_bytes())).map_err(|e| Failure::infra(e.to_string()))?;
+            let id = bundle::key_id(&k.verifying_key());
+            out.emit(serde_json::json!({"secretKey": sk.display().to_string(), "publicKey": pk.display().to_string(), "keyId": id}), || {
+                format!("wrote {} (keep secret) and {} (key id {id})", sk.display(), pk.display())
+            });
+            Ok(exit::OK)
+        }
+        BundleCmd::Export { result, key, out: dst, allow_unverified } => {
+            let s = store::load(&p.store_dir(), result)?;
+            if s.report.verdict != "verified" && p.policy().require_verified && !allow_unverified {
+                return Err(Failure::new(exit::INVALID, "APPROVAL_REQUIRED", format!("result {} is {}; pass --allow-unverified to export its evidence", s.meta.id, s.report.verdict)));
+            }
+            let k = match key {
+                Some(f) => Some(bundle::signing_key_from_hex(&read_text(f)?).map_err(Failure::invalid)?),
+                None => None,
+            };
+            let z = contractlens_engine::export_bundle(&s, k.as_ref(), contractlens_engine::solver().as_ref())?;
+            let dst = dst.clone().unwrap_or_else(|| PathBuf::from(format!("{}-{}.clbundle.zip", s.meta.name, s.meta.id)));
+            std::fs::write(&dst, &z).map_err(|e| Failure::infra(e.to_string()))?;
+            out.emit(serde_json::json!({"bundle": dst.display().to_string(), "sha256": contractlens_core::digest::sha256(&z), "signed": k.is_some()}), || {
+                format!("wrote {} ({} bytes, {})", dst.display(), z.len(), if k.is_some() { "signed" } else { "UNSIGNED" })
+            });
+            Ok(exit::OK)
+        }
+        BundleCmd::Verify { bundle: b, trusted, allow_unsigned } => {
+            let z = std::fs::read(b).map_err(|e| Failure::invalid(format!("{}: {e}", b.display())))?;
+            let ks = keys(&p, trusted)?;
+            let require = !allow_unsigned && p.policy().require_signature;
+            match bundle::verify(&z, &ks, require) {
+                Ok(v) => {
+                    out.emit(serde_json::json!({"valid": true, "manifest": v.manifest, "signedBy": v.signed_by}), || {
+                        format!(
+                            "bundle OK: {} (verdict {}, {} files, {})",
+                            v.manifest.name,
+                            v.manifest.verdict.clone().unwrap_or_default(),
+                            v.manifest.files.len(),
+                            v.signed_by.as_ref().map(|k| format!("signed by {k}")).unwrap_or_else(|| "unsigned".into())
+                        )
+                    });
+                    Ok(exit::OK)
+                }
+                Err(e) => Err(Failure::new(exit::VIOLATION, "BUNDLE_INVALID", e)),
+            }
+        }
+        BundleCmd::Replay { bundle: b, trusted, allow_unsigned } => {
+            let z = std::fs::read(b).map_err(|e| Failure::invalid(format!("{}: {e}", b.display())))?;
+            let ks = keys(&p, trusted)?;
+            let require = !allow_unsigned && p.policy().require_signature;
+            let r = contractlens_engine::replay_bundle(&z, &ks, require, contractlens_engine::solver().as_ref())?;
+            out.emit(serde_json::to_value(&r).expect("json"), || {
+                let mut t = vec![format!("replay of {}: recorded {}, replayed {}", r.name, r.recorded_verdict, r.replayed_verdict)];
+                t.extend(r.mismatches.iter().map(|m| format!("  MISMATCH {m}")));
+                t.join("\n")
+            });
+            Ok(r.exit)
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let out = Out { json: cli.json };
+    match run(&cli, &out) {
+        Ok(code) => ExitCode::from(code),
+        Err(f) => {
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"error": f})).expect("json"));
+            } else {
+                eprintln!("error: {f}");
+                for d in &f.diagnostics {
+                    eprintln!("  {}", diag_line(d));
+                }
+            }
+            ExitCode::from(f.exit)
+        }
+    }
+}

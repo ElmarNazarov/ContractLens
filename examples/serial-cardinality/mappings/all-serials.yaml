@@ -1,0 +1,11 @@
+apiVersion: contractlens.io/v1
+name: all-serials
+source: shop#Delivery
+target: service#TicketBatch
+mode: preserve_selected
+domain:
+  serials: {maxItems: 8}
+preserve: [id, serials]
+mapping:
+  delivery: {op: field, path: id}
+  serials: {op: vmap, value: {op: field, path: serials}, body: {op: item}}

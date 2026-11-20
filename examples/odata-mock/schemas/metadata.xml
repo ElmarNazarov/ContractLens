@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mock of an ERP OData v4 $metadata document (no live endpoint is contacted). -->
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="StandardODATA" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EnumType Name="DocumentStatus">
+        <Member Name="Draft"/>
+        <Member Name="Posted"/>
+        <Member Name="Cancelled"/>
+      </EnumType>
+      <EntityType Name="Document_SalesInvoice">
+        <Key><PropertyRef Name="Ref_Key"/></Key>
+        <Property Name="Ref_Key" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Number" Type="Edm.String" MaxLength="11" Nullable="false"/>
+        <Property Name="Date" Type="Edm.Date" Nullable="false"/>
+        <Property Name="Status" Type="StandardODATA.DocumentStatus" Nullable="false"/>
+        <Property Name="Total" Type="Edm.Decimal" Precision="15" Scale="2" Nullable="false"/>
+        <Property Name="Comment" Type="Edm.String"/>
+        <NavigationProperty Name="Counterparty" Type="StandardODATA.Catalog_Counterparties"/>
+      </EntityType>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

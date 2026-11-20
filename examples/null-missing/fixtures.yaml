@@ -1,0 +1,7 @@
+fixtures:
+  - name: null stays null
+    input: {id: C1, middle_name: null}
+    expect: {id: C1, middle_name: null}
+  - name: missing stays missing
+    input: {id: C2}
+    expect: {id: C2}

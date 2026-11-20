@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+kind: Project
+name: decimal-units
+schemas:
+  warehouse: {file: schemas/warehouse.sql}
+  billing: {file: schemas/billing.schema.json}
+policy: {requireVerified: true, strictGate: true, requireSignature: true}
+trustedKeys: []

@@ -1,0 +1,7 @@
+fixtures:
+  - name: pending order
+    input: {order_id: "007", currency: EUR, amount: "12.34", status: pending}
+    expect: {order_ref: "007", currency: EUR, total_cents: 1234, state: open}
+  - name: unknown status is rejected by the domain guard
+    input: {order_id: "1", currency: EUR, amount: 1, status: lost}
+    expectError: E_DOMAIN

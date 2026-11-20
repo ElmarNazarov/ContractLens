@@ -67,6 +67,9 @@ pub struct ObligationResult {
     pub empirical: Option<Empirical>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smt_digest: Option<String>,
+    /// The exact SMT-LIB input (kept when `Verifier::keep_smt` is set, e.g. for bundles).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smt: Option<String>,
     pub elapsed_ms: u64,
     /// Proof scope: narrowings made by the proof profile.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -146,11 +149,12 @@ pub struct Verifier<'a> {
     pub samples: usize,
     pub seed: u64,
     pub minimize: bool,
+    pub keep_smt: bool,
 }
 
 impl<'a> Verifier<'a> {
     pub fn new(solver: Option<&'a Solver>) -> Self {
-        Verifier { solver, profile: Profile::default(), samples: 2000, seed: 20_240_601, minimize: true }
+        Verifier { solver, profile: Profile::default(), samples: 2000, seed: 20_240_601, minimize: true, keep_smt: false }
     }
 
     pub fn verify(&self, ir: &TransformIr) -> Report {
@@ -260,6 +264,7 @@ impl<'a> Verifier<'a> {
             witness: None,
             empirical: None,
             smt_digest: Some(digest),
+            smt: if self.keep_smt { Some(text.clone()) } else { None },
             elapsed_ms: 0,
             narrowed: dedup(q.smt.narrowed.clone()),
             over_approximated: dedup(q.smt.over_approx.clone()),
@@ -424,6 +429,7 @@ fn unknown(id: &str, ob: &Ob, why: &str) -> ObligationResult {
         witness: None,
         empirical: None,
         smt_digest: None,
+        smt: None,
         elapsed_ms: 0,
         narrowed: vec![],
         over_approximated: vec![],

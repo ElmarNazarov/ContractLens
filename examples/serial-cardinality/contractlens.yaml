@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+kind: Project
+name: serial-cardinality
+schemas:
+  shop: {file: schemas/shop.graphql}
+  service: {file: schemas/service.schema.json}
+policy: {requireVerified: true, strictGate: true, requireSignature: true}
+trustedKeys: []

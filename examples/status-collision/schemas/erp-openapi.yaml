@@ -1,0 +1,14 @@
+openapi: 3.0.3
+info: {title: ERP orders, version: "2024.1"}
+paths: {}
+components:
+  schemas:
+    Order:
+      type: object
+      additionalProperties: false
+      required: [order_id, currency, amount, status]
+      properties:
+        order_id: {type: string, maxLength: 20, x-identity: true}
+        currency: {type: string, enum: [EUR, USD]}
+        amount: {type: number, multipleOf: 0.01, minimum: 0, x-unit: currency}
+        status: {type: string, enum: [pending, reserved, shipped, cancelled]}

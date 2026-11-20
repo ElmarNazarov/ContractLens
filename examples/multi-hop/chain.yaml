@@ -1,0 +1,4 @@
+apiVersion: contractlens.io/v1
+kind: Composition
+name: shop-to-bi
+stages: [mappings/shop-to-hub.yaml, mappings/hub-to-bi.yaml]

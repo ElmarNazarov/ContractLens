@@ -1,0 +1,7 @@
+fixtures:
+  - name: exact cents
+    input: {shipment_id: S1, price: "10.50", weight_kg: "1.250"}
+    expect: {shipment: S1, amount_cents: 1050, weight_g: 1250}
+  - name: sub-cent price is rejected by the domain guard
+    input: {shipment_id: S2, price: "10.505", weight_kg: 1}
+    expectError: E_DOMAIN

@@ -1,0 +1,12 @@
+apiVersion: contractlens.io/v1
+name: odata-invoice
+source: erp#Document_SalesInvoice
+target: portal#Invoice
+mode: bijective
+mapping:
+  key: {op: field, path: Ref_Key}
+  number: {op: field, path: Number}
+  date: {op: field, path: Date}
+  status: {op: map_enum, value: {op: field, path: Status}, cases: {Draft: DRAFT, Posted: POSTED, Cancelled: CANCELLED}}
+  total_minor: {op: exact_minor_units, value: {op: field, path: Total}, scale: 2}
+  comment: {op: field, path: Comment}
