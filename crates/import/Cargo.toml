@@ -1,0 +1,12 @@
+[package]
+name = "contractlens-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bounded schema importers (JSON Schema, OpenAPI, GraphQL SDL, SQL DDL, OData CSDL, CSV) and schema drift analysis"
+
+[dependencies]
+contractlens-core = { path = "../core" }
+quick-xml = "0.42.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
