@@ -1,0 +1,89 @@
+//! `contractlens-server`: REST API (/v1) and job worker.
+//!
+//! ```text
+//! contractlens-server [--config server.yaml] [--bind ADDR] [--data DIR] [--role api|worker|all]
+//! contractlens-server hash-token <TOKEN>
+//! ```
+use contractlens_server::{api, problem, state, worker};
+use std::sync::Arc;
+
+fn usage() -> ! {
+    eprintln!("usage: contractlens-server [--config FILE] [--bind ADDR] [--data DIR] [--role api|worker|all] | hash-token TOKEN");
+    std::process::exit(2)
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("hash-token") {
+        let Some(t) = args.get(1) else { usage() };
+        println!("{}", contractlens_server::auth::token_hash(t));
+        return;
+    }
+    let mut cfg_path = std::env::var("CONTRACTLENS_SERVER_CONFIG").ok();
+    let mut over: Vec<(String, String)> = vec![];
+    let mut i = 0;
+    while i < args.len() {
+        let v = args.get(i + 1).cloned().unwrap_or_else(|| usage());
+        match args[i].as_str() {
+            "--config" => cfg_path = Some(v),
+            "--bind" => over.push(("bind".into(), v)),
+            "--data" => over.push(("dataDir".into(), v)),
+            "--role" => over.push(("role".into(), v)),
+            _ => usage(),
+        }
+        i += 2;
+    }
+    let mut cfg: serde_json::Value = match &cfg_path {
+        Some(p) => {
+            let text = std::fs::read_to_string(p).unwrap_or_else(|e| {
+                eprintln!("{p}: {e}");
+                std::process::exit(2)
+            });
+            let parsed = contractlens_core::srcmap::parse(&text, &contractlens_core::limits::Limits::for_mappings()).unwrap_or_else(|d| {
+                eprintln!("{p}: {}", d.message);
+                std::process::exit(2)
+            });
+            parsed.value
+        }
+        None => serde_json::json!({}),
+    };
+    for (k, v) in over {
+        cfg[k] = v.into();
+    }
+    if let Ok(u) = std::env::var("CONTRACTLENS_DATABASE_URL") {
+        cfg["databaseUrl"] = u.into();
+    }
+    let cfg: state::Config = serde_json::from_value(cfg).unwrap_or_else(|e| {
+        eprintln!("invalid server configuration: {e}");
+        std::process::exit(2)
+    });
+    let role = cfg.role.clone();
+    let bind = cfg.bind.clone();
+    let max_body = cfg.max_body_bytes;
+    let st = Arc::new(state::AppState::new(cfg).await.unwrap_or_else(|e| {
+        eprintln!("startup failed: {e}");
+        std::process::exit(5)
+    }));
+    if role == "worker" || role == "all" {
+        worker::spawn(st.clone());
+    }
+    if role == "worker" {
+        eprintln!("contractlens worker {} running", st.worker_id);
+        tokio::signal::ctrl_c().await.ok();
+        return;
+    }
+    let app = api::router(st.clone()).layer(axum::extract::DefaultBodyLimit::max(max_body)).layer(axum::middleware::from_fn(contractlens_server::middleware));
+    let listener = tokio::net::TcpListener::bind(&bind).await.unwrap_or_else(|e| {
+        eprintln!("bind {bind}: {e}");
+        std::process::exit(5)
+    });
+    eprintln!("contractlens-server listening on http://{bind} (mode {}, metadata {})", st.cfg.mode, st.db.backend());
+    let _ = problem::request_id;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            tokio::signal::ctrl_c().await.ok();
+        })
+        .await
+        .unwrap_or_else(|e| eprintln!("server error: {e}"));
+}

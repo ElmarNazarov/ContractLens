@@ -150,11 +150,15 @@ pub struct Verifier<'a> {
     pub seed: u64,
     pub minimize: bool,
     pub keep_smt: bool,
+    /// Cooperative cancellation, checked before each obligation.
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Progress callback: (obligation index, total, result).
+    pub on_result: Option<Box<dyn Fn(usize, usize, &ObligationResult) + Send + Sync + 'a>>,
 }
 
 impl<'a> Verifier<'a> {
     pub fn new(solver: Option<&'a Solver>) -> Self {
-        Verifier { solver, profile: Profile::default(), samples: 2000, seed: 20_240_601, minimize: true, keep_smt: false }
+        Verifier { solver, profile: Profile::default(), samples: 2000, seed: 20_240_601, minimize: true, keep_smt: false, cancel: None, on_result: None }
     }
 
     pub fn verify(&self, ir: &TransformIr) -> Report {
@@ -185,7 +189,10 @@ impl<'a> Verifier<'a> {
                 o => o.kind().to_string(),
             };
             let t0 = Instant::now();
-            let mut r = if empty_domain {
+            let cancelled = self.cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst));
+            let mut r = if cancelled {
+                unknown(&id, ob, "verification was cancelled")
+            } else if empty_domain {
                 na(&id, ob, "the legal source domain is empty")
             } else if n >= self.profile.max_obligations {
                 unknown(&id, ob, "obligation limit of the proof profile reached")
@@ -194,13 +201,16 @@ impl<'a> Verifier<'a> {
             } else {
                 self.check(&ctx, ob, &id)
             };
-            if r.status == Status::Unknown && *ob != Ob::DomainSat {
+            if r.status == Status::Unknown && *ob != Ob::DomainSat && !cancelled {
                 r.empirical = self.empirical(&ctx, ob);
             }
             if *ob == Ob::DomainSat && r.status == Status::InvalidDomain {
                 empty_domain = true;
             }
             r.elapsed_ms = t0.elapsed().as_millis() as u64;
+            if let Some(f) = &self.on_result {
+                f(n, obs.len(), &r);
+            }
             results.push(r);
         }
         let mut s = Summary::default();

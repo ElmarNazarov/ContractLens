@@ -1,0 +1,1128 @@
+//! REST API /v1 (§9, §17.1).
+use crate::auth::{require, Perm, Principal};
+use crate::db::{new_id, now_ms};
+use crate::problem::{ApiResult, Problem};
+use crate::state::St;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use base64::Engine as _;
+use contractlens_core::dsl::parse_mapping;
+use contractlens_core::ir::TransformIr;
+use contractlens_core::limits::Limits;
+use contractlens_core::schema::SchemaIr;
+use contractlens_core::typecheck::{compile, CompileInput};
+use contractlens_import::{detect, import, Format, ImportOptions};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+pub fn router(st: St) -> Router {
+    let v1 = Router::new()
+        .route("/capabilities", get(capabilities))
+        .route("/toolchains", get(toolchains))
+        .route("/worker-pools", get(worker_pools))
+        .route("/projects", post(create_project).get(list_projects))
+        .route("/projects/{id}", get(get_project))
+        .route("/projects/{id}/members", post(set_member))
+        .route("/projects/{id}/audit", get(list_audit))
+        .route("/projects/{id}/schemas", post(create_schema).get(list_schemas))
+        .route("/schemas/{id}", get(get_schema))
+        .route("/schemas/{id}/revisions", get(list_schema_revisions).post(add_schema_revision))
+        .route("/schemas/{id}/validate", post(validate_schema))
+        .route("/schema-revisions/{id}", get(get_schema_revision))
+        .route("/schema-revisions/{id}/diagnostics", get(schema_revision_diagnostics))
+        .route("/projects/{id}/mappings", post(create_mapping).get(list_mappings))
+        .route("/mappings/{id}", get(get_mapping))
+        .route("/mappings/{id}/revisions", get(list_mapping_revisions).post(add_mapping_revision))
+        .route("/mappings/{id}/validate", post(validate_mapping))
+        .route("/mappings/{id}/suggestions", post(suggest_mapping))
+        .route("/mappings/{id}/approve", post(approve_mapping))
+        .route("/mappings/{id}/versions", get(list_versions))
+        .route("/mapping-versions/{id}", get(get_version))
+        .route("/mapping-versions/{id}/verification-jobs", post(create_verification_job))
+        .route("/mapping-versions/{id}/compile", post(create_compile_job))
+        .route("/mapping-versions/{id}/test", post(test_version))
+        .route("/mapping-versions/{id}/bundle", post(create_bundle))
+        .route("/verification-jobs/{id}", get(get_job))
+        .route("/verification-jobs/{id}/events", get(job_events))
+        .route("/verification-jobs/{id}/obligations", get(job_obligations))
+        .route("/verification-jobs/{id}/witnesses", get(job_witnesses))
+        .route("/verification-jobs/{id}/cancel", post(cancel_job))
+        .route("/compilation-jobs/{id}", get(get_job))
+        .route("/compilation-jobs/{id}/events", get(job_events))
+        .route("/compilation-jobs/{id}/diagnostics", get(compile_diagnostics))
+        .route("/compilation-jobs/{id}/artifacts", get(compile_artifacts))
+        .route("/compilation-jobs/{id}/artifacts/{n}", get(download_artifact))
+        .route("/compilation-jobs/{id}/cancel", post(cancel_job))
+        .route("/projects/{id}/compositions", post(create_composition).get(list_compositions))
+        .route("/compositions/{id}", get(get_composition))
+        .route("/compositions/{id}/obligations", get(composition_obligations))
+        .route("/projects/{id}/drift-checks", post(create_drift_check))
+        .route("/drift-checks/{id}/results", get(drift_results))
+        .route("/bundles/{id}", get(get_bundle))
+        .route("/bundles/{id}/manifest", get(bundle_manifest))
+        .route("/bundles/{id}/download", get(bundle_download))
+        .route("/bundles/{id}/verify", post(bundle_verify))
+        .route("/webhooks/{provider}", post(webhook))
+        .route("/openapi.json", get(openapi));
+    Router::new().route("/health", get(|| async { Json(json!({"status": "ok"})) })).nest("/v1", v1).with_state(st)
+}
+
+// ------------------------------------------------------------------ helpers
+
+fn who(st: &St, h: &HeaderMap) -> ApiResult<Principal> {
+    st.auth.authenticate(h)
+}
+
+async fn load(st: &St, kind: &str, id: &str) -> ApiResult<Value> {
+    st.db.get(kind, id).await.map_err(Problem::internal)?.ok_or_else(Problem::not_found)
+}
+
+/// Load an object and its project, enforcing `perm` (404 for non-members).
+async fn scoped(st: &St, p: &Principal, kind: &str, id: &str, perm: Perm) -> ApiResult<(Value, Value)> {
+    let o = load(st, kind, id).await?;
+    let pid = o["projectId"].as_str().unwrap_or("");
+    let proj = load(st, "project", pid).await?;
+    require(&proj, p, perm)?;
+    Ok((o, proj))
+}
+
+async fn project_with(st: &St, p: &Principal, id: &str, perm: Perm) -> ApiResult<Value> {
+    let proj = load(st, "project", id).await?;
+    require(&proj, p, perm)?;
+    Ok(proj)
+}
+
+async fn save(st: &St, kind: &str, doc: &Value) -> ApiResult<()> {
+    let id = doc["id"].as_str().unwrap_or("");
+    let pid = doc["projectId"].as_str().unwrap_or(id);
+    st.db.put(kind, id, pid, doc).await.map_err(Problem::internal)
+}
+
+#[derive(Deserialize)]
+struct Page {
+    cursor: Option<String>,
+    limit: Option<usize>,
+}
+
+fn decode_cursor(c: &Option<String>) -> ApiResult<Option<String>> {
+    match c {
+        None => Ok(None),
+        Some(c) => {
+            let b = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(c).map_err(|_| Problem::invalid("invalid cursor"))?;
+            Ok(Some(String::from_utf8(b).map_err(|_| Problem::invalid("invalid cursor"))?))
+        }
+    }
+}
+
+async fn page(st: &St, kind: &str, project: Option<&str>, q: &Page, filter: impl Fn(&Value) -> bool, view: impl Fn(&Value) -> Value) -> ApiResult<Json<Value>> {
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let mut after = decode_cursor(&q.cursor)?;
+    let mut items = vec![];
+    let mut more = false;
+    // Scan in chunks so filters do not shorten pages.
+    loop {
+        let chunk = st.db.list(kind, project, after.as_deref(), limit + 1).await.map_err(Problem::internal)?;
+        let n = chunk.len();
+        for v in chunk {
+            after = v["id"].as_str().map(String::from);
+            if filter(&v) {
+                if items.len() == limit {
+                    more = true;
+                    break;
+                }
+                items.push(view(&v));
+            }
+        }
+        if more || n <= limit {
+            break;
+        }
+    }
+    let next = if more { items.last().and_then(|v| v["id"].as_str()).map(|id| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(id)) } else { None };
+    Ok(Json(json!({"items": items, "nextCursor": next})))
+}
+
+fn body<T: serde::de::DeserializeOwned>(b: &Bytes) -> ApiResult<T> {
+    serde_json::from_slice(b).map_err(|e| Problem::invalid(format!("invalid request body: {e}")))
+}
+
+/// Idempotent creation: `Idempotency-Key` scoped by principal + route; same body returns the
+/// same logical object, a different body under the same key is 409.
+async fn idempotent(st: &St, p: &Principal, h: &HeaderMap, route: &str, raw: &Bytes, new_ref: &str) -> ApiResult<Option<String>> {
+    let Some(key) = h.get("idempotency-key").and_then(|v| v.to_str().ok()) else { return Ok(None) };
+    if key.is_empty() || key.len() > 200 {
+        return Err(Problem::invalid("Idempotency-Key must be 1..200 characters"));
+    }
+    let scope = format!("{}|{route}|{key}", p.id);
+    let hash = contractlens_core::digest::sha256(raw);
+    match st.db.idempotency(&scope, &hash, new_ref).await.map_err(Problem::internal)? {
+        Ok(r) => Ok(r),
+        Err(()) => Err(Problem::conflict("Idempotency-Key reused with a different request body")),
+    }
+}
+
+fn created(v: Value) -> Response {
+    (StatusCode::CREATED, Json(v)).into_response()
+}
+
+// ------------------------------------------------------------------ meta
+
+async fn capabilities(State(st): State<St>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    who(&st, &h)?;
+    Ok(Json(json!({
+        "semantics": contractlens_core::SEMANTICS_VERSION,
+        "irVersion": contractlens_core::IR_VERSION,
+        "schemaFormats": ["jsonschema", "openapi", "graphql", "sqlddl", "odata", "csv", "schema-ir"],
+        "modes": ["preserve_selected", "bijective", "lens", "explicit_loss"],
+        "statuses": ["PROVED", "COUNTEREXAMPLE", "UNKNOWN", "NOT_APPLICABLE", "INVALID_DOMAIN"],
+        "empiricalStatuses": ["TESTED_PASS", "TESTED_FAIL"],
+        "proofFragment": {
+            "certified": ["field", "lit", "record", "vector", "map_enum", "if", "eq", "ne", "lt", "le", "gt", "ge", "and", "or", "not", "is_missing", "is_null", "is_present", "coalesce", "add", "sub", "mul (by a literal)", "neg", "exact_minor_units", "from_minor_units", "rescale", "scale_ratio", "cast_exact", "len", "index", "vmap", "get", "complement", "item"],
+            "runtimeOnly": ["concat", "parse_int", "to_string", "ts_date", "mul (two variables)"]
+        },
+        "compileTargets": ["wasm", "python", "typescript"],
+        "defaultProfile": contractlens_verify::Profile::default(),
+        "limits": {"maxBodyBytes": st.cfg.max_body_bytes, "maxQueuedJobsPerProject": st.cfg.max_queued_jobs_per_project, "schema": Limits::for_schema_documents(), "mapping": Limits::for_mappings()},
+        "modelProvider": if st.cfg.ai_worker_url.is_some() { "configured (per-project consent required)" } else { "off" },
+    })))
+}
+
+async fn toolchains(State(st): State<St>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    who(&st, &h)?;
+    let rt = contractlens_compile::runtime::load().ok().map(|b| contractlens_core::digest::sha256(&b));
+    Ok(Json(json!({
+        "compiler": contractlens_core::COMPILER_VERSION,
+        "semantics": contractlens_core::SEMANTICS_VERSION,
+        "solver": st.solver.as_ref().map(|s| &s.info),
+        "wasmRuntimeDigest": rt,
+        "metadataBackend": st.db.backend(),
+    })))
+}
+
+async fn worker_pools(State(st): State<St>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    if !p.operator {
+        return Err(Problem::denied("operator role required"));
+    }
+    let jobs = st.db.list("job", None, None, 100_000).await.map_err(Problem::internal)?;
+    let count = |s: &str| jobs.iter().filter(|j| j["state"] == s).count();
+    Ok(Json(json!({"pools": [{
+        "name": "default", "role": st.cfg.role, "workers": st.cfg.workers, "workerId": st.worker_id,
+        "queued": count("queued"), "running": count("running"), "succeeded": count("succeeded"), "failed": count("failed"), "cancelled": count("cancelled")
+    }]})))
+}
+
+async fn openapi() -> Response {
+    ([("content-type", "application/json")], include_str!("../../../schemas/openapi.json")).into_response()
+}
+
+// ------------------------------------------------------------------ projects
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NewProject {
+    name: String,
+    #[serde(default)]
+    ai_consent: bool,
+    #[serde(default)]
+    allow_self_approval: bool,
+}
+
+async fn create_project(State(st): State<St>, h: HeaderMap, raw: Bytes) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    let b: NewProject = body(&raw)?;
+    if b.name.trim().is_empty() || b.name.len() > 100 {
+        return Err(Problem::invalid("name must be 1..100 characters"));
+    }
+    let id = new_id("prj");
+    if let Some(r) = idempotent(&st, &p, &h, "projects", &raw, &id).await? {
+        return Ok(Json(load(&st, "project", &r).await?).into_response());
+    }
+    let doc = json!({"id": id, "projectId": id, "name": b.name, "createdAt": now_ms(), "createdBy": p.id, "members": {p.id.clone(): "Owner"},
+                     "aiConsent": b.ai_consent, "allowSelfApproval": b.allow_self_approval});
+    save(&st, "project", &doc).await?;
+    st.audit(&id, &p, "project.create", &id, json!({})).await?;
+    Ok(created(doc))
+}
+
+async fn list_projects(State(st): State<St>, h: HeaderMap, Query(q): Query<Page>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    page(&st, "project", None, &q, |v| crate::auth::role_in(v, &p).is_some(), |v| v.clone()).await
+}
+
+async fn get_project(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    Ok(Json(project_with(&st, &p, &id, Perm::Read).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Member {
+    principal: String,
+    role: Option<String>,
+}
+
+async fn set_member(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let mut proj = project_with(&st, &p, &id, Perm::Manage).await?;
+    let m: Member = body(&raw)?;
+    match &m.role {
+        Some(r) if crate::auth::Role::parse(r).is_some() => proj["members"][&m.principal] = json!(r),
+        Some(r) => return Err(Problem::invalid(format!("unknown role '{r}'"))),
+        None => {
+            if m.principal == p.id {
+                return Err(Problem::invalid("you cannot remove yourself"));
+            }
+            proj["members"].as_object_mut().map(|o| o.remove(&m.principal));
+        }
+    }
+    save(&st, "project", &proj).await?;
+    st.audit(&id, &p, "project.member", &m.principal, json!({"role": m.role})).await?;
+    Ok(Json(proj))
+}
+
+async fn list_audit(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, Query(q): Query<Page>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    project_with(&st, &p, &id, Perm::Manage).await?;
+    page(&st, "audit", Some(&id), &q, |_| true, |v| v.clone()).await
+}
+
+// ------------------------------------------------------------------ schemas
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NewSchema {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    file_name: Option<String>,
+    text: String,
+}
+
+fn import_text(name: &str, format: Option<&str>, file_name: Option<&str>, text: &str) -> Result<SchemaIr, Problem> {
+    let fmt = match format {
+        Some(f) => Format::parse(f).ok_or_else(|| Problem::invalid(format!("unknown format '{f}'")))?,
+        None => detect(file_name.unwrap_or(""), text).ok_or_else(|| Problem::invalid("cannot detect the schema format; pass `format`"))?,
+    };
+    import(name, text, fmt, &ImportOptions::new()).map_err(|d| {
+        Problem::invalid("schema could not be imported").with_fields(d.iter().map(|x| serde_json::to_value(x).expect("diag")).collect())
+    })
+}
+
+fn valid_name(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+async fn new_schema_revision(st: &St, p: &Principal, schema: &mut Value, b: &NewSchema) -> ApiResult<Value> {
+    let ir = import_text(&b.name, b.format.as_deref(), b.file_name.as_deref(), &b.text)?;
+    let rev = schema["latestRevision"].as_u64().unwrap_or(0) + 1;
+    let id = new_id("srev");
+    let doc = json!({
+        "id": id, "projectId": schema["projectId"], "schemaId": schema["id"], "revision": rev, "createdAt": now_ms(), "createdBy": p.id,
+        "format": ir.format, "digest": ir.digest(), "sourceDigest": ir.source_digest, "textRef": st.cas_put(b.text.as_bytes())?,
+        "ir": ir, "diagnostics": ir.diagnostics, "unsupported": ir.unsupported,
+    });
+    save(st, "schema_revision", &doc).await?;
+    schema["latestRevision"] = rev.into();
+    schema["latestRevisionId"] = json!(id);
+    save(st, "schema", schema).await?;
+    Ok(doc)
+}
+
+async fn create_schema(State(st): State<St>, h: HeaderMap, Path(pid): Path<String>, raw: Bytes) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    project_with(&st, &p, &pid, Perm::Write).await?;
+    let b: NewSchema = body(&raw)?;
+    if !valid_name(&b.name) {
+        return Err(Problem::invalid("schema name must match [A-Za-z0-9_-]{1,64}"));
+    }
+    let existing = st.db.list("schema", Some(&pid), None, 10_000).await.map_err(Problem::internal)?;
+    if existing.iter().any(|s| s["name"] == b.name) {
+        return Err(Problem::conflict(format!("schema '{}' exists; POST a new revision to /v1/schemas/{{id}}/revisions", b.name)));
+    }
+    let id = new_id("sch");
+    let mut schema = json!({"id": id, "projectId": pid, "name": b.name, "createdAt": now_ms(), "latestRevision": 0});
+    let rev = new_schema_revision(&st, &p, &mut schema, &b).await?;
+    st.audit(&pid, &p, "schema.create", &id, json!({"revision": rev["id"]})).await?;
+    Ok(created(json!({"schema": schema, "revision": rev})))
+}
+
+async fn list_schemas(State(st): State<St>, h: HeaderMap, Path(pid): Path<String>, Query(q): Query<Page>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    project_with(&st, &p, &pid, Perm::Read).await?;
+    page(&st, "schema", Some(&pid), &q, |_| true, |v| v.clone()).await
+}
+
+async fn get_schema(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    Ok(Json(scoped(&st, &p, "schema", &id, Perm::Read).await?.0))
+}
+
+fn rev_summary(v: &Value) -> Value {
+    let mut s = v.clone();
+    if let Some(o) = s.as_object_mut() {
+        o.remove("ir");
+    }
+    s
+}
+
+async fn list_schema_revisions(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, Query(q): Query<Page>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (s, _) = scoped(&st, &p, "schema", &id, Perm::Read).await?;
+    let pid = s["projectId"].as_str().unwrap_or("").to_string();
+    page(&st, "schema_revision", Some(&pid), &q, |v| v["schemaId"] == json!(id), rev_summary).await
+}
+
+async fn add_schema_revision(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    let (mut s, _) = scoped(&st, &p, "schema", &id, Perm::Write).await?;
+    let mut b: NewSchema = body(&raw)?;
+    b.name = s["name"].as_str().unwrap_or("").to_string();
+    let rev = new_schema_revision(&st, &p, &mut s, &b).await?;
+    Ok(created(rev))
+}
+
+async fn validate_schema(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (s, _) = scoped(&st, &p, "schema", &id, Perm::Read).await?;
+    let mut b: NewSchema = body(&raw)?;
+    b.name = s["name"].as_str().unwrap_or("").to_string();
+    match import_text(&b.name, b.format.as_deref(), b.file_name.as_deref(), &b.text) {
+        Ok(ir) => Ok(Json(json!({"valid": true, "digest": ir.digest(), "diagnostics": ir.diagnostics, "unsupported": ir.unsupported, "entities": ir.entities.keys().collect::<Vec<_>>()}))),
+        Err(e) => Ok(Json(json!({"valid": false, "message": e.message, "diagnostics": e.fields}))),
+    }
+}
+
+async fn get_schema_revision(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    Ok(Json(scoped(&st, &p, "schema_revision", &id, Perm::Read).await?.0))
+}
+
+async fn schema_revision_diagnostics(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (r, _) = scoped(&st, &p, "schema_revision", &id, Perm::Read).await?;
+    Ok(Json(json!({"diagnostics": r["diagnostics"], "unsupported": r["unsupported"]})))
+}
+
+// ------------------------------------------------------------------ mappings
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NewMapping {
+    #[serde(default)]
+    name: Option<String>,
+    text: String,
+    /// Pin schema revisions by schema name (default: latest revision of each schema).
+    #[serde(default)]
+    schema_revisions: BTreeMap<String, String>,
+}
+
+/// Type-check mapping text against the project's schema revisions.
+async fn check_text(st: &St, pid: &str, text: &str, pins: &BTreeMap<String, String>) -> ApiResult<Value> {
+    let (spec, _) = parse_mapping(text, &Limits::for_mappings()).map_err(|d| Problem::invalid("invalid mapping").with_fields(d.iter().map(|x| serde_json::to_value(x).expect("diag")).collect()))?;
+    let schemas = st.db.list("schema", Some(pid), None, 10_000).await.map_err(Problem::internal)?;
+    let resolve = async |name: &str| -> ApiResult<(String, SchemaIr)> {
+        let s = schemas.iter().find(|s| s["name"] == name).ok_or_else(|| Problem::invalid(format!("schema '{name}' does not exist in this project")))?;
+        let rid = match pins.get(name) {
+            Some(r) => r.clone(),
+            None => s["latestRevisionId"].as_str().unwrap_or("").to_string(),
+        };
+        let r = load(st, "schema_revision", &rid).await?;
+        if r["schemaId"] != s["id"] {
+            return Err(Problem::invalid(format!("revision {rid} does not belong to schema '{name}'")));
+        }
+        Ok((rid, serde_json::from_value(r["ir"].clone()).map_err(Problem::internal)?))
+    };
+    let (srid, src) = resolve(spec.source.schema()).await?;
+    let (trid, tgt) = resolve(spec.target.schema()).await?;
+    let (ir, diags) = compile(&CompileInput { spec: &spec, source: &src, target: &tgt });
+    Ok(json!({
+        "spec": spec, "sourceSchemaRevisionId": srid, "targetSchemaRevisionId": trid,
+        "ok": ir.is_some(), "irDigest": ir.as_ref().map(|i| i.digest()), "ir": ir, "diagnostics": diags,
+        "sourceSchema": src, "targetSchema": tgt,
+    }))
+}
+
+async fn new_mapping_revision(st: &St, p: &Principal, m: &mut Value, b: &NewMapping) -> ApiResult<Value> {
+    let pid = m["projectId"].as_str().unwrap_or("").to_string();
+    let checked = check_text(st, &pid, &b.text, &b.schema_revisions).await?;
+    let rev = m["latestRevision"].as_u64().unwrap_or(0) + 1;
+    let id = new_id("mrev");
+    let mut doc = checked;
+    doc["id"] = json!(id);
+    doc["projectId"] = json!(pid);
+    doc["mappingId"] = m["id"].clone();
+    doc["revision"] = rev.into();
+    doc["text"] = json!(b.text);
+    doc["createdAt"] = now_ms().into();
+    doc["createdBy"] = json!(p.id);
+    save(st, "mapping_revision", &doc).await?;
+    m["latestRevision"] = rev.into();
+    m["latestRevisionId"] = json!(id);
+    save(st, "mapping", m).await?;
+    Ok(doc)
+}
+
+fn mrev_view(v: &Value) -> Value {
+    let mut s = v.clone();
+    if let Some(o) = s.as_object_mut() {
+        for k in ["ir", "sourceSchema", "targetSchema"] {
+            o.remove(k);
+        }
+    }
+    s
+}
+
+async fn create_mapping(State(st): State<St>, h: HeaderMap, Path(pid): Path<String>, raw: Bytes) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    project_with(&st, &p, &pid, Perm::Write).await?;
+    let b: NewMapping = body(&raw)?;
+    let (spec, _) = parse_mapping(&b.text, &Limits::for_mappings()).map_err(|d| Problem::invalid("invalid mapping").with_fields(d.iter().map(|x| serde_json::to_value(x).expect("diag")).collect()))?;
+    let name = b.name.clone().or(spec.name.clone()).ok_or_else(|| Problem::invalid("mapping needs a name"))?;
+    if !valid_name(&name) {
+        return Err(Problem::invalid("mapping name must match [A-Za-z0-9_-]{1,64}"));
+    }
+    let existing = st.db.list("mapping", Some(&pid), None, 10_000).await.map_err(Problem::internal)?;
+    if existing.iter().any(|s| s["name"] == name) {
+        return Err(Problem::conflict(format!("mapping '{name}' exists; POST a new revision")));
+    }
+    let id = new_id("map");
+    let mut m = json!({"id": id, "projectId": pid, "name": name, "createdAt": now_ms(), "latestRevision": 0});
+    let rev = new_mapping_revision(&st, &p, &mut m, &b).await?;
+    st.audit(&pid, &p, "mapping.create", &id, json!({"revision": rev["id"]})).await?;
+    Ok(created(json!({"mapping": m, "revision": mrev_view(&rev)})))
+}
+
+async fn list_mappings(State(st): State<St>, h: HeaderMap, Path(pid): Path<String>, Query(q): Query<Page>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    project_with(&st, &p, &pid, Perm::Read).await?;
+    page(&st, "mapping", Some(&pid), &q, |_| true, |v| v.clone()).await
+}
+
+async fn get_mapping(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    Ok(Json(scoped(&st, &p, "mapping", &id, Perm::Read).await?.0))
+}
+
+async fn list_mapping_revisions(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, Query(q): Query<Page>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (m, _) = scoped(&st, &p, "mapping", &id, Perm::Read).await?;
+    let pid = m["projectId"].as_str().unwrap_or("").to_string();
+    page(&st, "mapping_revision", Some(&pid), &q, |v| v["mappingId"] == json!(id), mrev_view).await
+}
+
+async fn add_mapping_revision(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    let (mut m, _) = scoped(&st, &p, "mapping", &id, Perm::Write).await?;
+    let b: NewMapping = body(&raw)?;
+    let rev = new_mapping_revision(&st, &p, &mut m, &b).await?;
+    Ok(created(mrev_view(&rev)))
+}
+
+async fn validate_mapping(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (m, _) = scoped(&st, &p, "mapping", &id, Perm::Read).await?;
+    let b: NewMapping = body(&raw)?;
+    let c = check_text(&st, m["projectId"].as_str().unwrap_or(""), &b.text, &b.schema_revisions).await?;
+    Ok(Json(json!({"ok": c["ok"], "irDigest": c["irDigest"], "diagnostics": c["diagnostics"]})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SuggestReq {
+    source: String,
+    target: String,
+    #[serde(default)]
+    use_model: bool,
+}
+
+async fn suggest_mapping(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (m, proj) = scoped(&st, &p, "mapping", &id, Perm::Write).await?;
+    let b: SuggestReq = body(&raw)?;
+    let pid = m["projectId"].as_str().unwrap_or("").to_string();
+    let schemas = st.db.list("schema", Some(&pid), None, 10_000).await.map_err(Problem::internal)?;
+    let ent = async |r: &str| -> ApiResult<contractlens_core::schema::Ty> {
+        let (name, e) = r.split_once('#').map(|(a, b)| (a, Some(b))).unwrap_or((r, None));
+        let s = schemas.iter().find(|s| s["name"] == name).ok_or_else(|| Problem::invalid(format!("schema '{name}' does not exist")))?;
+        let rev = load(&st, "schema_revision", s["latestRevisionId"].as_str().unwrap_or("")).await?;
+        let ir: SchemaIr = serde_json::from_value(rev["ir"].clone()).map_err(Problem::internal)?;
+        ir.resolve_entity(e).map_err(Problem::invalid)
+    };
+    let src = ent(&b.source).await?;
+    let tgt = ent(&b.target).await?;
+    if b.use_model {
+        let Some(url) = &st.cfg.ai_worker_url else { return Err(Problem::denied("the model provider is off on this server")) };
+        if proj["aiConsent"] != json!(true) {
+            return Err(Problem::denied("the project has not consented to model-backed suggestions"));
+        }
+        // Only names, types and annotations leave the service: never sample values.
+        let req = json!({"source": {"ref": b.source, "type": src}, "target": {"ref": b.target, "type": tgt}});
+        let r = st.http.post(format!("{}/v1/suggest", url.trim_end_matches('/'))).json(&req).send().await.map_err(Problem::internal)?;
+        if !r.status().is_success() {
+            return Err(Problem::new(StatusCode::BAD_GATEWAY, "INTERNAL_ERROR", "AI worker failed"));
+        }
+        let mut v: Value = r.json().await.map_err(Problem::internal)?;
+        // The model output is untrusted: it is type-checked before it is returned.
+        let draft = v["draft"].as_str().unwrap_or("").to_string();
+        let check = check_text(&st, &pid, &draft, &BTreeMap::new()).await;
+        v["origin"] = json!("model");
+        v["reviewRequired"] = json!(true);
+        v["typeCheck"] = match check {
+            Ok(c) => json!({"ok": c["ok"], "diagnostics": c["diagnostics"]}),
+            Err(e) => json!({"ok": false, "message": e.message, "diagnostics": e.fields}),
+        };
+        st.audit(&pid, &p, "mapping.suggest.model", &id, json!({"bytesSent": req.to_string().len()})).await?;
+        return Ok(Json(v));
+    }
+    let draft = contractlens_engine::suggest::draft(&b.source, &b.target, &src, &tgt);
+    Ok(Json(json!({"origin": "deterministic", "reviewRequired": true, "draft": draft})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ApproveReq {
+    revision_id: String,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+async fn approve_mapping(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    let (m, proj) = scoped(&st, &p, "mapping", &id, Perm::Approve).await?;
+    let b: ApproveReq = body(&raw)?;
+    let rev = load(&st, "mapping_revision", &b.revision_id).await?;
+    if rev["mappingId"] != m["id"] {
+        return Err(Problem::not_found());
+    }
+    if rev["ok"] != json!(true) {
+        return Err(Problem::invalid("only revisions that type-check can be approved"));
+    }
+    if !p.local && rev["createdBy"] == json!(p.id) && proj["allowSelfApproval"] != json!(true) {
+        return Err(Problem::denied("separation of duties: the author of a revision cannot approve it"));
+    }
+    let existing = st.db.list("mapping_version", m["projectId"].as_str(), None, 100_000).await.map_err(Problem::internal)?;
+    if let Some(v) = existing.iter().find(|v| v["revisionId"] == json!(b.revision_id)) {
+        return Ok(Json(v.clone()).into_response());
+    }
+    let vid = new_id("mver");
+    let doc = json!({
+        "id": vid, "projectId": m["projectId"], "mappingId": id, "mappingName": m["name"], "revisionId": b.revision_id, "revision": rev["revision"],
+        "irDigest": rev["irDigest"], "ir": rev["ir"], "text": rev["text"], "sourceSchema": rev["sourceSchema"], "targetSchema": rev["targetSchema"],
+        "sourceSchemaRevisionId": rev["sourceSchemaRevisionId"], "targetSchemaRevisionId": rev["targetSchemaRevisionId"],
+        "approvedBy": p.id, "approvedAt": now_ms(), "note": b.note, "immutable": true,
+    });
+    save(&st, "mapping_version", &doc).await?;
+    st.audit(m["projectId"].as_str().unwrap_or(""), &p, "mapping.approve", &vid, json!({"revisionId": b.revision_id, "irDigest": rev["irDigest"]})).await?;
+    Ok(created(doc))
+}
+
+fn ver_view(v: &Value) -> Value {
+    let mut s = v.clone();
+    if let Some(o) = s.as_object_mut() {
+        for k in ["ir", "sourceSchema", "targetSchema"] {
+            o.remove(k);
+        }
+    }
+    s
+}
+
+async fn list_versions(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, Query(q): Query<Page>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (m, _) = scoped(&st, &p, "mapping", &id, Perm::Read).await?;
+    let pid = m["projectId"].as_str().unwrap_or("").to_string();
+    page(&st, "mapping_version", Some(&pid), &q, |v| v["mappingId"] == json!(id), ver_view).await
+}
+
+async fn get_version(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    Ok(Json(ver_view(&scoped(&st, &p, "mapping_version", &id, Perm::Read).await?.0)))
+}
+
+// ------------------------------------------------------------------ jobs
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VerifyReq {
+    #[serde(default)]
+    profile: Option<contractlens_verify::Profile>,
+    #[serde(default)]
+    samples: Option<usize>,
+}
+
+async fn enqueue(st: &St, p: &Principal, h: &HeaderMap, raw: &Bytes, route: &str, pid: &str, kind: &str, input: Value) -> ApiResult<Response> {
+    let id = new_id("job");
+    if let Some(r) = idempotent(st, p, h, route, raw, &id).await? {
+        return Ok(Json(load(st, "job", &r).await?).into_response());
+    }
+    let active = st.db.list("job", Some(pid), None, 100_000).await.map_err(Problem::internal)?;
+    if active.iter().filter(|j| j["state"] == "queued" || j["state"] == "running").count() >= st.cfg.max_queued_jobs_per_project {
+        return Err(Problem::limit("too many queued jobs for this project"));
+    }
+    let doc = json!({"id": id, "projectId": pid, "kind": kind, "state": "queued", "input": input, "createdBy": p.id, "createdAt": now_ms(),
+                     "attempts": 0, "cancelRequested": false, "result": null, "error": null});
+    save(st, "job", &doc).await?;
+    st.db.append_event(&id, json!({"type": "queued", "at": now_ms()})).await.map_err(Problem::internal)?;
+    Ok((StatusCode::ACCEPTED, Json(doc)).into_response())
+}
+
+async fn create_verification_job(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    let (v, _) = scoped(&st, &p, "mapping_version", &id, Perm::Write).await?;
+    let b: VerifyReq = if raw.is_empty() { VerifyReq::default() } else { body(&raw)? };
+    let input = json!({"versionIds": [id], "profile": b.profile.unwrap_or_default(), "samples": b.samples.unwrap_or(2000).min(20_000)});
+    enqueue(&st, &p, &h, &raw, &format!("verify:{id}"), v["projectId"].as_str().unwrap_or(""), "verification", input).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CompileReq {
+    #[serde(default = "all_targets")]
+    targets: Vec<String>,
+    #[serde(default)]
+    allow_unverified: bool,
+}
+
+fn all_targets() -> Vec<String> {
+    vec!["wasm".into(), "python".into(), "typescript".into()]
+}
+
+async fn verified_job_for(st: &St, pid: &str, vid: &str) -> ApiResult<Option<Value>> {
+    let jobs = st.db.list("job", Some(pid), None, 100_000).await.map_err(Problem::internal)?;
+    Ok(jobs.into_iter().rev().find(|j| j["kind"] == "verification" && j["input"]["versionIds"] == json!([vid]) && j["state"] == "succeeded" && j["result"]["verdict"] == "verified"))
+}
+
+async fn create_compile_job(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    let (v, proj) = scoped(&st, &p, "mapping_version", &id, Perm::Write).await?;
+    let b: CompileReq = if raw.is_empty() { serde_json::from_value(json!({})).expect("default") } else { body(&raw)? };
+    for t in &b.targets {
+        if !["wasm", "python", "typescript"].contains(&t.as_str()) {
+            return Err(Problem::invalid(format!("unknown target '{t}'")));
+        }
+    }
+    let pid = v["projectId"].as_str().unwrap_or("").to_string();
+    let verified = verified_job_for(&st, &pid, &id).await?;
+    if verified.is_none() {
+        if !b.allow_unverified {
+            return Err(Problem::approval("compile requires a succeeded verification job with verdict `verified` (or allowUnverified by an approver)"));
+        }
+        require(&proj, &p, Perm::Approve)?;
+        st.audit(&pid, &p, "compile.unverified", &id, json!({})).await?;
+    }
+    let input = json!({"versionId": id, "targets": b.targets, "verificationJobId": verified.map(|j| j["id"].clone())});
+    enqueue(&st, &p, &h, &raw, &format!("compile:{id}"), &pid, "compile", input).await
+}
+
+async fn job_scoped(st: &St, h: &HeaderMap, id: &str, perm: Perm) -> ApiResult<Value> {
+    let p = who(st, h)?;
+    Ok(scoped(st, &p, "job", id, perm).await?.0)
+}
+
+async fn get_job(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    Ok(Json(job_scoped(&st, &h, &id, Perm::Read).await?))
+}
+
+#[derive(Deserialize)]
+struct EvQuery {
+    after: Option<u64>,
+}
+
+/// Server-sent events with ids; reconnect with `Last-Event-ID` (or `?after=`).
+async fn job_events(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, Query(q): Query<EvQuery>) -> ApiResult<Response> {
+    job_scoped(&st, &h, &id, Perm::Read).await?;
+    let start = h.get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).or(q.after).unwrap_or(0u64);
+    let stream = futures_util::stream::unfold((st, id, start, false), |(st, id, after, done)| async move {
+        if done {
+            return None;
+        }
+        let mut waited = 0u64;
+        loop {
+            let evs = st.db.events(&id, after).await.unwrap_or_default();
+            if !evs.is_empty() {
+                let last = evs.last().and_then(|e| e["seq"].as_u64()).unwrap_or(after);
+                let batch: Vec<Result<Event, std::convert::Infallible>> =
+                    evs.iter().map(|e| Ok(Event::default().id(e["seq"].to_string()).event(e["type"].as_str().unwrap_or("message")).data(e.to_string()))).collect();
+                return Some((futures_util::stream::iter(batch), (st, id, last, false)));
+            }
+            let job = st.db.get("job", &id).await.ok().flatten();
+            let terminal = job.as_ref().is_some_and(|j| ["succeeded", "failed", "cancelled"].contains(&j["state"].as_str().unwrap_or("")));
+            if terminal || waited > 600_000 {
+                return Some((futures_util::stream::iter(vec![Ok(Event::default().event("end").data("{}"))]), (st, id, after, true)));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            waited += 300;
+        }
+    });
+    use futures_util::StreamExt;
+    Ok(Sse::new(stream.flatten()).keep_alive(KeepAlive::default()).into_response())
+}
+
+async fn job_obligations(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let j = job_scoped(&st, &h, &id, Perm::Read).await?;
+    let r = &j["result"]["report"];
+    Ok(Json(json!({"state": j["state"], "verdict": j["result"]["verdict"], "summary": r["summary"], "assumptions": r["assumptions"], "solver": r["solver"],
+                   "profile": r["profile"], "obligations": r["results"].as_array().map(|a| a.iter().map(|o| {
+                       let mut o = o.clone();
+                       if let Some(m) = o.as_object_mut() { m.remove("smt"); m.remove("witness"); }
+                       o
+                   }).collect::<Vec<_>>())})))
+}
+
+async fn job_witnesses(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let j = job_scoped(&st, &h, &id, Perm::Read).await?;
+    let mut out = vec![];
+    for o in j["result"]["report"]["results"].as_array().cloned().unwrap_or_default() {
+        if o["witness"]["validated"] == json!(true) && o["status"] == "COUNTEREXAMPLE" {
+            out.push(json!({"obligation": o["id"], "source": "solver", "witness": o["witness"]}));
+        }
+        if !o["empirical"]["witness"].is_null() {
+            out.push(json!({"obligation": o["id"], "source": "empirical", "witness": o["empirical"]["witness"]}));
+        }
+    }
+    Ok(Json(json!({"items": out})))
+}
+
+async fn cancel_job(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (mut j, _) = scoped(&st, &p, "job", &id, Perm::Operate).await?;
+    match j["state"].as_str().unwrap_or("") {
+        "queued" => {
+            j["state"] = json!("cancelled");
+            j["finishedAt"] = now_ms().into();
+        }
+        "running" => j["cancelRequested"] = json!(true),
+        _ => return Ok(Json(j)), // idempotent on terminal jobs
+    }
+    save(&st, "job", &j).await?;
+    if let Some(flag) = st.cancels.lock().await.get(&id) {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    st.db.append_event(&id, json!({"type": "cancel_requested", "at": now_ms(), "by": p.id})).await.map_err(Problem::internal)?;
+    st.audit(j["projectId"].as_str().unwrap_or(""), &p, "job.cancel", &id, json!({})).await?;
+    Ok(Json(j))
+}
+
+async fn compile_diagnostics(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let j = job_scoped(&st, &h, &id, Perm::Read).await?;
+    Ok(Json(json!({"state": j["state"], "error": j["error"], "diagnostics": j["result"]["diagnostics"]})))
+}
+
+async fn compile_artifacts(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let j = job_scoped(&st, &h, &id, Perm::Read).await?;
+    Ok(Json(json!({"state": j["state"], "artifacts": j["result"]["artifacts"]})))
+}
+
+async fn download_artifact(State(st): State<St>, h: HeaderMap, Path((id, n)): Path<(String, usize)>) -> ApiResult<Response> {
+    let j = job_scoped(&st, &h, &id, Perm::Read).await?;
+    let a = j["result"]["artifacts"].get(n).ok_or_else(Problem::not_found)?;
+    let bytes = st.cas_get(a["sha256"].as_str().unwrap_or(""))?;
+    let name = a["path"].as_str().unwrap_or("artifact").rsplit('/').next().unwrap_or("artifact").replace('"', "");
+    Ok(([("content-type", "application/octet-stream".to_string()), ("content-disposition", format!("attachment; filename=\"{name}\""))], bytes).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TestReq {
+    #[serde(default)]
+    fixtures: Vec<contractlens_engine::Fixture>,
+    #[serde(default)]
+    samples: Option<usize>,
+}
+
+fn version_ir(v: &Value) -> ApiResult<TransformIr> {
+    let ir: TransformIr = serde_json::from_value(v["ir"].clone()).map_err(Problem::internal)?;
+    if json!(ir.digest()) != v["irDigest"] {
+        return Err(Problem::internal("stored IR does not match its digest"));
+    }
+    Ok(ir)
+}
+
+async fn test_version(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (v, _) = scoped(&st, &p, "mapping_version", &id, Perm::Write).await?;
+    let b: TestReq = body(&raw)?;
+    let ir = version_ir(&v)?;
+    let samples = b.samples.unwrap_or(300).min(2000);
+    let r = tokio::task::spawn_blocking(move || contractlens_engine::run_tests(&ir, &b.fixtures, samples, &[])).await.map_err(Problem::internal)??;
+    Ok(Json(serde_json::to_value(r).expect("json")))
+}
+
+// ------------------------------------------------------------------ compositions & drift
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NewComposition {
+    name: String,
+    stages: Vec<String>,
+}
+
+async fn create_composition(State(st): State<St>, h: HeaderMap, Path(pid): Path<String>, raw: Bytes) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    project_with(&st, &p, &pid, Perm::Write).await?;
+    let b: NewComposition = body(&raw)?;
+    if b.stages.len() < 2 || b.stages.len() > 8 {
+        return Err(Problem::invalid("a composition has 2..8 stages"));
+    }
+    let mut warnings = vec![];
+    let mut prev: Option<Value> = None;
+    for s in &b.stages {
+        let v = load(&st, "mapping_version", s).await?;
+        if v["projectId"] != json!(pid) {
+            return Err(Problem::not_found());
+        }
+        if let Some(pv) = &prev {
+            if pv["targetSchemaRevisionId"] != v["sourceSchemaRevisionId"] {
+                warnings.push(format!("{} -> {}: hand-off schema revisions differ; checked as an obligation", pv["id"], v["id"]));
+            }
+        }
+        prev = Some(v);
+    }
+    let id = new_id("cmp");
+    let input = json!({"versionIds": b.stages, "profile": contractlens_verify::Profile::default(), "samples": 2000, "compositionId": id});
+    let job = enqueue(&st, &p, &h, &raw, &format!("compose:{pid}"), &pid, "verification", input).await?;
+    let (_, bytes) = (job.status(), axum::body::to_bytes(job.into_body(), usize::MAX).await.map_err(Problem::internal)?);
+    let jobv: Value = serde_json::from_slice(&bytes).map_err(Problem::internal)?;
+    let doc = json!({"id": id, "projectId": pid, "name": b.name, "stages": b.stages, "warnings": warnings, "verificationJobId": jobv["id"], "createdAt": now_ms(), "createdBy": p.id});
+    save(&st, "composition", &doc).await?;
+    Ok(created(json!({"composition": doc, "job": jobv})))
+}
+
+async fn list_compositions(State(st): State<St>, h: HeaderMap, Path(pid): Path<String>, Query(q): Query<Page>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    project_with(&st, &p, &pid, Perm::Read).await?;
+    page(&st, "composition", Some(&pid), &q, |_| true, |v| v.clone()).await
+}
+
+async fn get_composition(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    Ok(Json(scoped(&st, &p, "composition", &id, Perm::Read).await?.0))
+}
+
+async fn composition_obligations(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (c, _) = scoped(&st, &p, "composition", &id, Perm::Read).await?;
+    job_obligations(State(st), h, Path(c["verificationJobId"].as_str().unwrap_or("").to_string())).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DriftReq {
+    from_revision_id: String,
+    to_revision_id: String,
+}
+
+async fn create_drift_check(State(st): State<St>, h: HeaderMap, Path(pid): Path<String>, raw: Bytes) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    project_with(&st, &p, &pid, Perm::Write).await?;
+    let b: DriftReq = body(&raw)?;
+    let a = load(&st, "schema_revision", &b.from_revision_id).await?;
+    let c = load(&st, "schema_revision", &b.to_revision_id).await?;
+    if a["projectId"] != json!(pid) || c["projectId"] != json!(pid) || a["schemaId"] != c["schemaId"] {
+        return Err(Problem::invalid("both revisions must belong to the same schema of this project"));
+    }
+    let old: SchemaIr = serde_json::from_value(a["ir"].clone()).map_err(Problem::internal)?;
+    let new: SchemaIr = serde_json::from_value(c["ir"].clone()).map_err(Problem::internal)?;
+    let overall = contractlens_engine::drift_check(&old, &new, None);
+    let mut affected = vec![];
+    for v in st.db.list("mapping_version", Some(&pid), None, 100_000).await.map_err(Problem::internal)? {
+        if v["sourceSchemaRevisionId"] != json!(b.from_revision_id) && v["targetSchemaRevisionId"] != json!(b.from_revision_id) {
+            continue;
+        }
+        let ir = version_ir(&v)?;
+        let r = contractlens_engine::drift_check(&old, &new, Some(&ir));
+        if !r.affected.is_empty() {
+            affected.push(json!({"mappingVersionId": v["id"], "mapping": v["mappingName"], "changes": r.affected,
+                                 "status": if r.exit == contractlens_engine::exit::VIOLATION { "breaking" } else { "reverify" }, "staleProof": true}));
+        }
+    }
+    let id = new_id("drf");
+    let doc = json!({"id": id, "projectId": pid, "fromRevisionId": b.from_revision_id, "toRevisionId": b.to_revision_id, "diff": overall.diff,
+                     "affectedMappingVersions": affected, "createdAt": now_ms(), "createdBy": p.id});
+    save(&st, "drift_check", &doc).await?;
+    Ok(created(doc))
+}
+
+async fn drift_results(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    Ok(Json(scoped(&st, &p, "drift_check", &id, Perm::Read).await?.0))
+}
+
+// ------------------------------------------------------------------ bundles
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BundleReq {
+    #[serde(default)]
+    verification_job_id: Option<String>,
+    #[serde(default)]
+    allow_unverified: bool,
+}
+
+async fn create_bundle(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    let (v, proj) = scoped(&st, &p, "mapping_version", &id, Perm::Write).await?;
+    let b: BundleReq = if raw.is_empty() { BundleReq::default() } else { body(&raw)? };
+    let pid = v["projectId"].as_str().unwrap_or("").to_string();
+    let job = match &b.verification_job_id {
+        Some(j) => {
+            let j = load(&st, "job", j).await?;
+            if j["projectId"] != json!(pid) || j["input"]["versionIds"] != json!([id]) || j["state"] != "succeeded" {
+                return Err(Problem::invalid("the verification job must be a succeeded job of this mapping version"));
+            }
+            j
+        }
+        None => verified_job_for(&st, &pid, &id).await?.ok_or_else(|| Problem::approval("no verified verification job for this mapping version"))?,
+    };
+    if job["result"]["verdict"] != "verified" {
+        if !b.allow_unverified {
+            return Err(Problem::approval("bundle export requires verdict `verified` (or allowUnverified by an approver)"));
+        }
+        require(&proj, &p, Perm::Approve)?;
+    }
+    let ir = version_ir(&v)?;
+    let report: contractlens_verify::Report = serde_json::from_value(job["result"]["report"].clone()).map_err(Problem::internal)?;
+    let stored = contractlens_engine::store::Stored {
+        meta: contractlens_engine::store::ResultMeta {
+            id: job["id"].as_str().unwrap_or("").to_string(),
+            kind: "verification".into(),
+            name: v["mappingName"].as_str().unwrap_or("mapping").to_string(),
+            created_at: now_ms() / 1000,
+            mapping_paths: vec![],
+            mapping_digests: vec![contractlens_core::digest::sha256(v["text"].as_str().unwrap_or("").as_bytes())],
+            ir_digests: vec![ir.digest()],
+            source_schema_digests: vec![],
+            target_schema_digests: vec![],
+            verdict: report.verdict.clone(),
+        },
+        report,
+        irs: vec![ir],
+        specs: vec![v["text"].as_str().unwrap_or("").to_string()],
+        schemas: vec![(
+            serde_json::from_value(v["sourceSchema"].clone()).map_err(Problem::internal)?,
+            serde_json::from_value(v["targetSchema"].clone()).map_err(Problem::internal)?,
+        )],
+    };
+    let key = st.signing_key.clone();
+    let solver = st.solver.clone();
+    let zip = tokio::task::spawn_blocking(move || contractlens_engine::export_bundle(&stored, key.as_ref(), solver.as_ref())).await.map_err(Problem::internal)??;
+    let verified = contractlens_compile::bundle::verify(&zip, &[], false).map_err(Problem::internal)?;
+    let bid = new_id("bdl");
+    let digest = st.cas_put(&zip)?;
+    let doc = json!({"id": bid, "projectId": pid, "mappingVersionId": id, "verificationJobId": job["id"], "sha256": digest, "size": zip.len(),
+                     "signed": st.signing_key.is_some(), "manifest": verified.manifest, "createdAt": now_ms(), "createdBy": p.id});
+    save(&st, "bundle", &doc).await?;
+    st.audit(&pid, &p, "bundle.export", &bid, json!({"sha256": digest})).await?;
+    Ok(created(doc))
+}
+
+async fn get_bundle(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (mut b, _) = scoped(&st, &p, "bundle", &id, Perm::Read).await?;
+    if let Some(o) = b.as_object_mut() {
+        o.remove("manifest");
+    }
+    Ok(Json(b))
+}
+
+async fn bundle_manifest(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    Ok(Json(scoped(&st, &p, "bundle", &id, Perm::Read).await?.0["manifest"].clone()))
+}
+
+async fn bundle_download(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    let (b, _) = scoped(&st, &p, "bundle", &id, Perm::Read).await?;
+    let bytes = st.cas_get(b["sha256"].as_str().unwrap_or(""))?;
+    st.audit(b["projectId"].as_str().unwrap_or(""), &p, "bundle.download", &id, json!({})).await?;
+    Ok(([("content-type", "application/zip".to_string()), ("content-disposition", format!("attachment; filename=\"{id}.clbundle.zip\""))], bytes).into_response())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BundleVerifyReq {
+    #[serde(default)]
+    trusted_keys: Vec<String>,
+    #[serde(default)]
+    replay: bool,
+}
+
+async fn bundle_verify(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, raw: Bytes) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (b, _) = scoped(&st, &p, "bundle", &id, Perm::Read).await?;
+    let req: BundleVerifyReq = if raw.is_empty() { BundleVerifyReq::default() } else { body(&raw)? };
+    let zip = st.cas_get(b["sha256"].as_str().unwrap_or(""))?;
+    let mut keys = vec![];
+    for k in &req.trusted_keys {
+        keys.push(contractlens_compile::bundle::verifying_key_from_hex(k).map_err(Problem::invalid)?);
+    }
+    if let Some(k) = &st.signing_key {
+        keys.push(k.verifying_key());
+    }
+    let require_sig = b["signed"] == json!(true);
+    if req.replay {
+        let solver = st.solver.clone();
+        let r = tokio::task::spawn_blocking(move || contractlens_engine::replay_bundle(&zip, &keys, require_sig, solver.as_ref())).await.map_err(Problem::internal)?;
+        return Ok(Json(match r {
+            Ok(r) => json!({"valid": true, "replay": r}),
+            Err(e) => json!({"valid": false, "message": e.message}),
+        }));
+    }
+    Ok(Json(match contractlens_compile::bundle::verify(&zip, &keys, require_sig) {
+        Ok(v) => json!({"valid": true, "signedBy": v.signed_by, "files": v.manifest.files.len()}),
+        Err(e) => json!({"valid": false, "message": e}),
+    }))
+}
+
+// ------------------------------------------------------------------ webhooks
+
+/// Signed webhook receiver (read-only: records the event, never writes elsewhere).
+/// `X-ContractLens-Signature: sha256=<hex HMAC of "<timestamp>.<body>">`,
+/// `X-ContractLens-Timestamp` within 5 minutes and a unique `X-ContractLens-Delivery`;
+/// GitHub-style `X-Hub-Signature-256` + `X-GitHub-Delivery` are accepted too.
+async fn webhook(State(st): State<St>, h: HeaderMap, Path(provider): Path<String>, raw: Bytes) -> ApiResult<Response> {
+    use hmac::{KeyInit, Mac};
+    let Some(secret) = &st.webhook_secret else { return Err(Problem::not_found()) };
+    if !valid_name(&provider) {
+        return Err(Problem::not_found());
+    }
+    let hv = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(String::from);
+    let (sig, signed, delivery) = if let Some(s) = hv("x-contractlens-signature") {
+        let ts: i64 = hv("x-contractlens-timestamp").and_then(|t| t.parse().ok()).ok_or_else(|| Problem::denied("missing timestamp"))?;
+        let now = (now_ms() / 1000) as i64;
+        if (now - ts).abs() > 300 {
+            return Err(Problem::denied("stale webhook timestamp"));
+        }
+        let mut m = ts.to_string().into_bytes();
+        m.push(b'.');
+        m.extend_from_slice(&raw);
+        (s, m, hv("x-contractlens-delivery"))
+    } else if let Some(s) = hv("x-hub-signature-256") {
+        (s, raw.to_vec(), hv("x-github-delivery"))
+    } else {
+        return Err(Problem::denied("missing signature"));
+    };
+    let hexsig = sig.strip_prefix("sha256=").ok_or_else(|| Problem::denied("bad signature format"))?;
+    let want = hex::decode(hexsig).map_err(|_| Problem::denied("bad signature format"))?;
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret).map_err(Problem::internal)?;
+    mac.update(&signed);
+    mac.verify_slice(&want).map_err(|_| Problem::denied("invalid signature"))?;
+    let delivery = delivery.ok_or_else(|| Problem::denied("missing delivery id"))?;
+    if !st.db.record_delivery(&format!("{provider}:{delivery}")).await.map_err(Problem::internal)? {
+        return Err(Problem::conflict("duplicate delivery (replay)"));
+    }
+    let id = new_id("whk");
+    let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+    let event = json!({"id": id, "projectId": "_webhooks", "provider": provider, "delivery": delivery, "receivedAt": now_ms(),
+                       "event": hv("x-github-event").or(hv("x-contractlens-event")), "bytes": raw.len(),
+                       "repository": payload["repository"]["full_name"], "ref": payload["ref"]});
+    save(&st, "webhook_event", &event).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"accepted": true, "id": id}))).into_response())
+}
