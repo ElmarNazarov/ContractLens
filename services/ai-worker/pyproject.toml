@@ -1,0 +1,20 @@
+[project]
+name = "contractlens-ai-worker"
+version = "0.1.0"
+description = "Optional ContractLens mapping-suggestion worker: redacted schema context in, untrusted DSL drafts out"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = ["fastapi>=0.168,<0.169", "pydantic>=2.14,<3", "httpx>=0.28,<0.30", "uvicorn>=0.58,<0.59", "pyyaml>=6,<7"]
+
+[project.optional-dependencies]
+test = ["pytest>=9,<10"]
+
+[project.scripts]
+contractlens-ai-worker = "contractlens_ai.app:main"
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
