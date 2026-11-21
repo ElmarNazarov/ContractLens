@@ -143,6 +143,33 @@ impl Ob {
     }
 }
 
+fn obligations_for(stages: &[TransformIr]) -> Vec<Ob> {
+    let first = &stages[0];
+    let mut obs = vec![Ob::DomainSat, Ob::Totality, Ob::TargetValidity];
+    for i in 0..first.preserve.len() {
+        obs.push(Ob::Collision(i));
+    }
+    if stages.len() == 1 {
+        match first.mode {
+            Mode::Bijective => obs.extend([Ob::RoundtripLeft, Ob::RoundtripRight]),
+            Mode::Lens => obs.extend([Ob::LensGetPut, Ob::LensPutGet]),
+            _ => {}
+        }
+    }
+    obs
+}
+
+/// The obligation ids a verification of `stages` checks, in order (no solving).
+pub fn plan(stages: &[TransformIr]) -> Vec<String> {
+    obligations_for(stages)
+        .iter()
+        .map(|ob| match ob {
+            Ob::Collision(i) => format!("collision:{}", path_str(&stages[0].preserve[*i].path)),
+            o => o.kind().to_string(),
+        })
+        .collect()
+}
+
 pub struct Verifier<'a> {
     pub solver: Option<&'a Solver>,
     pub profile: Profile,
@@ -169,17 +196,7 @@ impl<'a> Verifier<'a> {
     pub fn verify_chain(&self, stages: &[TransformIr]) -> Report {
         let ctx = Ctx::new(stages);
         let first = &stages[0];
-        let mut obs = vec![Ob::DomainSat, Ob::Totality, Ob::TargetValidity];
-        for i in 0..first.preserve.len() {
-            obs.push(Ob::Collision(i));
-        }
-        if stages.len() == 1 {
-            match first.mode {
-                Mode::Bijective => obs.extend([Ob::RoundtripLeft, Ob::RoundtripRight]),
-                Mode::Lens => obs.extend([Ob::LensGetPut, Ob::LensPutGet]),
-                _ => {}
-            }
-        }
+        let obs = obligations_for(stages);
         let started = Instant::now();
         let mut results = vec![];
         let mut empty_domain = false;
