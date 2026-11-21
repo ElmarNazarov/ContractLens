@@ -7,6 +7,6 @@ pub mod smt;
 pub mod solver;
 pub mod witness;
 
-pub use obligations::{proj_eq, run_chain, Empirical, EmpiricalStatus, ObligationResult, Report, Status, Summary, Verifier, Witness};
+pub use obligations::{plan, proj_eq, run_chain, Empirical, EmpiricalStatus, ObligationResult, Report, Status, Summary, Verifier, Witness};
 pub use smt::Profile;
 pub use solver::{Solver, SolverInfo};

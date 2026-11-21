@@ -45,6 +45,8 @@ pub fn router(st: St) -> Router {
         .route("/mappings/{id}/versions", get(list_versions))
         .route("/mapping-versions/{id}", get(get_version))
         .route("/mapping-versions/{id}/verification-jobs", post(create_verification_job))
+        .route("/mapping-versions/{id}/obligations", get(plan_obligations))
+        .route("/mapping-versions/{id}/jobs", get(list_version_jobs))
         .route("/mapping-versions/{id}/compile", post(create_compile_job))
         .route("/mapping-versions/{id}/test", post(test_version))
         .route("/mapping-versions/{id}/bundle", post(create_bundle))
@@ -647,6 +649,24 @@ async fn get_version(State(st): State<St>, h: HeaderMap, Path(id): Path<String>)
 }
 
 // ------------------------------------------------------------------ jobs
+
+async fn plan_obligations(State(st): State<St>, h: HeaderMap, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (v, _) = scoped(&st, &p, "mapping_version", &id, Perm::Read).await?;
+    let ir = version_ir(&v)?;
+    let profile = contractlens_verify::Profile::default();
+    Ok(Json(json!({"mappingVersionId": id, "mode": ir.mode, "irDigest": v["irDigest"], "obligations": contractlens_verify::plan(std::slice::from_ref(&ir)),
+                   "assumptions": ir.assumptions, "defaultProfile": profile})))
+}
+
+async fn list_version_jobs(State(st): State<St>, h: HeaderMap, Path(id): Path<String>, Query(q): Query<Page>) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (v, _) = scoped(&st, &p, "mapping_version", &id, Perm::Read).await?;
+    let pid = v["projectId"].as_str().unwrap_or("").to_string();
+    page(&st, "job", Some(&pid), &q, |j| j["input"]["versionIds"] == json!([id]) || j["input"]["versionId"] == json!(id), |j| {
+        json!({"id": j["id"], "kind": j["kind"], "state": j["state"], "verdict": j["result"]["verdict"], "createdAt": j["createdAt"]})
+    }).await
+}
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
