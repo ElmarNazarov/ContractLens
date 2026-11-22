@@ -1,6 +1,7 @@
 //! Artifact backends and signed bundles.
 pub mod bundle;
 pub mod host;
+pub mod plugin;
 pub mod runtime;
 pub mod wrappers;
 pub mod zipfile;

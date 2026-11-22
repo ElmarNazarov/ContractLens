@@ -45,6 +45,9 @@ impl Failure {
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(exit::INVALID, "INVALID_INPUT", message)
     }
+    pub fn policy(message: impl Into<String>) -> Self {
+        Self::new(exit::INVALID, "POLICY_DENIED", message)
+    }
     pub fn infra(message: impl Into<String>) -> Self {
         Self::new(exit::INFRA, "INTERNAL_ERROR", message)
     }

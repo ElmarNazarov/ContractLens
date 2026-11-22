@@ -69,6 +69,16 @@ pub struct ProjectFile {
     pub trusted_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<String>,
+    /// Schema-import plugins by name: directory with plugin.json and the pinned module digest.
+    #[serde(default)]
+    pub plugins: BTreeMap<String, PluginPin>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginPin {
+    pub dir: String,
+    pub digest: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -199,6 +209,9 @@ impl Project {
     /// Import a schema file (format auto-detected unless given).
     pub fn import_file(&self, path: &Path, format: Option<&str>, csv_infer: bool) -> Res<SchemaIr> {
         let text = read_text(path)?;
+        if let Some(pname) = format.and_then(|f| f.strip_prefix("plugin:")) {
+            return self.import_with_plugin(pname, path, &text);
+        }
         let fname = path
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
@@ -222,6 +235,32 @@ impl Project {
         let mut s = import(&stem, &text, fmt, &o).map_err(|d| {
             Failure::invalid(format!("{} could not be imported", path.display())).with_diags(d)
         })?;
+        self.apply_annotations(&mut s)?;
+        Ok(s)
+    }
+
+    fn import_with_plugin(&self, pname: &str, path: &Path, text: &str) -> Res<SchemaIr> {
+        let pin = self
+            .file
+            .as_ref()
+            .and_then(|f| f.plugins.get(pname).cloned())
+            .ok_or_else(|| {
+                Failure::policy(format!(
+                    "plugin '{pname}' is not declared in the project file"
+                ))
+            })?;
+        let plugin =
+            contractlens_compile::plugin::Plugin::load(&self.root.join(&pin.dir), &pin.digest)
+                .map_err(Failure::policy)?;
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "schema".into());
+        let mut s = plugin
+            .import(&stem, text, &contractlens_compile::host::Limits::default())
+            .map_err(|d| {
+                Failure::invalid(format!("{} could not be imported", path.display())).with_diags(d)
+            })?;
         self.apply_annotations(&mut s)?;
         Ok(s)
     }
