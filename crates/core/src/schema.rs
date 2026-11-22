@@ -4,8 +4,12 @@ use crate::diag::Diagnostic;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-fn is_false(b: &bool) -> bool { !*b }
-fn is_zero(v: &u32) -> bool { *v == 0 }
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -26,10 +30,16 @@ pub enum Ty {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max: Option<String>,
         /// Domain narrowing: at most this many fraction digits are significant.
-        #[serde(default, skip_serializing_if = "Option::is_none", rename = "maxFractionDigits")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "maxFractionDigits"
+        )]
         max_fraction_digits: Option<u32>,
     },
-    Enum { values: Vec<String> },
+    Enum {
+        values: Vec<String>,
+    },
     String {
         #[serde(default, skip_serializing_if = "is_zero", rename = "minLen")]
         min_len: u32,
@@ -69,9 +79,13 @@ pub enum Ty {
     },
     /// Type of the `null` literal (internal).
     Null,
-    Ref { name: String },
+    Ref {
+        name: String,
+    },
     /// Construct that the importer could not represent. Never silently dropped.
-    Opaque { reason: String },
+    Opaque {
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
@@ -99,7 +113,9 @@ pub struct Annotations {
 }
 
 impl Annotations {
-    pub fn is_empty(&self) -> bool { *self == Annotations::default() }
+    pub fn is_empty(&self) -> bool {
+        *self == Annotations::default()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -129,7 +145,15 @@ pub struct Field {
 
 impl Field {
     pub fn new(name: &str, ty: Ty, required: bool, nullable: bool) -> Self {
-        Field { name: name.into(), ty, required, nullable, default: None, annotations: Annotations::default(), source: None }
+        Field {
+            name: name.into(),
+            ty,
+            required,
+            nullable,
+            default: None,
+            annotations: Annotations::default(),
+            source: None,
+        }
     }
 }
 
@@ -164,40 +188,93 @@ pub struct SchemaIr {
 impl SchemaIr {
     pub fn new(name: &str, format: &str, format_version: &str, source_digest: String) -> Self {
         SchemaIr {
-            kind: crate::SCHEMA_IR_VERSION.into(), name: name.into(), format: format.into(), format_version: format_version.into(),
-            source_digest, entities: BTreeMap::new(), root: None, unsupported: vec![], diagnostics: vec![],
+            kind: crate::SCHEMA_IR_VERSION.into(),
+            name: name.into(),
+            format: format.into(),
+            format_version: format_version.into(),
+            source_digest,
+            entities: BTreeMap::new(),
+            root: None,
+            unsupported: vec![],
+            diagnostics: vec![],
         }
     }
-    pub fn digest(&self) -> String { crate::digest::digest_json(self) }
+    pub fn digest(&self) -> String {
+        crate::digest::digest_json(self)
+    }
 
     /// Resolve an entity (or the root when `name` is None) into a fully expanded type.
     /// Recursive references are not unrolled: they become `Opaque` with a diagnostic.
     pub fn resolve_entity(&self, name: Option<&str>) -> Result<Ty, String> {
         let n = match name.or(self.root.as_deref()) {
             Some(n) => n.to_string(),
-            None if self.entities.len() == 1 => self.entities.keys().next().cloned().unwrap_or_default(),
-            None => return Err(format!("schema '{}' has several entities; specify one of: {}", self.name, self.entities.keys().cloned().collect::<Vec<_>>().join(", "))),
+            None if self.entities.len() == 1 => {
+                self.entities.keys().next().cloned().unwrap_or_default()
+            }
+            None => {
+                return Err(format!(
+                    "schema '{}' has several entities; specify one of: {}",
+                    self.name,
+                    self.entities.keys().cloned().collect::<Vec<_>>().join(", ")
+                ));
+            }
         };
-        let t = self.entities.get(&n).ok_or_else(|| format!("entity '{n}' not found in schema '{}'", self.name))?;
+        let t = self
+            .entities
+            .get(&n)
+            .ok_or_else(|| format!("entity '{n}' not found in schema '{}'", self.name))?;
         let mut stack = vec![n.clone()];
         Ok(self.expand(t, &mut stack, 0))
     }
 
     fn expand(&self, t: &Ty, stack: &mut Vec<String>, depth: usize) -> Ty {
-        if depth > 32 { return Ty::Opaque { reason: "reference depth limit (32) exceeded".into() }; }
+        if depth > 32 {
+            return Ty::Opaque {
+                reason: "reference depth limit (32) exceeded".into(),
+            };
+        }
         match t {
             Ty::Ref { name } => {
-                if stack.contains(name) { return Ty::Opaque { reason: format!("recursive reference to '{name}' (no declared finite unroll)") }; }
+                if stack.contains(name) {
+                    return Ty::Opaque {
+                        reason: format!(
+                            "recursive reference to '{name}' (no declared finite unroll)"
+                        ),
+                    };
+                }
                 match self.entities.get(name) {
-                    Some(inner) => { stack.push(name.clone()); let r = self.expand(inner, stack, depth + 1); stack.pop(); r }
-                    None => Ty::Opaque { reason: format!("unresolved reference '{name}'") },
+                    Some(inner) => {
+                        stack.push(name.clone());
+                        let r = self.expand(inner, stack, depth + 1);
+                        stack.pop();
+                        r
+                    }
+                    None => Ty::Opaque {
+                        reason: format!("unresolved reference '{name}'"),
+                    },
                 }
             }
             Ty::Record { fields, closed } => Ty::Record {
-                fields: fields.iter().map(|f| Field { ty: self.expand(&f.ty, stack, depth + 1), ..f.clone() }).collect(),
+                fields: fields
+                    .iter()
+                    .map(|f| Field {
+                        ty: self.expand(&f.ty, stack, depth + 1),
+                        ..f.clone()
+                    })
+                    .collect(),
                 closed: *closed,
             },
-            Ty::Vector { item, min_len, max_len, unique } => Ty::Vector { item: Box::new(self.expand(item, stack, depth + 1)), min_len: *min_len, max_len: *max_len, unique: *unique },
+            Ty::Vector {
+                item,
+                min_len,
+                max_len,
+                unique,
+            } => Ty::Vector {
+                item: Box::new(self.expand(item, stack, depth + 1)),
+                min_len: *min_len,
+                max_len: *max_len,
+                unique: *unique,
+            },
             other => other.clone(),
         }
     }
@@ -211,45 +288,99 @@ thread_local! {
 pub fn pattern_matches(pat: &str, s: &str) -> Result<bool, String> {
     RE_CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        let re = c.entry(pat.to_string()).or_insert_with(|| regex::RegexBuilder::new(&format!("^(?:{pat})$")).size_limit(1 << 20).build().ok());
-        match re { Some(r) => Ok(r.is_match(s)), None => Err(format!("unsupported pattern '{pat}'")) }
+        let re = c.entry(pat.to_string()).or_insert_with(|| {
+            regex::RegexBuilder::new(&format!("^(?:{pat})$"))
+                .size_limit(1 << 20)
+                .build()
+                .ok()
+        });
+        match re {
+            Some(r) => Ok(r.is_match(s)),
+            None => Err(format!("unsupported pattern '{pat}'")),
+        }
     })
 }
 
 fn days_in_month(y: i64, m: u32) -> u32 {
-    match m { 1 | 3 | 5 | 7 | 8 | 10 | 12 => 31, 4 | 6 | 9 | 11 => 30, 2 => if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 29 } else { 28 }, _ => 0 }
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
 }
 
-fn digits(s: &str) -> Option<u32> { if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) { s.parse().ok() } else { None } }
+fn digits(s: &str) -> Option<u32> {
+    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
+        s.parse().ok()
+    } else {
+        None
+    }
+}
 
 pub fn parse_date(s: &str) -> Option<(i64, u32, u32)> {
-    if s.len() != 10 || &s[4..5] != "-" || &s[7..8] != "-" { return None; }
-    let y = digits(&s[0..4])? as i64; let m = digits(&s[5..7])?; let d = digits(&s[8..10])?;
-    if !(1..=12).contains(&m) || d == 0 || d > days_in_month(y, m) { return None; }
+    if s.len() != 10 || &s[4..5] != "-" || &s[7..8] != "-" {
+        return None;
+    }
+    let y = digits(&s[0..4])? as i64;
+    let m = digits(&s[5..7])?;
+    let d = digits(&s[8..10])?;
+    if !(1..=12).contains(&m) || d == 0 || d > days_in_month(y, m) {
+        return None;
+    }
     Some((y, m, d))
 }
 
 /// Parse RFC 3339 `YYYY-MM-DDTHH:MM:SS[.f]Z|±HH:MM`. Returns (date, seconds-of-day, offset-seconds).
 pub fn parse_timestamp(s: &str) -> Option<((i64, u32, u32), i64, i64)> {
-    if s.len() < 20 || !s.is_char_boundary(10) { return None; }
+    if s.len() < 20 || !s.is_char_boundary(10) {
+        return None;
+    }
     let date = parse_date(&s[..10])?;
     let rest = &s[10..];
-    if !(rest.starts_with('T') || rest.starts_with('t')) { return None; }
+    if !(rest.starts_with('T') || rest.starts_with('t')) {
+        return None;
+    }
     let t = &rest[1..];
-    if t.len() < 9 || &t[2..3] != ":" || &t[5..6] != ":" { return None; }
-    let hh = digits(&t[0..2])?; let mm = digits(&t[3..5])?; let ss = digits(&t[6..8])?;
-    if hh > 23 || mm > 59 || ss > 60 { return None; }
+    if t.len() < 9 || &t[2..3] != ":" || &t[5..6] != ":" {
+        return None;
+    }
+    let hh = digits(&t[0..2])?;
+    let mm = digits(&t[3..5])?;
+    let ss = digits(&t[6..8])?;
+    if hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
     let mut tail = &t[8..];
     if let Some(f) = tail.strip_prefix('.') {
         let n = f.bytes().take_while(|b| b.is_ascii_digit()).count();
-        if n == 0 || n > 9 { return None; }
+        if n == 0 || n > 9 {
+            return None;
+        }
         tail = &f[n..];
     }
-    let off = if tail == "Z" || tail == "z" { 0 } else {
-        if tail.len() != 6 || &tail[3..4] != ":" { return None; }
-        let sign = match &tail[0..1] { "+" => 1, "-" => -1, _ => return None };
-        let oh = digits(&tail[1..3])? as i64; let om = digits(&tail[4..6])? as i64;
-        if oh > 23 || om > 59 { return None; }
+    let off = if tail == "Z" || tail == "z" {
+        0
+    } else {
+        if tail.len() != 6 || &tail[3..4] != ":" {
+            return None;
+        }
+        let sign = match &tail[0..1] {
+            "+" => 1,
+            "-" => -1,
+            _ => return None,
+        };
+        let oh = digits(&tail[1..3])? as i64;
+        let om = digits(&tail[4..6])? as i64;
+        if oh > 23 || om > 59 {
+            return None;
+        }
         sign * (oh * 3600 + om * 60)
     };
     Some((date, (hh * 3600 + mm * 60 + ss) as i64, off))
@@ -258,82 +389,204 @@ pub fn parse_timestamp(s: &str) -> Option<((i64, u32, u32), i64, i64)> {
 impl Ty {
     pub fn kind_name(&self) -> &'static str {
         match self {
-            Ty::Bool => "bool", Ty::Int { .. } => "int", Ty::Decimal { .. } => "decimal", Ty::Enum { .. } => "enum",
-            Ty::String { .. } => "string", Ty::Identifier { .. } => "identifier", Ty::Timestamp => "timestamp", Ty::Date => "date",
-            Ty::Record { .. } => "record", Ty::Vector { .. } => "vector", Ty::Null => "null", Ty::Ref { .. } => "ref", Ty::Opaque { .. } => "opaque",
+            Ty::Bool => "bool",
+            Ty::Int { .. } => "int",
+            Ty::Decimal { .. } => "decimal",
+            Ty::Enum { .. } => "enum",
+            Ty::String { .. } => "string",
+            Ty::Identifier { .. } => "identifier",
+            Ty::Timestamp => "timestamp",
+            Ty::Date => "date",
+            Ty::Record { .. } => "record",
+            Ty::Vector { .. } => "vector",
+            Ty::Null => "null",
+            Ty::Ref { .. } => "ref",
+            Ty::Opaque { .. } => "opaque",
         }
     }
-    pub fn string() -> Ty { Ty::String { min_len: 0, max_len: None, pattern: None, format: None } }
-    pub fn int() -> Ty { Ty::Int { min: None, max: None } }
-    pub fn is_stringy(&self) -> bool { matches!(self, Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp | Ty::Date | Ty::Enum { .. }) }
-    pub fn is_numeric(&self) -> bool { matches!(self, Ty::Int { .. } | Ty::Decimal { .. }) }
+    pub fn string() -> Ty {
+        Ty::String {
+            min_len: 0,
+            max_len: None,
+            pattern: None,
+            format: None,
+        }
+    }
+    pub fn int() -> Ty {
+        Ty::Int {
+            min: None,
+            max: None,
+        }
+    }
+    pub fn is_stringy(&self) -> bool {
+        matches!(
+            self,
+            Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp | Ty::Date | Ty::Enum { .. }
+        )
+    }
+    pub fn is_numeric(&self) -> bool {
+        matches!(self, Ty::Int { .. } | Ty::Decimal { .. })
+    }
     /// Scale of a numeric type (0 for ints).
-    pub fn scale(&self) -> Option<u32> { match self { Ty::Int { .. } => Some(0), Ty::Decimal { scale, .. } => Some(*scale), _ => None } }
+    pub fn scale(&self) -> Option<u32> {
+        match self {
+            Ty::Int { .. } => Some(0),
+            Ty::Decimal { scale, .. } => Some(*scale),
+            _ => None,
+        }
+    }
 
     /// Inclusive bounds of a decimal type in units of its own scale.
     pub fn decimal_unit_bounds(&self) -> Option<(i128, i128)> {
-        let Ty::Decimal { precision, scale, min, max, .. } = self else { return None };
+        let Ty::Decimal {
+            precision,
+            scale,
+            min,
+            max,
+            ..
+        } = self
+        else {
+            return None;
+        };
         let p = pow10((*precision).min(18)).unwrap_or(i64::MAX as i128);
         let mut lo = -(p - 1);
         let mut hi = p - 1;
         lo = lo.max(crate::decimal::I64_MIN);
         hi = hi.min(crate::decimal::I64_MAX);
-        if let Some(m) = min { if let Ok((u, s)) = parse_decimal(m) { if let Some(v) = ceil_rescale(u, s, *scale) { lo = lo.max(v); } } }
-        if let Some(m) = max { if let Ok((u, s)) = parse_decimal(m) { if let Some(v) = floor_rescale(u, s, *scale) { hi = hi.min(v); } } }
+        if let Some(m) = min
+            && let Ok((u, s)) = parse_decimal(m)
+            && let Some(v) = ceil_rescale(u, s, *scale)
+        {
+            lo = lo.max(v);
+        }
+        if let Some(m) = max
+            && let Ok((u, s)) = parse_decimal(m)
+            && let Some(v) = floor_rescale(u, s, *scale)
+        {
+            hi = hi.min(v);
+        }
         Some((lo, hi))
     }
 
     pub fn check_decimal_units(&self, units: i128) -> Result<(), String> {
-        let Ty::Decimal { scale, max_fraction_digits, .. } = self else { return Ok(()) };
+        let Ty::Decimal {
+            scale,
+            max_fraction_digits,
+            ..
+        } = self
+        else {
+            return Ok(());
+        };
         let (lo, hi) = self.decimal_unit_bounds().unwrap_or((i128::MIN, i128::MAX));
         if units < lo || units > hi {
-            return Err(format!("{} outside allowed range", crate::decimal::fmt_decimal(units, *scale)));
+            return Err(format!(
+                "{} outside allowed range",
+                crate::decimal::fmt_decimal(units, *scale)
+            ));
         }
-        if let Some(fd) = max_fraction_digits { if *fd < *scale {
+        if let Some(fd) = max_fraction_digits
+            && *fd < *scale
+        {
             let step = pow10(scale - fd).unwrap_or(1);
-            if units % step != 0 { return Err(format!("{} has more than {fd} significant fraction digits", crate::decimal::fmt_decimal(units, *scale))); }
-        } }
+            if units % step != 0 {
+                return Err(format!(
+                    "{} has more than {fd} significant fraction digits",
+                    crate::decimal::fmt_decimal(units, *scale)
+                ));
+            }
+        }
         Ok(())
     }
 
     pub fn check_string(&self, s: &str) -> Result<(), String> {
         let n = s.chars().count() as u64;
         match self {
-            Ty::String { min_len, max_len, pattern, format } => {
-                if n < *min_len as u64 { return Err(format!("string shorter than {min_len}")); }
-                if let Some(m) = max_len { if n > *m as u64 { return Err(format!("string longer than {m}")); } }
-                if let Some(p) = pattern { if !pattern_matches(p, s)? { return Err(format!("string does not match pattern {p}")); } }
+            Ty::String {
+                min_len,
+                max_len,
+                pattern,
+                format,
+            } => {
+                if n < *min_len as u64 {
+                    return Err(format!("string shorter than {min_len}"));
+                }
+                if let Some(m) = max_len
+                    && n > *m as u64
+                {
+                    return Err(format!("string longer than {m}"));
+                }
+                if let Some(p) = pattern
+                    && !pattern_matches(p, s)?
+                {
+                    return Err(format!("string does not match pattern {p}"));
+                }
                 match format.as_deref() {
-                    Some("date-time") if parse_timestamp(s).is_none() => return Err("not an RFC 3339 date-time".into()),
+                    Some("date-time") if parse_timestamp(s).is_none() => {
+                        return Err("not an RFC 3339 date-time".into());
+                    }
                     Some("date") if parse_date(s).is_none() => return Err("not an ISO date".into()),
                     _ => {}
                 }
                 Ok(())
             }
-            Ty::Identifier { max_len, pattern, .. } => {
-                if n == 0 { return Err("identifier must not be empty".into()); }
-                if let Some(m) = max_len { if n > *m as u64 { return Err(format!("identifier longer than {m}")); } }
-                if let Some(p) = pattern { if !pattern_matches(p, s)? { return Err(format!("identifier does not match pattern {p}")); } }
+            Ty::Identifier {
+                max_len, pattern, ..
+            } => {
+                if n == 0 {
+                    return Err("identifier must not be empty".into());
+                }
+                if let Some(m) = max_len
+                    && n > *m as u64
+                {
+                    return Err(format!("identifier longer than {m}"));
+                }
+                if let Some(p) = pattern
+                    && !pattern_matches(p, s)?
+                {
+                    return Err(format!("identifier does not match pattern {p}"));
+                }
                 Ok(())
             }
-            Ty::Timestamp => parse_timestamp(s).map(|_| ()).ok_or_else(|| "not an RFC 3339 timestamp with offset".into()),
-            Ty::Date => parse_date(s).map(|_| ()).ok_or_else(|| "not an ISO date".into()),
-            Ty::Enum { values } => if values.iter().any(|v| v == s) { Ok(()) } else { Err(format!("'{s}' not in enum")) },
+            Ty::Timestamp => parse_timestamp(s)
+                .map(|_| ())
+                .ok_or_else(|| "not an RFC 3339 timestamp with offset".into()),
+            Ty::Date => parse_date(s)
+                .map(|_| ())
+                .ok_or_else(|| "not an ISO date".into()),
+            Ty::Enum { values } => {
+                if values.iter().any(|v| v == s) {
+                    Ok(())
+                } else {
+                    Err(format!("'{s}' not in enum"))
+                }
+            }
             _ => Ok(()),
         }
     }
 
     /// Look up a nested field type by path.
     pub fn field_at(&self, path: &[String]) -> Option<&Field> {
-        let Ty::Record { fields, .. } = self else { return None };
+        let Ty::Record { fields, .. } = self else {
+            return None;
+        };
         let f = fields.iter().find(|f| f.name == path[0])?;
-        if path.len() == 1 { Some(f) } else { f.ty.field_at(&path[1..]) }
+        if path.len() == 1 {
+            Some(f)
+        } else {
+            f.ty.field_at(&path[1..])
+        }
     }
 
     pub fn field_at_mut(&mut self, path: &[String]) -> Option<&mut Field> {
-        let Ty::Record { fields, .. } = self else { return None };
+        let Ty::Record { fields, .. } = self else {
+            return None;
+        };
         let f = fields.iter_mut().find(|f| f.name == path[0])?;
-        if path.len() == 1 { Some(f) } else { f.ty.field_at_mut(&path[1..]) }
+        if path.len() == 1 {
+            Some(f)
+        } else {
+            f.ty.field_at_mut(&path[1..])
+        }
     }
 
     /// All leaf paths (records flattened; vectors are leaves).
@@ -341,8 +594,14 @@ impl Ty {
         let mut out = vec![];
         fn go(t: &Ty, pre: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
             if let Ty::Record { fields, .. } = t {
-                for f in fields { pre.push(f.name.clone()); go(&f.ty, pre, out); pre.pop(); }
-            } else { out.push(pre.clone()); }
+                for f in fields {
+                    pre.push(f.name.clone());
+                    go(&f.ty, pre, out);
+                    pre.pop();
+                }
+            } else {
+                out.push(pre.clone());
+            }
         }
         go(self, &mut vec![], &mut out);
         out
@@ -354,7 +613,19 @@ impl Ty {
         fn go(t: &Ty, p: &str, out: &mut Vec<(String, String)>) {
             match t {
                 Ty::Opaque { reason } => out.push((p.to_string(), reason.clone())),
-                Ty::Record { fields, .. } => for f in fields { go(&f.ty, &if p.is_empty() { f.name.clone() } else { format!("{p}.{}", f.name) }, out) },
+                Ty::Record { fields, .. } => {
+                    for f in fields {
+                        go(
+                            &f.ty,
+                            &if p.is_empty() {
+                                f.name.clone()
+                            } else {
+                                format!("{p}.{}", f.name)
+                            },
+                            out,
+                        )
+                    }
+                }
                 Ty::Vector { item, .. } => go(item, &format!("{p}[]"), out),
                 _ => {}
             }
@@ -364,8 +635,21 @@ impl Ty {
     }
 }
 
-fn floor_rescale(u: i128, s: u32, to: u32) -> Option<i128> { if to >= s { rescale_exact(u, s, to) } else { Some(u.div_euclid(pow10(s - to)?)) } }
-fn ceil_rescale(u: i128, s: u32, to: u32) -> Option<i128> { if to >= s { rescale_exact(u, s, to) } else { let d = pow10(s - to)?; Some(-((-u).div_euclid(d))) } }
+fn floor_rescale(u: i128, s: u32, to: u32) -> Option<i128> {
+    if to >= s {
+        rescale_exact(u, s, to)
+    } else {
+        Some(u.div_euclid(pow10(s - to)?))
+    }
+}
+fn ceil_rescale(u: i128, s: u32, to: u32) -> Option<i128> {
+    if to >= s {
+        rescale_exact(u, s, to)
+    } else {
+        let d = pow10(s - to)?;
+        Some(-((-u).div_euclid(d)))
+    }
+}
 
 /// Reviewed semantic annotations for one schema revision (CL-FR-08). Annotations are
 /// never inferred from field names; an unapproved annotation set is not applied to proofs.
@@ -388,17 +672,38 @@ impl AnnotationSet {
     pub fn apply(&self, schema: &mut SchemaIr) -> Vec<Diagnostic> {
         let mut d = vec![];
         if !self.approved {
-            d.push(Diagnostic::warning("ANNOTATIONS_UNAPPROVED", "", "annotation set is not approved; not applied"));
+            d.push(Diagnostic::warning(
+                "ANNOTATIONS_UNAPPROVED",
+                "",
+                "annotation set is not approved; not applied",
+            ));
             return d;
         }
         if self.schema_digest != schema.source_digest {
-            d.push(Diagnostic::error("ANNOTATIONS_STALE", "", "annotation set was reviewed for a different schema revision"));
+            d.push(Diagnostic::error(
+                "ANNOTATIONS_STALE",
+                "",
+                "annotation set was reviewed for a different schema revision",
+            ));
             return d;
         }
         for (k, a) in &self.fields {
             let parts: Vec<String> = k.split('.').map(String::from).collect();
-            let ok = schema.entities.get_mut(&parts[0]).and_then(|t| if parts.len() > 1 { t.field_at_mut(&parts[1..]) } else { None });
-            match ok { Some(f) => f.annotations = a.clone(), None => d.push(Diagnostic::error("ANNOTATION_UNKNOWN_FIELD", k.clone(), "annotated field does not exist")) }
+            let ok = schema.entities.get_mut(&parts[0]).and_then(|t| {
+                if parts.len() > 1 {
+                    t.field_at_mut(&parts[1..])
+                } else {
+                    None
+                }
+            });
+            match ok {
+                Some(f) => f.annotations = a.clone(),
+                None => d.push(Diagnostic::error(
+                    "ANNOTATION_UNKNOWN_FIELD",
+                    k.clone(),
+                    "annotated field does not exist",
+                )),
+            }
         }
         d
     }

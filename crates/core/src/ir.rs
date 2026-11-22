@@ -8,28 +8,78 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
-    Field { path: Vec<String> },
-    Complement { path: Vec<String> },
-    Item { depth: u32 },
-    Get { path: Vec<String> },
-    Lit { value: serde_json::Value },
-    Record { names: Vec<String> },
+    Field {
+        path: Vec<String>,
+    },
+    Complement {
+        path: Vec<String>,
+    },
+    Item {
+        depth: u32,
+    },
+    Get {
+        path: Vec<String>,
+    },
+    Lit {
+        value: serde_json::Value,
+    },
+    Record {
+        names: Vec<String>,
+    },
     Vector,
-    MapEnum { cases: Vec<(String, String)>, default: Option<String> },
+    MapEnum {
+        cases: Vec<(String, String)>,
+        default: Option<String>,
+    },
     If,
-    Eq, Ne, Lt, Le, Gt, Ge, And, Or, Not,
-    IsMissing, IsNull, IsPresent,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+    Not,
+    IsMissing,
+    IsNull,
+    IsPresent,
     /// args: [value, on_missing?, on_null?] in that order, presence given by flags.
-    Coalesce { has_missing: bool, has_null: bool },
-    Add, Sub, Mul, Neg,
-    ExactMinorUnits { scale: u32 },
-    FromMinorUnits { scale: u32 },
-    Rescale { scale: u32, rounding: Rounding },
-    ScaleRatio { numer: i64, denom: i64, scale: u32, rounding: Rounding },
-    CastExact { to: Ty },
-    Concat, ParseInt, ToString, TsDate,
+    Coalesce {
+        has_missing: bool,
+        has_null: bool,
+    },
+    Add,
+    Sub,
+    Mul,
+    Neg,
+    ExactMinorUnits {
+        scale: u32,
+    },
+    FromMinorUnits {
+        scale: u32,
+    },
+    Rescale {
+        scale: u32,
+        rounding: Rounding,
+    },
+    ScaleRatio {
+        numer: i64,
+        denom: i64,
+        scale: u32,
+        rounding: Rounding,
+    },
+    CastExact {
+        to: Ty,
+    },
+    Concat,
+    ParseInt,
+    ToString,
+    TsDate,
     Len,
-    Index { index: u32 },
+    Index {
+        index: u32,
+    },
     Vmap,
 }
 
@@ -48,16 +98,30 @@ pub struct Node {
 }
 
 impl Node {
-    pub fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a Node)) { f(self); for a in &self.args { a.walk(f); } }
+    pub fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a Node)) {
+        f(self);
+        for a in &self.args {
+            a.walk(f);
+        }
+    }
     pub fn source_paths(&self) -> Vec<Vec<String>> {
         let mut out = vec![];
-        self.walk(&mut |n| if let Op::Field { path } = &n.op { if !out.contains(path) { out.push(path.clone()); } });
+        self.walk(&mut |n| {
+            if let Op::Field { path } = &n.op
+                && !out.contains(path)
+            {
+                out.push(path.clone());
+            }
+        });
         out
     }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Output { pub name: String, pub node: Node }
+pub struct Output {
+    pub name: String,
+    pub node: Node,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PreserveIr {
@@ -109,6 +173,10 @@ pub struct TransformIr {
 }
 
 impl TransformIr {
-    pub fn digest(&self) -> String { crate::digest::digest_json(self) }
-    pub fn to_canonical_json(&self) -> String { crate::value::canonical_json(&serde_json::to_value(self).expect("ir")) }
+    pub fn digest(&self) -> String {
+        crate::digest::digest_json(self)
+    }
+    pub fn to_canonical_json(&self) -> String {
+        crate::value::canonical_json(&serde_json::to_value(self).expect("ir"))
+    }
 }

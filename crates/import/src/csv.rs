@@ -53,7 +53,9 @@ fn split_header(line: &str, delim: char) -> Vec<String> {
         }
     }
     out.push(cur);
-    out.into_iter().map(|s| s.trim().trim_matches('"').to_string()).collect()
+    out.into_iter()
+        .map(|s| s.trim().trim_matches('"').to_string())
+        .collect()
 }
 
 pub fn parse_type(t: &str) -> Result<Ty, String> {
@@ -65,16 +67,36 @@ pub fn parse_type(t: &str) -> Result<Ty, String> {
         "bool" | "boolean" => Ty::Bool,
         "date" => Ty::Date,
         "timestamp" | "datetime" => Ty::Timestamp,
-        "id" | "identifier" => Ty::Identifier { namespace: "csv".into(), max_len: None, pattern: None },
+        "id" | "identifier" => Ty::Identifier {
+            namespace: "csv".into(),
+            max_len: None,
+            pattern: None,
+        },
         _ => {
-            if let Some(args) = lower.strip_prefix("decimal(").and_then(|x| x.strip_suffix(')')) {
-                let p: Vec<u32> = args.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if let Some(args) = lower
+                .strip_prefix("decimal(")
+                .and_then(|x| x.strip_suffix(')'))
+            {
+                let p: Vec<u32> = args
+                    .split(',')
+                    .filter_map(|x| x.trim().parse().ok())
+                    .collect();
                 if p.len() != 2 || p[0] > 18 || p[1] > p[0] {
                     return Err(format!("invalid decimal type '{t}'"));
                 }
-                Ty::Decimal { precision: p[0], scale: p[1], min: None, max: None, max_fraction_digits: None }
+                Ty::Decimal {
+                    precision: p[0],
+                    scale: p[1],
+                    min: None,
+                    max: None,
+                    max_fraction_digits: None,
+                }
             } else if let Some(args) = t.strip_prefix("enum(").and_then(|x| x.strip_suffix(')')) {
-                let mut v: Vec<String> = args.split('|').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                let mut v: Vec<String> = args
+                    .split('|')
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect();
                 v.sort();
                 v.dedup();
                 Ty::Enum { values: v }
@@ -89,14 +111,27 @@ fn infer(values: &[&str]) -> (Ty, bool, Option<String>) {
     let non_empty: Vec<&str> = values.iter().copied().filter(|v| !v.is_empty()).collect();
     let nullable = non_empty.len() != values.len();
     if non_empty.is_empty() {
-        return (Ty::Opaque { reason: "no sample values".into() }, true, None);
+        return (
+            Ty::Opaque {
+                reason: "no sample values".into(),
+            },
+            true,
+            None,
+        );
     }
     let is_int = |v: &str| {
         let d = v.strip_prefix('-').unwrap_or(v);
         !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())
     };
-    if non_empty.iter().any(|v| v.len() > 1 && v.starts_with('0') && is_int(v)) {
-        return (Ty::string(), nullable, Some("leading zeros: kept as string identifier".into()));
+    if non_empty
+        .iter()
+        .any(|v| v.len() > 1 && v.starts_with('0') && is_int(v))
+    {
+        return (
+            Ty::string(),
+            nullable,
+            Some("leading zeros: kept as string identifier".into()),
+        );
     }
     if non_empty.iter().all(|v| is_int(v)) {
         return (Ty::int(), nullable, None);
@@ -105,37 +140,85 @@ fn infer(values: &[&str]) -> (Ty, bool, Option<String>) {
         let parts: Vec<&str> = v.split(',').collect();
         parts.len() == 2 && is_int(parts[0]) && parts[1].bytes().all(|b| b.is_ascii_digit())
     }) {
-        return (Ty::Opaque { reason: "decimal comma or thousands separator: culture unknown".into() }, nullable, Some("culture-dependent number".into()));
+        return (
+            Ty::Opaque {
+                reason: "decimal comma or thousands separator: culture unknown".into(),
+            },
+            nullable,
+            Some("culture-dependent number".into()),
+        );
     }
-    if non_empty.iter().all(|v| contractlens_core::decimal::parse_decimal(v).is_ok() && !v.contains(['e', 'E'])) {
-        let scale = non_empty.iter().map(|v| v.split('.').nth(1).map(|f| f.len()).unwrap_or(0)).max().unwrap_or(0) as u32;
-        return (Ty::Decimal { precision: 18, scale: scale.min(18), min: None, max: None, max_fraction_digits: None }, nullable, None);
+    if non_empty
+        .iter()
+        .all(|v| contractlens_core::decimal::parse_decimal(v).is_ok() && !v.contains(['e', 'E']))
+    {
+        let scale = non_empty
+            .iter()
+            .map(|v| v.split('.').nth(1).map(|f| f.len()).unwrap_or(0))
+            .max()
+            .unwrap_or(0) as u32;
+        return (
+            Ty::Decimal {
+                precision: 18,
+                scale: scale.min(18),
+                min: None,
+                max: None,
+                max_fraction_digits: None,
+            },
+            nullable,
+            None,
+        );
     }
     if non_empty.iter().all(|v| *v == "true" || *v == "false") {
         return (Ty::Bool, nullable, None);
     }
-    if non_empty.iter().all(|v| contractlens_core::schema::parse_date(v).is_some()) {
+    if non_empty
+        .iter()
+        .all(|v| contractlens_core::schema::parse_date(v).is_some())
+    {
         return (Ty::Date, nullable, None);
     }
-    if non_empty.iter().all(|v| contractlens_core::schema::parse_timestamp(v).is_some()) {
+    if non_empty
+        .iter()
+        .all(|v| contractlens_core::schema::parse_timestamp(v).is_some())
+    {
         return (Ty::Timestamp, nullable, None);
     }
     (Ty::string(), nullable, None)
 }
 
-pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Result<SchemaIr, Vec<Diagnostic>> {
+pub fn import(
+    name: &str,
+    text: &str,
+    digest: &str,
+    opts: &ImportOptions,
+) -> Result<SchemaIr, Vec<Diagnostic>> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    let Some(header) = lines.next() else { return Err(vec![Diagnostic::error("SCHEMA_EMPTY", "", "empty CSV")]) };
-    let delim = if header.matches(';').count() > header.matches(',').count() { ';' } else { ',' };
+    let Some(header) = lines.next() else {
+        return Err(vec![Diagnostic::error("SCHEMA_EMPTY", "", "empty CSV")]);
+    };
+    let delim = if header.matches(';').count() > header.matches(',').count() {
+        ';'
+    } else {
+        ','
+    };
     let cols = split_header(header.trim_start_matches('\u{feff}'), delim);
     if cols.len() > opts.limits.max_nodes {
-        return Err(vec![Diagnostic::error("LIMIT_NODES", "", "too many columns")]);
+        return Err(vec![Diagnostic::error(
+            "LIMIT_NODES",
+            "",
+            "too many columns",
+        )]);
     }
     let rows: Vec<Vec<String>> = lines.take(10_000).map(|l| split_line(l, delim)).collect();
     let mut s = SchemaIr::new(name, "csv", "typed-header-v1", digest.to_string());
     let typed = cols.iter().all(|c| c.contains(':'));
     if !typed && !opts.csv_infer {
-        return Err(vec![Diagnostic::error("CSV_UNTYPED", "/header", "CSV header has no declared types (name:type); enable inference explicitly to get a type hypothesis")]);
+        return Err(vec![Diagnostic::error(
+            "CSV_UNTYPED",
+            "/header",
+            "CSV header has no declared types (name:type); enable inference explicitly to get a type hypothesis",
+        )]);
     }
     let mut fields = vec![];
     let mut errs = vec![];
@@ -155,17 +238,27 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
                 }
             }
         } else {
-            let vals: Vec<&str> = rows.iter().map(|r| r.get(i).map(|x| x.as_str()).unwrap_or("")).collect();
+            let vals: Vec<&str> = rows
+                .iter()
+                .map(|r| r.get(i).map(|x| x.as_str()).unwrap_or(""))
+                .collect();
             let (ty, nul, note) = infer(&vals);
-            let mut msg = format!("type of column '{c}' inferred from {} sample rows; this is a hypothesis to review", rows.len());
+            let mut msg = format!(
+                "type of column '{c}' inferred from {} sample rows; this is a hypothesis to review",
+                rows.len()
+            );
             if let Some(n) = note {
                 msg.push_str(&format!(" ({n})"));
             }
-            s.diagnostics.push(Diagnostic::warning("CSV_INFERRED_HYPOTHESIS", &ptr, msg));
+            s.diagnostics
+                .push(Diagnostic::warning("CSV_INFERRED_HYPOTHESIS", &ptr, msg));
             (c.trim().to_string(), ty, nul)
         };
         let mut f = Field::new(&fname, ty, true, nullable);
-        f.source = Some(SourceLoc { pointer: ptr, line: Some(1) });
+        f.source = Some(SourceLoc {
+            pointer: ptr,
+            line: Some(1),
+        });
         fields.push(f);
     }
     if !errs.is_empty() {
@@ -173,10 +266,20 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
     }
     for (ri, r) in rows.iter().enumerate() {
         if r.len() != fields.len() {
-            s.diagnostics.push(Diagnostic::warning("CSV_ROW_WIDTH", format!("/rows/{}", ri + 2), format!("row has {} cells, header has {}", r.len(), fields.len())));
+            s.diagnostics.push(Diagnostic::warning(
+                "CSV_ROW_WIDTH",
+                format!("/rows/{}", ri + 2),
+                format!("row has {} cells, header has {}", r.len(), fields.len()),
+            ));
         }
     }
-    s.entities.insert("Row".into(), Ty::Record { fields, closed: true });
+    s.entities.insert(
+        "Row".into(),
+        Ty::Record {
+            fields,
+            closed: true,
+        },
+    );
     s.root = Some("Row".into());
     Ok(s)
 }
@@ -184,7 +287,9 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
 /// Convert a CSV row (strings) into a JSON object shaped by the declared row type, so it can
 /// be fed to the runtime. Empty cells become null; numbers stay exact text.
 pub fn row_to_json(row: &[String], ty: &Ty) -> Result<serde_json::Value, String> {
-    let Ty::Record { fields, .. } = ty else { return Err("row type must be a record".into()) };
+    let Ty::Record { fields, .. } = ty else {
+        return Err("row type must be a record".into());
+    };
     let mut m = serde_json::Map::new();
     for (i, f) in fields.iter().enumerate() {
         let cell = row.get(i).map(|s| s.as_str()).unwrap_or("");
@@ -192,7 +297,10 @@ pub fn row_to_json(row: &[String], ty: &Ty) -> Result<serde_json::Value, String>
             serde_json::Value::Null
         } else {
             match &f.ty {
-                Ty::Int { .. } | Ty::Decimal { .. } => serde_json::Value::Number(cell.parse().map_err(|_| format!("column {}: '{cell}' is not a number", f.name))?),
+                Ty::Int { .. } | Ty::Decimal { .. } => serde_json::Value::Number(
+                    cell.parse()
+                        .map_err(|_| format!("column {}: '{cell}' is not a number", f.name))?,
+                ),
                 Ty::Bool => serde_json::Value::Bool(cell == "true"),
                 _ => serde_json::Value::String(cell.to_string()),
             }

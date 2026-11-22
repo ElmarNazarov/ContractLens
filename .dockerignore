@@ -1,0 +1,9 @@
+target
+**/node_modules
+**/.next
+.git
+**/__pycache__
+**/*.egg-info
+deploy/compose/.env
+deploy/compose/.pg_password
+.contractlens

@@ -24,7 +24,7 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ResourceNotFoundError, ToolError
 from mcp_types import ToolAnnotations
 
 MAX_ITEMS = 200
@@ -120,8 +120,15 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
             return dict(await api.call("POST", f"/v1/schemas/{sid}/validate", {"text": _text(text), "format": format}))
         s = await api.call("GET", f"/v1/schemas/{sid}")
         rev = await api.call("GET", f"/v1/schema-revisions/{s['latestRevisionId']}")
-        return {"schema": s["name"], "revisionId": rev["id"], "digest": rev["digest"], "format": rev["format"],
-                "entities": rev["ir"]["entities"], "diagnostics": rev["diagnostics"], "unsupported": rev["unsupported"]}
+        return {
+            "schema": s["name"],
+            "revisionId": rev["id"],
+            "digest": rev["digest"],
+            "format": rev["format"],
+            "entities": rev["ir"]["entities"],
+            "diagnostics": rev["diagnostics"],
+            "unsupported": rev["unsupported"],
+        }
 
     @mcp.tool(annotations=READ)
     async def suggest_mapping(mapping_id: str, source: str, target: str, use_model: bool = False) -> dict[str, Any]:
@@ -145,15 +152,23 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
     async def verify_mapping(mapping_version_id: str, samples: int = 2000, idempotency_key: str | None = None) -> dict[str, Any]:
         """Start a verification job (bounded, isolated solver). Returns a job handle; poll get_job."""
         vid = _id(mapping_version_id, "mapping_version_id")
-        j = await api.call("POST", f"/v1/mapping-versions/{vid}/verification-jobs", {"samples": max(0, min(samples, 20000))}, idempotency_key)
+        j = await api.call(
+            "POST", f"/v1/mapping-versions/{vid}/verification-jobs", {"samples": max(0, min(samples, 20000))}, idempotency_key
+        )
         return {"jobId": j["id"], "state": j["state"]}
 
     @mcp.tool(annotations=READ)
     async def get_job(job_id: str) -> dict[str, Any]:
         """State and verdict of a verification or compilation job."""
         j = await api.call("GET", f"/v1/verification-jobs/{_id(job_id, 'job_id')}")
-        return {"jobId": j["id"], "kind": j["kind"], "state": j["state"], "verdict": (j.get("result") or {}).get("verdict"),
-                "summary": (j.get("result") or {}).get("summary"), "error": j.get("error")}
+        return {
+            "jobId": j["id"],
+            "kind": j["kind"],
+            "state": j["state"],
+            "verdict": (j.get("result") or {}).get("verdict"),
+            "summary": (j.get("result") or {}).get("summary"),
+            "error": j.get("error"),
+        }
 
     @mcp.tool(annotations=READ)
     async def get_counterexamples(job_id: str) -> dict[str, Any]:
@@ -166,11 +181,14 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         return dict(await api.call("GET", f"/v1/verification-jobs/{_id(job_id, 'job_id')}/obligations"))
 
     @mcp.tool(annotations=JOB)
-    async def compile_adapter(mapping_version_id: str, targets: list[Literal["wasm", "python", "typescript"]] | None = None,
-                              idempotency_key: str | None = None) -> dict[str, Any]:
+    async def compile_adapter(
+        mapping_version_id: str, targets: list[Literal["wasm", "python", "typescript"]] | None = None, idempotency_key: str | None = None
+    ) -> dict[str, Any]:
         """Start a compile job for a verified mapping version. Unverified versions are refused by policy."""
         vid = _id(mapping_version_id, "mapping_version_id")
-        j = await api.call("POST", f"/v1/mapping-versions/{vid}/compile", {"targets": targets or ["wasm", "python", "typescript"]}, idempotency_key)
+        j = await api.call(
+            "POST", f"/v1/mapping-versions/{vid}/compile", {"targets": targets or ["wasm", "python", "typescript"]}, idempotency_key
+        )
         return {"jobId": j["id"], "state": j["state"]}
 
     @mcp.tool(annotations=READ)
@@ -182,8 +200,11 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
     async def check_drift(project_id: str, from_revision_id: str, to_revision_id: str) -> dict[str, Any]:
         """Compare two schema revisions and list mapping versions whose proofs become stale or break."""
         pid = _id(project_id, "project_id")
-        d = await api.call("POST", f"/v1/projects/{pid}/drift-checks",
-                           {"fromRevisionId": _id(from_revision_id, "from_revision_id"), "toRevisionId": _id(to_revision_id, "to_revision_id")})
+        d = await api.call(
+            "POST",
+            f"/v1/projects/{pid}/drift-checks",
+            {"fromRevisionId": _id(from_revision_id, "from_revision_id"), "toRevisionId": _id(to_revision_id, "to_revision_id")},
+        )
         return {"id": d["id"], "changes": d["diff"]["changes"][:MAX_ITEMS], "affectedMappingVersions": d["affectedMappingVersions"]}
 
     @mcp.tool(annotations=JOB)
@@ -206,17 +227,24 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         return {"jobId": j["id"], "state": j["state"], "cancelRequested": j.get("cancelRequested", False)}
 
     async def _version(project_id: str, rev: str) -> dict[str, Any]:
-        v = await api.call("GET", f"/v1/mapping-versions/{_id(rev, 'mapping version')}")
-        if v["projectId"] != _id(project_id, "project"):
-            raise ToolError("NOT_FOUND: object not found")
+        """Resolve a mapping version inside a project; anything else is indistinguishable from absent."""
+        try:
+            v = await api.call("GET", f"/v1/mapping-versions/{_id(rev, 'mapping version')}")
+            ok = v["projectId"] == _id(project_id, "project")
+        except ToolError as e:
+            raise ResourceNotFoundError(f"not found: {e}") from None
+        if not ok:
+            raise ResourceNotFoundError("not found: object not found")
         return dict(v)
 
     @mcp.resource("contractlens://project/{project_id}/mapping/{rev}/summary", mime_type="text/markdown")
     async def mapping_summary(project_id: str, rev: str) -> str:
         """Human-readable summary of an immutable mapping version."""
         v = await _version(project_id, rev)
-        return (f"# {v['mappingName']} (revision {v['revision']})\n\n- mapping version: `{v['id']}`\n- IR digest: `{v['irDigest']}`\n"
-                f"- approved by: {v['approvedBy']}\n\n```yaml\n{v['text']}\n```\n")
+        return (
+            f"# {v['mappingName']} (revision {v['revision']})\n\n- mapping version: `{v['id']}`\n- IR digest: `{v['irDigest']}`\n"
+            f"- approved by: {v['approvedBy']}\n\n```yaml\n{v['text']}\n```\n"
+        )
 
     @mcp.resource("contractlens://project/{project_id}/mapping/{rev}/evidence", mime_type="text/markdown")
     async def mapping_evidence(project_id: str, rev: str) -> str:
@@ -235,8 +263,16 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
             return f"# Evidence for `{v['id']}`\n\nNo verification has run. Status: **not verified**.\n"
         j = jobs[-1]
         o = await api.call("GET", f"/v1/verification-jobs/{j['id']}/obligations")
-        lines = [f"# Evidence for `{v['id']}`", "", f"- job: `{j['id']}` ({o['state']})", f"- verdict: **{o.get('verdict')}**",
-                 f"- solver: {o.get('solver')}", "", "| obligation | status | empirical | detail |", "|---|---|---|---|"]
+        lines = [
+            f"# Evidence for `{v['id']}`",
+            "",
+            f"- job: `{j['id']}` ({o['state']})",
+            f"- verdict: **{o.get('verdict')}**",
+            f"- solver: {o.get('solver')}",
+            "",
+            "| obligation | status | empirical | detail |",
+            "|---|---|---|---|",
+        ]
         for ob in o.get("obligations") or []:
             emp = (ob.get("empirical") or {}).get("status", "")
             lines.append(f"| {ob['id']} | {ob['status']} | {emp} | {(ob.get('detail') or '').replace('|', '/')[:200]} |")

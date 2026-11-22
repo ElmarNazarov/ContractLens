@@ -73,7 +73,11 @@ pub fn safe_path(p: &str) -> Result<(), String> {
             return bad("segment ends with '.' or space");
         }
         let stem = seg.split('.').next().unwrap_or("").to_ascii_uppercase();
-        if ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"].contains(&stem.as_str()) {
+        if [
+            "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3",
+        ]
+        .contains(&stem.as_str())
+        {
             return bad("reserved device name");
         }
     }
@@ -131,17 +135,31 @@ pub fn export(input: BundleInput, key: Option<&SigningKey>) -> Result<Vec<u8>, S
         ir_digest: input.ir_digest.into(),
         verdict: input.verdict.map(String::from),
         provenance: input.provenance,
-        files: files.iter().map(|(p, b)| FileEntry { path: p.clone(), sha256: sha256(b), size: b.len() as u64 }).collect(),
+        files: files
+            .iter()
+            .map(|(p, b)| FileEntry {
+                path: p.clone(),
+                sha256: sha256(b),
+                size: b.len() as u64,
+            })
+            .collect(),
         signer: key.map(|k| {
             let pk = k.verifying_key();
-            Signer_ { alg: "ed25519".into(), public_key: hex::encode(pk.to_bytes()), key_id: key_id(&pk) }
+            Signer_ {
+                alg: "ed25519".into(),
+                public_key: hex::encode(pk.to_bytes()),
+                key_id: key_id(&pk),
+            }
         }),
     };
     let mbytes = manifest.canonical();
     let mut entries = vec![(MANIFEST.to_string(), mbytes.clone())];
     if let Some(k) = key {
         let sig = k.sign(&mbytes);
-        entries.push((SIGNATURE.to_string(), hex::encode(sig.to_bytes()).into_bytes()));
+        entries.push((
+            SIGNATURE.to_string(),
+            hex::encode(sig.to_bytes()).into_bytes(),
+        ));
     }
     entries.extend(files);
     zipfile::write(&entries)
@@ -156,13 +174,20 @@ pub struct Verified {
 
 impl Verified {
     pub fn file(&self, p: &str) -> Option<&[u8]> {
-        self.files.iter().find(|(n, _)| n == p).map(|(_, b)| b.as_slice())
+        self.files
+            .iter()
+            .find(|(n, _)| n == p)
+            .map(|(_, b)| b.as_slice())
     }
 }
 
 /// Verify a bundle. With `trusted` empty, a signature is still checked for validity but
 /// `require_signature` must be false.
-pub fn verify(zip: &[u8], trusted: &[VerifyingKey], require_signature: bool) -> Result<Verified, String> {
+pub fn verify(
+    zip: &[u8],
+    trusted: &[VerifyingKey],
+    require_signature: bool,
+) -> Result<Verified, String> {
     let entries = zipfile::read(zip)?;
     let mut seen = std::collections::BTreeSet::new();
     for (p, _) in &entries {
@@ -173,7 +198,8 @@ pub fn verify(zip: &[u8], trusted: &[VerifyingKey], require_signature: bool) -> 
     }
     let get = |n: &str| entries.iter().find(|(p, _)| p == n).map(|(_, b)| b.clone());
     let mbytes = get(MANIFEST).ok_or("bundle has no manifest.json")?;
-    let manifest: Manifest = serde_json::from_slice(&mbytes).map_err(|e| format!("manifest is invalid: {e}"))?;
+    let manifest: Manifest =
+        serde_json::from_slice(&mbytes).map_err(|e| format!("manifest is invalid: {e}"))?;
     if manifest.kind != BUNDLE_KIND {
         return Err(format!("unsupported bundle kind '{}'", manifest.kind));
     }
@@ -184,9 +210,11 @@ pub fn verify(zip: &[u8], trusted: &[VerifyingKey], require_signature: bool) -> 
     match (get(SIGNATURE), &manifest.signer) {
         (Some(sig), Some(signer)) => {
             let pk = verifying_key_from_hex(&signer.public_key)?;
-            let raw = hex::decode(String::from_utf8_lossy(&sig).trim()).map_err(|_| "signature is not hex")?;
+            let raw = hex::decode(String::from_utf8_lossy(&sig).trim())
+                .map_err(|_| "signature is not hex")?;
             let raw: [u8; 64] = raw.try_into().map_err(|_| "signature must be 64 bytes")?;
-            pk.verify_strict(&mbytes, &Signature::from_bytes(&raw)).map_err(|_| "signature does not match the manifest")?;
+            pk.verify_strict(&mbytes, &Signature::from_bytes(&raw))
+                .map_err(|_| "signature does not match the manifest")?;
             if !trusted.is_empty() && !trusted.contains(&pk) {
                 return Err(format!("bundle is signed by untrusted key {}", key_id(&pk)));
             }
@@ -205,7 +233,8 @@ pub fn verify(zip: &[u8], trusted: &[VerifyingKey], require_signature: bool) -> 
     let mut files = vec![];
     for f in &manifest.files {
         safe_path(&f.path)?;
-        let b = get(&f.path).ok_or_else(|| format!("file '{}' listed in the manifest is missing", f.path))?;
+        let b = get(&f.path)
+            .ok_or_else(|| format!("file '{}' listed in the manifest is missing", f.path))?;
         if sha256(&b) != f.sha256 || b.len() as u64 != f.size {
             return Err(format!("digest mismatch for '{}' (tampered)", f.path));
         }
@@ -216,5 +245,9 @@ pub fn verify(zip: &[u8], trusted: &[VerifyingKey], require_signature: bool) -> 
             return Err(format!("file '{p}' is not listed in the manifest"));
         }
     }
-    Ok(Verified { manifest, files, signed_by })
+    Ok(Verified {
+        manifest,
+        files,
+        signed_by,
+    })
 }

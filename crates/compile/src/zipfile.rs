@@ -13,7 +13,11 @@ fn crc_table() -> [u32; 256] {
     for (i, slot) in t.iter_mut().enumerate() {
         let mut c = i as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
         *slot = c;
     }
@@ -95,10 +99,14 @@ pub fn write(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
 }
 
 fn rd16(b: &[u8], i: usize) -> Result<u16, String> {
-    b.get(i..i + 2).map(|s| u16::from_le_bytes([s[0], s[1]])).ok_or_else(|| "truncated archive".into())
+    b.get(i..i + 2)
+        .map(|s| u16::from_le_bytes([s[0], s[1]]))
+        .ok_or_else(|| "truncated archive".into())
 }
 fn rd32(b: &[u8], i: usize) -> Result<u32, String> {
-    b.get(i..i + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]])).ok_or_else(|| "truncated archive".into())
+    b.get(i..i + 4)
+        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+        .ok_or_else(|| "truncated archive".into())
 }
 
 pub fn read(b: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -123,7 +131,9 @@ pub fn read(b: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     let cd_len = rd32(b, e + 12)? as usize;
     let cd_off = rd32(b, e + 16)? as usize;
     if cd_off.checked_add(cd_len) != Some(e) {
-        return Err("central directory does not end at the end record (prepended or appended data)".into());
+        return Err(
+            "central directory does not end at the end record (prepended or appended data)".into(),
+        );
     }
     let mut out = vec![];
     let mut total = 0u64;
@@ -159,15 +169,23 @@ pub fn read(b: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         i += 46 + nlen + xlen + clen;
         // Entries must be contiguous and in order: no overlapping or hidden data.
         if loff != expected_local {
-            return Err(format!("entry '{name}' does not follow the previous entry (overlapping or hidden data)"));
+            return Err(format!(
+                "entry '{name}' does not follow the previous entry (overlapping or hidden data)"
+            ));
         }
         if rd32(b, loff)? != 0x0403_4b50 {
             return Err(format!("bad local header for '{name}'"));
         }
         let lnlen = rd16(b, loff + 26)? as usize;
         let lxlen = rd16(b, loff + 28)? as usize;
-        let lname = b.get(loff + 30..loff + 30 + lnlen).ok_or("truncated archive")?;
-        if lname != name.as_bytes() || rd32(b, loff + 14)? != crc || rd32(b, loff + 18)? as usize != csize || rd16(b, loff + 8)? != method {
+        let lname = b
+            .get(loff + 30..loff + 30 + lnlen)
+            .ok_or("truncated archive")?;
+        if lname != name.as_bytes()
+            || rd32(b, loff + 14)? != crc
+            || rd32(b, loff + 18)? as usize != csize
+            || rd16(b, loff + 8)? != method
+        {
             return Err(format!("local and central headers disagree for '{name}'"));
         }
         let start = loff + 30 + lnlen + lxlen;
@@ -194,7 +212,10 @@ mod tests {
     #[test]
     fn roundtrip_and_crc() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
-        let e = vec![("a.txt".to_string(), b"hello".to_vec()), ("d/b.json".to_string(), b"{}".to_vec())];
+        let e = vec![
+            ("a.txt".to_string(), b"hello".to_vec()),
+            ("d/b.json".to_string(), b"{}".to_vec()),
+        ];
         let z = write(&e).unwrap();
         assert_eq!(read(&z).unwrap(), e);
         assert_eq!(z, write(&e).unwrap());

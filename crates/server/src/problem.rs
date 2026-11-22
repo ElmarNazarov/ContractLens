@@ -13,7 +13,12 @@ pub struct Problem {
 
 impl Problem {
     pub fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
-        Problem { status, code, message: message.into(), fields: vec![] }
+        Problem {
+            status,
+            code,
+            message: message.into(),
+            fields: vec![],
+        }
     }
     pub fn invalid(m: impl Into<String>) -> Self {
         Self::new(StatusCode::UNPROCESSABLE_ENTITY, "INVALID_INPUT", m)
@@ -26,7 +31,11 @@ impl Problem {
         Self::new(StatusCode::FORBIDDEN, "POLICY_DENIED", m)
     }
     pub fn unauthenticated() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "UNAUTHENTICATED", "a valid bearer token is required")
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHENTICATED",
+            "a valid bearer token is required",
+        )
     }
     pub fn conflict(m: impl Into<String>) -> Self {
         Self::new(StatusCode::CONFLICT, "CONFLICT", m)
@@ -40,7 +49,11 @@ impl Problem {
     pub fn internal(m: impl std::fmt::Display) -> Self {
         // Internal details are logged server-side, not echoed.
         eprintln!("internal error: {m}");
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "internal error")
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "internal error",
+        )
     }
     pub fn with_fields(mut self, f: Vec<serde_json::Value>) -> Self {
         self.fields = f;
@@ -65,8 +78,17 @@ impl From<contractlens_engine::Failure> for Problem {
             "RESOURCE_LIMIT" => StatusCode::TOO_MANY_REQUESTS,
             _ => StatusCode::UNPROCESSABLE_ENTITY,
         };
-        let fields = f.diagnostics.iter().map(|d| serde_json::to_value(d).expect("diag")).collect();
-        Problem { status, code, message: f.message, fields }
+        let fields = f
+            .diagnostics
+            .iter()
+            .map(|d| serde_json::to_value(d).expect("diag"))
+            .collect();
+        Problem {
+            status,
+            code,
+            message: f.message,
+            fields,
+        }
     }
 }
 
@@ -90,7 +112,10 @@ impl IntoResponse for Problem {
             "errors": self.fields,
         });
         let mut r = (self.status, axum::Json(body)).into_response();
-        r.headers_mut().insert("content-type", HeaderValue::from_static("application/problem+json"));
+        r.headers_mut().insert(
+            "content-type",
+            HeaderValue::from_static("application/problem+json"),
+        );
         r
     }
 }

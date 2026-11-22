@@ -57,9 +57,20 @@ def test_tools_lifecycle(api_url: str) -> None:
     async def run() -> None:
         async with Client(build(Api(api_url))) as client:
             tools = {t.name: t for t in (await client.list_tools()).tools}
-            for required in ["inspect_schema", "suggest_mapping", "validate_mapping", "generate_obligations", "verify_mapping",
-                             "get_counterexamples", "get_proof_scope", "compile_adapter", "check_drift", "compose_contracts",
-                             "export_contract_bundle", "cancel_job"]:
+            for required in [
+                "inspect_schema",
+                "suggest_mapping",
+                "validate_mapping",
+                "generate_obligations",
+                "verify_mapping",
+                "get_counterexamples",
+                "get_proof_scope",
+                "compile_adapter",
+                "check_drift",
+                "compose_contracts",
+                "export_contract_bundle",
+                "cancel_job",
+            ]:
                 assert required in tools, required
                 assert tools[required].output_schema is not None, required
             assert tools["inspect_schema"].annotations.read_only_hint is True
@@ -85,7 +96,9 @@ def test_tools_lifecycle(api_url: str) -> None:
             # Opaque ids only: no paths or URLs.
             bad = await call(client, "get_job", {"job_id": "../../etc/passwd"})
             assert "INVALID_INPUT" in bad["error"]
-            sug = await call(client, "suggest_mapping", {"mapping_id": ids["mapping"], "source": "erp#Order", "target": "acc#Invoice", "use_model": True})
+            sug = await call(
+                client, "suggest_mapping", {"mapping_id": ids["mapping"], "source": "erp#Order", "target": "acc#Invoice", "use_model": True}
+            )
             assert "POLICY_DENIED" in sug["error"]
 
             res = await client.read_resource(f"contractlens://project/{ids['project']}/mapping/{ids['version']}/evidence")
@@ -108,7 +121,7 @@ def test_resource_rejects_cross_project(api_url: str) -> None:
 
     async def run() -> None:
         async with Client(build(Api(api_url))) as client:
-            with pytest.raises(Exception):
+            with pytest.raises(Exception, match="(?i)not.?found"):
                 await client.read_resource(f"contractlens://project/{other['project']}/mapping/{ids['version']}/summary")
 
     asyncio.run(run())
@@ -135,10 +148,24 @@ def test_streamable_http_requires_api_token(tmp_path: Any) -> None:
     hashed = subprocess.check_output([exe, "hash-token", "team-secret"], text=True).strip()
     cfg = tmp_path / "server.yaml"
     api_port, mcp_port = port(), port()
-    cfg.write_text(f"mode: team\nbind: 127.0.0.1:{api_port}\ndataDir: {tmp_path / 'data'}\nauth:\n  tokens:\n    - {{sha256: {hashed}, principal: alice}}\n")
+    cfg.write_text(
+        f"mode: team\nbind: 127.0.0.1:{api_port}\ndataDir: {tmp_path / 'data'}\nauth:\n  tokens:\n    - {{sha256: {hashed}, principal: alice}}\n"
+    )
     api = subprocess.Popen([exe, "--config", str(cfg)], stderr=subprocess.DEVNULL)
-    mcp_proc = subprocess.Popen([sys.executable, "-m", "contractlens_mcp.server", "--transport", "streamable-http", "--api", f"http://127.0.0.1:{api_port}",
-                                 "--port", str(mcp_port)], stderr=subprocess.DEVNULL)
+    mcp_proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "contractlens_mcp.server",
+            "--transport",
+            "streamable-http",
+            "--api",
+            f"http://127.0.0.1:{api_port}",
+            "--port",
+            str(mcp_port),
+        ],
+        stderr=subprocess.DEVNULL,
+    )
     try:
         base = f"http://127.0.0.1:{mcp_port}/mcp"
         for _ in range(100):
@@ -148,8 +175,12 @@ def test_streamable_http_requires_api_token(tmp_path: Any) -> None:
                 break
             except httpx.HTTPError:
                 time.sleep(0.1)
-        init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                "clientInfo": {"name": "t", "version": "1"}}}
+        init = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}},
+        }
         h = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
         assert httpx.post(base, json=init, headers=h).status_code == 401
         assert httpx.post(base, json=init, headers=h | {"authorization": "Bearer wrong"}).status_code == 401

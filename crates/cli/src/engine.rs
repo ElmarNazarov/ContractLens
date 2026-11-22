@@ -1,15 +1,15 @@
 //! The check → verify → compile → bundle pipeline, gate, drift and replay.
-use crate::project::{parse_config, read_text, Project};
+use crate::project::{Project, parse_config, read_text};
 use crate::store::{self, ResultMeta, Stored};
-use crate::{exit, Failure, Res};
+use crate::{Failure, Res, exit};
 use contractlens_compile::{bundle, host, runtime};
 use contractlens_core::diag::{Diagnostic, Severity};
-use contractlens_core::dsl::{parse_mapping, MappingSpec};
+use contractlens_core::dsl::{MappingSpec, parse_mapping};
 use contractlens_core::interp::{backward_json, forward_json};
 use contractlens_core::ir::TransformIr;
 use contractlens_core::limits::Limits;
 use contractlens_core::schema::SchemaIr;
-use contractlens_core::typecheck::{compile, CompileInput};
+use contractlens_core::typecheck::{CompileInput, compile};
 use contractlens_core::value::canonical_json;
 use contractlens_import::drift::{self, Impact, SchemaDiff};
 use contractlens_verify::sample::{Gen, Rng};
@@ -30,24 +30,58 @@ pub struct Checked {
 
 impl Checked {
     pub fn ir(&self) -> Res<&TransformIr> {
-        self.ir.as_ref().ok_or_else(|| Failure::invalid(format!("{} does not type-check", self.path.display())).with_diags(self.diagnostics.clone()))
+        self.ir.as_ref().ok_or_else(|| {
+            Failure::invalid(format!("{} does not type-check", self.path.display()))
+                .with_diags(self.diagnostics.clone())
+        })
     }
     pub fn name(&self) -> String {
-        self.spec.name.clone().unwrap_or_else(|| self.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "mapping".into()))
+        self.spec.name.clone().unwrap_or_else(|| {
+            self.path
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "mapping".into())
+        })
     }
 }
 
 /// Parse and type-check a mapping file against its resolved schemas.
 pub fn check(project: &Project, path: &Path) -> Res<Checked> {
     let text = read_text(path)?;
-    let (spec, _) = parse_mapping(&text, &Limits::for_mappings()).map_err(|d| Failure::invalid(format!("{} is not a valid mapping", path.display())).with_diags(d))?;
+    let (spec, _) = parse_mapping(&text, &Limits::for_mappings()).map_err(|d| {
+        Failure::invalid(format!("{} is not a valid mapping", path.display())).with_diags(d)
+    })?;
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let source = project.resolve_schema(spec.source.schema(), spec.source.format(), &dir)?;
     let target = project.resolve_schema(spec.target.schema(), spec.target.format(), &dir)?;
-    let (ir, mut diagnostics) = compile(&CompileInput { spec: &spec, source: &source, target: &target });
-    diagnostics.extend(source.diagnostics.iter().filter(|d| d.severity != Severity::Info).cloned());
-    diagnostics.extend(target.diagnostics.iter().filter(|d| d.severity != Severity::Info).cloned());
-    Ok(Checked { path: path.to_path_buf(), spec_text: text, spec, source, target, ir, diagnostics })
+    let (ir, mut diagnostics) = compile(&CompileInput {
+        spec: &spec,
+        source: &source,
+        target: &target,
+    });
+    diagnostics.extend(
+        source
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity != Severity::Info)
+            .cloned(),
+    );
+    diagnostics.extend(
+        target
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity != Severity::Info)
+            .cloned(),
+    );
+    Ok(Checked {
+        path: path.to_path_buf(),
+        spec_text: text,
+        spec,
+        source,
+        target,
+        ir,
+        diagnostics,
+    })
 }
 
 /// The solver configured by `CONTRACTLENS_SOLVER`, or None (obligations become UNKNOWN).
@@ -79,26 +113,47 @@ pub fn verdict_exit(verdict: &str) -> u8 {
 }
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn rel(project: &Project, p: &Path) -> String {
     let abs = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    abs.strip_prefix(&project.root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| abs.to_string_lossy().to_string())
+    abs.strip_prefix(&project.root)
+        .map(|r| r.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| abs.to_string_lossy().to_string())
 }
 
 /// Verify one mapping or a chain and persist the result.
-pub fn verify_and_store(project: &Project, checked: &[Checked], name: &str, o: &VerifyOptions, solver: Option<&Solver>) -> Res<Stored> {
-    let irs: Vec<TransformIr> = checked.iter().map(|c| c.ir().cloned()).collect::<Res<_>>()?;
+pub fn verify_and_store(
+    project: &Project,
+    checked: &[Checked],
+    name: &str,
+    o: &VerifyOptions,
+    solver: Option<&Solver>,
+) -> Res<Stored> {
+    let irs: Vec<TransformIr> = checked
+        .iter()
+        .map(|c| c.ir().cloned())
+        .collect::<Res<_>>()?;
     let report = verify_irs(solver, &irs, o);
     let mut s = Stored {
         meta: ResultMeta {
             id: String::new(),
-            kind: if irs.len() > 1 { "composition".into() } else { "verification".into() },
+            kind: if irs.len() > 1 {
+                "composition".into()
+            } else {
+                "verification".into()
+            },
             name: name.into(),
             created_at: now(),
             mapping_paths: checked.iter().map(|c| rel(project, &c.path)).collect(),
-            mapping_digests: checked.iter().map(|c| contractlens_core::digest::sha256(c.spec_text.as_bytes())).collect(),
+            mapping_digests: checked
+                .iter()
+                .map(|c| contractlens_core::digest::sha256(c.spec_text.as_bytes()))
+                .collect(),
             ir_digests: irs.iter().map(|i| i.digest()).collect(),
             source_schema_digests: checked.iter().map(|c| c.source.digest()).collect(),
             target_schema_digests: checked.iter().map(|c| c.target.digest()).collect(),
@@ -107,7 +162,10 @@ pub fn verify_and_store(project: &Project, checked: &[Checked], name: &str, o: &
         report,
         irs,
         specs: checked.iter().map(|c| c.spec_text.clone()).collect(),
-        schemas: checked.iter().map(|c| (c.source.clone(), c.target.clone())).collect(),
+        schemas: checked
+            .iter()
+            .map(|c| (c.source.clone(), c.target.clone()))
+            .collect(),
     };
     store::save(&project.store_dir(), &mut s)?;
     Ok(s)
@@ -125,7 +183,9 @@ pub struct Composition {
 pub fn load_composition(path: &Path) -> Res<Composition> {
     let c: Composition = parse_config(&read_text(path)?, &path.display().to_string())?;
     if c.kind != "Composition" || c.stages.len() < 2 {
-        return Err(Failure::invalid("a composition needs kind: Composition and at least two stages"));
+        return Err(Failure::invalid(
+            "a composition needs kind: Composition and at least two stages",
+        ));
     }
     Ok(c)
 }
@@ -155,7 +215,10 @@ pub struct Compiled {
 pub fn compile_artifacts(ir: &TransformIr, name: &str) -> Res<Compiled> {
     let rt = runtime::load().map_err(Failure::infra)?;
     let files = contractlens_compile::artifacts(ir, &rt, name).map_err(Failure::infra)?;
-    Ok(Compiled { files, runtime_digest: contractlens_core::digest::sha256(&rt) })
+    Ok(Compiled {
+        files,
+        runtime_digest: contractlens_core::digest::sha256(&rt),
+    })
 }
 
 pub fn write_files(out: &Path, files: &[(String, Vec<u8>)]) -> Res<()> {
@@ -163,7 +226,8 @@ pub fn write_files(out: &Path, files: &[(String, Vec<u8>)]) -> Res<()> {
         bundle::safe_path(p).map_err(Failure::invalid)?;
         let dst = out.join(p);
         if let Some(d) = dst.parent() {
-            std::fs::create_dir_all(d).map_err(|e| Failure::infra(format!("{}: {e}", d.display())))?;
+            std::fs::create_dir_all(d)
+                .map_err(|e| Failure::infra(format!("{}: {e}", d.display())))?;
         }
         std::fs::write(&dst, b).map_err(|e| Failure::infra(format!("{}: {e}", dst.display())))?;
     }
@@ -208,7 +272,12 @@ fn envelope(r: Result<serde_json::Value, contractlens_core::interp::RtError>) ->
 
 /// Fixture tests plus a differential test of the WASM artifact against the reference
 /// interpreter on generated legal inputs (and witness inputs, if given).
-pub fn run_tests(ir: &TransformIr, fixtures: &[Fixture], samples: usize, extra_inputs: &[serde_json::Value]) -> Res<TestReport> {
+pub fn run_tests(
+    ir: &TransformIr,
+    fixtures: &[Fixture],
+    samples: usize,
+    extra_inputs: &[serde_json::Value],
+) -> Res<TestReport> {
     let mut rep = TestReport::default();
     let rt = runtime::load();
     let mut art = match &rt {
@@ -232,12 +301,16 @@ pub fn run_tests(ir: &TransformIr, fixtures: &[Fixture], samples: usize, extra_i
         if ok {
             rep.fixtures_passed += 1;
         } else {
-            rep.fixtures_failed.push(format!("{}: got {}", f.name, canonical_json(&got)));
+            rep.fixtures_failed
+                .push(format!("{}: got {}", f.name, canonical_json(&got)));
         }
     }
     if let Some(a) = art.as_mut() {
         let lits: Vec<String> = vec![];
-        let mut g = Gen { rng: Rng::new(0xC0FFEE), literals: &lits };
+        let mut g = Gen {
+            rng: Rng::new(0xC0FFEE),
+            literals: &lits,
+        };
         let mut inputs: Vec<serde_json::Value> = extra_inputs.to_vec();
         inputs.extend(fixtures.iter().map(|f| f.input.clone()));
         for _ in 0..samples {
@@ -250,17 +323,19 @@ pub fn run_tests(ir: &TransformIr, fixtures: &[Fixture], samples: usize, extra_i
             let got = a.forward(&x).map_err(Failure::infra)?;
             rep.differential_cases += 1;
             if canonical_json(&got) != canonical_json(&want) {
-                rep.differential_mismatches.push(serde_json::json!({"input": x, "interpreter": want, "wasm": got}));
+                rep.differential_mismatches
+                    .push(serde_json::json!({"input": x, "interpreter": want, "wasm": got}));
                 continue;
             }
-            if let (Some(y), Some(_)) = (want.get("ok"), &ir.inverse) {
-                if ir.complement.is_none() {
-                    let w = envelope(backward_json(ir, y, None));
-                    let g2 = a.backward(y, None).map_err(Failure::infra)?;
-                    rep.differential_cases += 1;
-                    if canonical_json(&w) != canonical_json(&g2) {
-                        rep.differential_mismatches.push(serde_json::json!({"target": y, "interpreter": w, "wasm": g2}));
-                    }
+            if let (Some(y), Some(_)) = (want.get("ok"), &ir.inverse)
+                && ir.complement.is_none()
+            {
+                let w = envelope(backward_json(ir, y, None));
+                let g2 = a.backward(y, None).map_err(Failure::infra)?;
+                rep.differential_cases += 1;
+                if canonical_json(&w) != canonical_json(&g2) {
+                    rep.differential_mismatches
+                        .push(serde_json::json!({"target": y, "interpreter": w, "wasm": g2}));
                 }
             }
         }
@@ -309,17 +384,27 @@ pub fn gate(project: &Project, stored: &Stored, strict: bool) -> GateResult {
     let r = &stored.report;
     for o in &r.results {
         match o.status {
-            Status::Counterexample | Status::InvalidDomain => reasons.push(format!("{}: {:?}", o.id, o.status)),
+            Status::Counterexample | Status::InvalidDomain => {
+                reasons.push(format!("{}: {:?}", o.id, o.status))
+            }
             Status::Unknown => {
-                let emp = o.empirical.as_ref().map(|e| format!(" (empirical {:?})", e.status)).unwrap_or_default();
-                reasons.push(format!("{}: UNKNOWN{emp}: {}", o.id, o.reason.clone().unwrap_or_default()));
+                let emp = o
+                    .empirical
+                    .as_ref()
+                    .map(|e| format!(" (empirical {:?})", e.status))
+                    .unwrap_or_default();
+                reasons.push(format!(
+                    "{}: UNKNOWN{emp}: {}",
+                    o.id,
+                    o.reason.clone().unwrap_or_default()
+                ));
             }
             _ => {}
         }
-        if let Some(e) = &o.empirical {
-            if e.status == contractlens_verify::EmpiricalStatus::TestedFail {
-                reasons.push(format!("{}: TESTED_FAIL", o.id));
-            }
+        if let Some(e) = &o.empirical
+            && e.status == contractlens_verify::EmpiricalStatus::TestedFail
+        {
+            reasons.push(format!("{}: TESTED_FAIL", o.id));
         }
     }
     let violation = r.verdict == "rejected";
@@ -330,7 +415,15 @@ pub fn gate(project: &Project, stored: &Stored, strict: bool) -> GateResult {
     } else {
         exit::OK
     };
-    GateResult { result_id: stored.meta.id.clone(), verdict: r.verdict.clone(), stale, strict, passed: exit == exit::OK, exit, reasons }
+    GateResult {
+        result_id: stored.meta.id.clone(),
+        verdict: r.verdict.clone(),
+        stale,
+        strict,
+        passed: exit == exit::OK,
+        exit,
+        reasons,
+    }
 }
 
 // ---------------------------------------------------------------- drift
@@ -358,18 +451,35 @@ fn worse(a: u8, b: u8) -> u8 {
 /// *source* can make proved obligations false, so both are breaking for that mapping.
 pub fn drift_check(old: &SchemaIr, new: &SchemaIr, ir: Option<&TransformIr>) -> DriftResult {
     let diff = drift::diff(old, new);
-    let relevant: Vec<&drift::Change> = diff.changes.iter().filter(|c| c.impact != Impact::Neutral).collect();
+    let relevant: Vec<&drift::Change> = diff
+        .changes
+        .iter()
+        .filter(|c| c.impact != Impact::Neutral)
+        .collect();
     let mut affected = vec![];
     let mut worst = exit::OK;
     let touches = |used: &[String], path: &str| {
         let cp = path.replace("[]", "");
-        cp.is_empty() || used.iter().any(|u| *u == cp || u.starts_with(&format!("{cp}.")) || cp.starts_with(&format!("{u}.")))
+        cp.is_empty()
+            || used.iter().any(|u| {
+                *u == cp || u.starts_with(&format!("{cp}.")) || cp.starts_with(&format!("{u}."))
+            })
     };
     match ir {
         None => {
             for c in &relevant {
-                affected.push(format!("{}:{} ({}, {:?})", c.entity, c.path, c.kind, c.impact));
-                worst = worse(worst, if c.impact == Impact::Breaking { exit::VIOLATION } else { exit::INCONCLUSIVE });
+                affected.push(format!(
+                    "{}:{} ({}, {:?})",
+                    c.entity, c.path, c.kind, c.impact
+                ));
+                worst = worse(
+                    worst,
+                    if c.impact == Impact::Breaking {
+                        exit::VIOLATION
+                    } else {
+                        exit::INCONCLUSIVE
+                    },
+                );
             }
         }
         Some(ir) => {
@@ -385,23 +495,47 @@ pub fn drift_check(old: &SchemaIr, new: &SchemaIr, ir: Option<&TransformIr>) -> 
                 if !as_target && !as_source {
                     continue;
                 }
-                let breaking = c.impact == Impact::Breaking || (as_target && c.impact == Impact::Narrowing) || (as_source && c.impact == Impact::Widening);
+                let breaking = c.impact == Impact::Breaking
+                    || (as_target && c.impact == Impact::Narrowing)
+                    || (as_source && c.impact == Impact::Widening);
                 let role = match (as_source, as_target) {
                     (true, true) => "source/target",
                     (true, false) => "source",
                     _ => "target",
                 };
-                affected.push(format!("{}:{} ({}, {:?} as {role}{})", c.entity, c.path, c.kind, c.impact, if breaking { ", breaking" } else { "" }));
-                worst = worse(worst, if breaking { exit::VIOLATION } else { exit::INCONCLUSIVE });
+                affected.push(format!(
+                    "{}:{} ({}, {:?} as {role}{})",
+                    c.entity,
+                    c.path,
+                    c.kind,
+                    c.impact,
+                    if breaking { ", breaking" } else { "" }
+                ));
+                worst = worse(
+                    worst,
+                    if breaking {
+                        exit::VIOLATION
+                    } else {
+                        exit::INCONCLUSIVE
+                    },
+                );
             }
         }
     }
-    DriftResult { diff, affected, exit: worst }
+    DriftResult {
+        diff,
+        affected,
+        exit: worst,
+    }
 }
 
 // ---------------------------------------------------------------- bundles
 
-pub fn export_bundle(stored: &Stored, key: Option<&bundle::SigningKey>, solver: Option<&Solver>) -> Res<Vec<u8>> {
+pub fn export_bundle(
+    stored: &Stored,
+    key: Option<&bundle::SigningKey>,
+    solver: Option<&Solver>,
+) -> Res<Vec<u8>> {
     let mut files: Vec<(String, Vec<u8>)> = vec![];
     let j = |v: &serde_json::Value| {
         let mut b = serde_json::to_vec_pretty(v).expect("json");
@@ -411,19 +545,47 @@ pub fn export_bundle(stored: &Stored, key: Option<&bundle::SigningKey>, solver: 
     let mut report = stored.report.clone();
     for r in report.results.iter_mut() {
         if let Some(smt) = r.smt.take() {
-            files.push((format!("evidence/smt/{}.smt2", r.id.replace(':', "_")), smt.into_bytes()));
+            files.push((
+                format!("evidence/smt/{}.smt2", r.id.replace(':', "_")),
+                smt.into_bytes(),
+            ));
         }
     }
-    files.push(("evidence/report.json".into(), j(&serde_json::to_value(&report).expect("report"))));
+    files.push((
+        "evidence/report.json".into(),
+        j(&serde_json::to_value(&report).expect("report")),
+    ));
     let mut prov = BTreeMap::new();
     for (i, ir) in stored.irs.iter().enumerate() {
-        let p = if stored.irs.len() == 1 { String::new() } else { format!("stage{i}/") };
-        files.push((format!("{p}mapping.yaml"), stored.specs[i].clone().into_bytes()));
-        files.push((format!("{p}ir.json"), j(&serde_json::to_value(ir).expect("ir"))));
-        files.push((format!("{p}schemas/source.json"), j(&serde_json::to_value(&stored.schemas[i].0).expect("schema"))));
-        files.push((format!("{p}schemas/target.json"), j(&serde_json::to_value(&stored.schemas[i].1).expect("schema"))));
-        prov.insert(format!("{p}sourceSchemaDigest"), stored.schemas[i].0.digest());
-        prov.insert(format!("{p}targetSchemaDigest"), stored.schemas[i].1.digest());
+        let p = if stored.irs.len() == 1 {
+            String::new()
+        } else {
+            format!("stage{i}/")
+        };
+        files.push((
+            format!("{p}mapping.yaml"),
+            stored.specs[i].clone().into_bytes(),
+        ));
+        files.push((
+            format!("{p}ir.json"),
+            j(&serde_json::to_value(ir).expect("ir")),
+        ));
+        files.push((
+            format!("{p}schemas/source.json"),
+            j(&serde_json::to_value(&stored.schemas[i].0).expect("schema")),
+        ));
+        files.push((
+            format!("{p}schemas/target.json"),
+            j(&serde_json::to_value(&stored.schemas[i].1).expect("schema")),
+        ));
+        prov.insert(
+            format!("{p}sourceSchemaDigest"),
+            stored.schemas[i].0.digest(),
+        );
+        prov.insert(
+            format!("{p}targetSchemaDigest"),
+            stored.schemas[i].1.digest(),
+        );
         prov.insert(format!("{p}irDigest"), ir.digest());
     }
     if stored.irs.len() == 1 {
@@ -434,7 +596,10 @@ pub fn export_bundle(stored: &Stored, key: Option<&bundle::SigningKey>, solver: 
         }
     }
     if let Some(s) = report.solver.as_ref().or(solver.map(|s| &s.info)) {
-        prov.insert("solver".into(), format!("{} {} ({})", s.name, s.version, s.mode));
+        prov.insert(
+            "solver".into(),
+            format!("{} {} ({})", s.name, s.version, s.mode),
+        );
     }
     prov.insert("resultId".into(), stored.meta.id.clone());
     let readme = format!(
@@ -445,7 +610,17 @@ pub fn export_bundle(stored: &Stored, key: Option<&bundle::SigningKey>, solver: 
     );
     files.push(("README.md".into(), readme.into_bytes()));
     let ir_digest = stored.meta.ir_digests.join("+");
-    bundle::export(bundle::BundleInput { name: &stored.meta.name, ir_digest: &ir_digest, verdict: Some(&report.verdict), provenance: prov, files }, key).map_err(Failure::infra)
+    bundle::export(
+        bundle::BundleInput {
+            name: &stored.meta.name,
+            ir_digest: &ir_digest,
+            verdict: Some(&report.verdict),
+            provenance: prov,
+            files,
+        },
+        key,
+    )
+    .map_err(Failure::infra)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -460,16 +635,32 @@ pub struct ReplayResult {
 }
 
 /// Re-verify a bundle's IR with the local pinned toolchain and compare obligation statuses.
-pub fn replay_bundle(zip: &[u8], trusted: &[bundle::VerifyingKey], require_signature: bool, solver: Option<&Solver>) -> Res<ReplayResult> {
-    let v = bundle::verify(zip, trusted, require_signature).map_err(|e| Failure::new(exit::VIOLATION, "BUNDLE_INVALID", e))?;
-    let report: Report = serde_json::from_slice(v.file("evidence/report.json").ok_or_else(|| Failure::invalid("bundle has no evidence/report.json"))?)
-        .map_err(|e| Failure::invalid(format!("report: {e}")))?;
+pub fn replay_bundle(
+    zip: &[u8],
+    trusted: &[bundle::VerifyingKey],
+    require_signature: bool,
+    solver: Option<&Solver>,
+) -> Res<ReplayResult> {
+    let v = bundle::verify(zip, trusted, require_signature)
+        .map_err(|e| Failure::new(exit::VIOLATION, "BUNDLE_INVALID", e))?;
+    let report: Report = serde_json::from_slice(
+        v.file("evidence/report.json")
+            .ok_or_else(|| Failure::invalid("bundle has no evidence/report.json"))?,
+    )
+    .map_err(|e| Failure::invalid(format!("report: {e}")))?;
     let mut irs = vec![];
     let single = v.file("ir.json").is_some();
     for i in 0.. {
-        let p = if single { "ir.json".to_string() } else { format!("stage{i}/ir.json") };
+        let p = if single {
+            "ir.json".to_string()
+        } else {
+            format!("stage{i}/ir.json")
+        };
         match v.file(&p) {
-            Some(b) => irs.push(serde_json::from_slice::<TransformIr>(b).map_err(|e| Failure::invalid(format!("{p}: {e}")))?),
+            Some(b) => irs.push(
+                serde_json::from_slice::<TransformIr>(b)
+                    .map_err(|e| Failure::invalid(format!("{p}: {e}")))?,
+            ),
             None => break,
         }
         if single {
@@ -478,20 +669,42 @@ pub fn replay_bundle(zip: &[u8], trusted: &[bundle::VerifyingKey], require_signa
     }
     let digests: Vec<String> = irs.iter().map(|i| i.digest()).collect();
     if digests.join("+") != v.manifest.ir_digest {
-        return Err(Failure::new(exit::VIOLATION, "BUNDLE_INVALID", "IR digest does not match the manifest"));
+        return Err(Failure::new(
+            exit::VIOLATION,
+            "BUNDLE_INVALID",
+            "IR digest does not match the manifest",
+        ));
     }
-    let o = VerifyOptions { profile: report.profile.clone(), samples: 500, keep_smt: false };
+    let o = VerifyOptions {
+        profile: report.profile.clone(),
+        samples: 500,
+        keep_smt: false,
+    };
     let again = verify_irs(solver, &irs, &o);
     let mut mismatches = vec![];
     for r in &report.results {
         match again.result(&r.id) {
             Some(x) if x.status == r.status => {}
-            Some(x) => mismatches.push(format!("{}: recorded {:?}, replayed {:?}", r.id, r.status, x.status)),
+            Some(x) => mismatches.push(format!(
+                "{}: recorded {:?}, replayed {:?}",
+                r.id, r.status, x.status
+            )),
             None => mismatches.push(format!("{}: not replayed", r.id)),
         }
     }
-    let exit = if !mismatches.is_empty() { exit::VIOLATION } else { verdict_exit(&again.verdict) };
-    Ok(ReplayResult { name: v.manifest.name.clone(), signed_by: v.signed_by.clone(), recorded_verdict: report.verdict, replayed_verdict: again.verdict, mismatches, exit })
+    let exit = if !mismatches.is_empty() {
+        exit::VIOLATION
+    } else {
+        verdict_exit(&again.verdict)
+    };
+    Ok(ReplayResult {
+        name: v.manifest.name.clone(),
+        signed_by: v.signed_by.clone(),
+        recorded_verdict: report.verdict,
+        replayed_verdict: again.verdict,
+        mismatches,
+        exit,
+    })
 }
 
 // ---------------------------------------------------------------- doctor
@@ -508,21 +721,53 @@ pub fn doctor(project: &Project) -> Vec<Check> {
     out.push(Check {
         name: "compiler".into(),
         ok: true,
-        detail: format!("{} (semantics {}, IR {})", contractlens_core::COMPILER_VERSION, contractlens_core::SEMANTICS_VERSION, contractlens_core::IR_VERSION),
+        detail: format!(
+            "{} (semantics {}, IR {})",
+            contractlens_core::COMPILER_VERSION,
+            contractlens_core::SEMANTICS_VERSION,
+            contractlens_core::IR_VERSION
+        ),
     });
     match Solver::from_env() {
-        Ok(s) => out.push(Check { name: "solver".into(), ok: true, detail: format!("{} {} via {}", s.info.name, s.info.version, s.info.mode) }),
-        Err(e) => out.push(Check { name: "solver".into(), ok: false, detail: format!("{e}; proofs will be UNKNOWN (set CONTRACTLENS_SOLVER)") }),
+        Ok(s) => out.push(Check {
+            name: "solver".into(),
+            ok: true,
+            detail: format!("{} {} via {}", s.info.name, s.info.version, s.info.mode),
+        }),
+        Err(e) => out.push(Check {
+            name: "solver".into(),
+            ok: false,
+            detail: format!("{e}; proofs will be UNKNOWN (set CONTRACTLENS_SOLVER)"),
+        }),
     }
     match runtime::locate() {
-        Ok(p) => out.push(Check { name: "wasm-runtime".into(), ok: true, detail: p.display().to_string() }),
-        Err(e) => out.push(Check { name: "wasm-runtime".into(), ok: false, detail: e }),
+        Ok(p) => out.push(Check {
+            name: "wasm-runtime".into(),
+            ok: true,
+            detail: p.display().to_string(),
+        }),
+        Err(e) => out.push(Check {
+            name: "wasm-runtime".into(),
+            ok: false,
+            detail: e,
+        }),
     }
-    for (name, cmd, arg) in [("python", "python3", "--version"), ("node", "node", "--version")] {
+    for (name, cmd, arg) in [
+        ("python", "python3", "--version"),
+        ("node", "node", "--version"),
+    ] {
         let r = std::process::Command::new(cmd).arg(arg).output();
         out.push(match r {
-            Ok(o) if o.status.success() => Check { name: name.into(), ok: true, detail: String::from_utf8_lossy(&o.stdout).trim().to_string() },
-            _ => Check { name: name.into(), ok: false, detail: format!("{cmd} not found (needed only to use generated {name} wrappers)") },
+            Ok(o) if o.status.success() => Check {
+                name: name.into(),
+                ok: true,
+                detail: String::from_utf8_lossy(&o.stdout).trim().to_string(),
+            },
+            _ => Check {
+                name: name.into(),
+                ok: false,
+                detail: format!("{cmd} not found (needed only to use generated {name} wrappers)"),
+            },
         });
     }
     out.push(Check {
@@ -530,13 +775,27 @@ pub fn doctor(project: &Project) -> Vec<Check> {
         ok: true,
         detail: match &project.file {
             Some(f) => format!("{} at {}", f.name, project.root.display()),
-            None => format!("no {} (ad hoc mode in {})", crate::project::PROJECT_FILE, project.root.display()),
+            None => format!(
+                "no {} (ad hoc mode in {})",
+                crate::project::PROJECT_FILE,
+                project.root.display()
+            ),
         },
     });
     let store = project.store_dir();
-    let writable = std::fs::create_dir_all(&store).and_then(|_| std::fs::write(store.join(".probe"), b"ok")).is_ok();
+    let writable = std::fs::create_dir_all(&store)
+        .and_then(|_| std::fs::write(store.join(".probe"), b"ok"))
+        .is_ok();
     let _ = std::fs::remove_file(store.join(".probe"));
-    out.push(Check { name: "store".into(), ok: writable, detail: format!("{} ({})", store.display(), if writable { "writable" } else { "not writable" }) });
+    out.push(Check {
+        name: "store".into(),
+        ok: writable,
+        detail: format!(
+            "{} ({})",
+            store.display(),
+            if writable { "writable" } else { "not writable" }
+        ),
+    });
     out.push(Check {
         name: "model-provider".into(),
         ok: true,

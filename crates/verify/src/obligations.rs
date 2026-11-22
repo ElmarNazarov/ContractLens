@@ -1,15 +1,17 @@
 //! Proof obligations (CL-FR-18..22): generation, SMT checking, witness validation by the
 //! reference interpreter, minimization and empirical fallback.
 use crate::sample::{Gen, Rng};
-use crate::smt::{and, eq, imp, int, not, or, Env, Profile, Slot, Smt, StrTable, Sv, Unsupported, R};
+use crate::smt::{
+    Env, Profile, R, Slot, Smt, StrTable, Sv, Unsupported, and, eq, imp, int, not, or,
+};
 use crate::solver::{Answer, Solver, SolverInfo};
-use crate::witness::{terms_of, Model};
+use crate::witness::{Model, terms_of};
 use contractlens_core::decimal::pow10;
 use contractlens_core::dsl::Mode;
-use contractlens_core::interp::{backward_value, complement_value, run_outputs, val_eq, RtError};
+use contractlens_core::interp::{RtError, backward_value, complement_value, run_outputs, val_eq};
 use contractlens_core::ir::{PreserveIr, TransformIr};
 use contractlens_core::schema::Ty;
-use contractlens_core::value::{canonical_json, check_value, Value};
+use contractlens_core::value::{Value, canonical_json, check_value};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -185,7 +187,16 @@ pub struct Verifier<'a> {
 
 impl<'a> Verifier<'a> {
     pub fn new(solver: Option<&'a Solver>) -> Self {
-        Verifier { solver, profile: Profile::default(), samples: 2000, seed: 20_240_601, minimize: true, keep_smt: false, cancel: None, on_result: None }
+        Verifier {
+            solver,
+            profile: Profile::default(),
+            samples: 2000,
+            seed: 20_240_601,
+            minimize: true,
+            keep_smt: false,
+            cancel: None,
+            on_result: None,
+        }
     }
 
     pub fn verify(&self, ir: &TransformIr) -> Report {
@@ -206,7 +217,10 @@ impl<'a> Verifier<'a> {
                 o => o.kind().to_string(),
             };
             let t0 = Instant::now();
-            let cancelled = self.cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst));
+            let cancelled = self
+                .cancel
+                .as_ref()
+                .is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst));
             let mut r = if cancelled {
                 unknown(&id, ob, "verification was cancelled")
             } else if empty_domain {
@@ -252,7 +266,8 @@ impl<'a> Verifier<'a> {
         } else {
             "verified"
         };
-        let mut assumptions: Vec<String> = stages.iter().flat_map(|s| s.assumptions.clone()).collect();
+        let mut assumptions: Vec<String> =
+            stages.iter().flat_map(|s| s.assumptions.clone()).collect();
         assumptions.dedup();
         Report {
             kind: "contractlens.verification-report/v1".into(),
@@ -276,7 +291,15 @@ impl<'a> Verifier<'a> {
         let q = match ctx.encode(ob, &self.profile) {
             Ok(q) => q,
             Err(u) => {
-                let mut r = unknown(id, ob, &format!("outside the certified fragment at {}: {}", if u.at.is_empty() { "/" } else { &u.at }, u.reason));
+                let mut r = unknown(
+                    id,
+                    ob,
+                    &format!(
+                        "outside the certified fragment at {}: {}",
+                        if u.at.is_empty() { "/" } else { &u.at },
+                        u.reason
+                    ),
+                );
                 r.narrowed = vec![];
                 return r;
             }
@@ -291,7 +314,11 @@ impl<'a> Verifier<'a> {
             witness: None,
             empirical: None,
             smt_digest: Some(digest),
-            smt: if self.keep_smt { Some(text.clone()) } else { None },
+            smt: if self.keep_smt {
+                Some(text.clone())
+            } else {
+                None
+            },
             elapsed_ms: 0,
             narrowed: dedup(q.smt.narrowed.clone()),
             over_approximated: dedup(q.smt.over_approx.clone()),
@@ -304,19 +331,45 @@ impl<'a> Verifier<'a> {
         for (s, t) in &q.inputs {
             terms_of(s, t, &mut terms);
         }
-        match solver.check(&text, &terms, self.profile.timeout_ms, self.profile.memory_mb, None) {
+        match solver.check(
+            &text,
+            &terms,
+            self.profile.timeout_ms,
+            self.profile.memory_mb,
+            None,
+        ) {
             Answer::Unsat => {
-                base.status = if *ob == Ob::DomainSat { Status::InvalidDomain } else { Status::Proved };
+                base.status = if *ob == Ob::DomainSat {
+                    Status::InvalidDomain
+                } else {
+                    Status::Proved
+                };
                 if *ob == Ob::DomainSat {
-                    base.reason = Some("no value satisfies the schema constraints and approved domain rules".into());
+                    base.reason = Some(
+                        "no value satisfies the schema constraints and approved domain rules"
+                            .into(),
+                    );
                 }
             }
             Answer::Unknown(why) => base.reason = Some(why),
             Answer::Sat(vals) => {
                 let mut vals = vals;
                 if self.minimize && *ob != Ob::DomainSat && !q.numeric.is_empty() {
-                    let obj = format!("(+ 0 {})", q.numeric.iter().map(|v| format!("(abs {v})")).collect::<Vec<_>>().join(" "));
-                    if let Answer::Sat(v2) = solver.check(&text, &terms, self.profile.timeout_ms.min(10_000), self.profile.memory_mb, Some(&obj)) {
+                    let obj = format!(
+                        "(+ 0 {})",
+                        q.numeric
+                            .iter()
+                            .map(|v| format!("(abs {v})"))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    );
+                    if let Answer::Sat(v2) = solver.check(
+                        &text,
+                        &terms,
+                        self.profile.timeout_ms.min(10_000),
+                        self.profile.memory_mb,
+                        Some(&obj),
+                    ) {
                         vals = v2;
                     }
                 }
@@ -332,14 +385,22 @@ impl<'a> Verifier<'a> {
                         validated: ok,
                     });
                     if !ok {
-                        base.reason = Some("example rejected by the domain guard (over-approximated constraint)".into());
+                        base.reason = Some(
+                            "example rejected by the domain guard (over-approximated constraint)"
+                                .into(),
+                        );
                     }
                     return base;
                 }
                 match ctx.violates(ob, &inputs) {
                     Some((observed, explanation)) => {
                         base.status = Status::Counterexample;
-                        base.witness = Some(Witness { inputs: inputs.iter().map(Value::to_witness_json).collect(), observed, explanation, validated: true });
+                        base.witness = Some(Witness {
+                            inputs: inputs.iter().map(Value::to_witness_json).collect(),
+                            observed,
+                            explanation,
+                            validated: true,
+                        });
                     }
                     None => {
                         base.reason = Some("solver model was not confirmed by the reference interpreter (spurious witness)".into());
@@ -362,22 +423,35 @@ impl<'a> Verifier<'a> {
             return None;
         }
         let lits = ctx.strings.lits.clone();
-        let mut g = Gen { rng: Rng::new(self.seed), literals: &lits };
+        let mut g = Gen {
+            rng: Rng::new(self.seed),
+            literals: &lits,
+        };
         let src = &ctx.stages[0].source;
         let mut n = 0;
-        let fail = |n: usize, inputs: Vec<Value>, (observed, explanation): (serde_json::Value, String)| Empirical {
-            status: EmpiricalStatus::TestedFail,
-            samples: n,
-            seed: self.seed,
-            witness: Some(Witness { inputs: inputs.iter().map(Value::to_witness_json).collect(), observed, explanation, validated: true }),
-        };
+        let fail =
+            |n: usize, inputs: Vec<Value>, (observed, explanation): (serde_json::Value, String)| {
+                Empirical {
+                    status: EmpiricalStatus::TestedFail,
+                    samples: n,
+                    seed: self.seed,
+                    witness: Some(Witness {
+                        inputs: inputs.iter().map(Value::to_witness_json).collect(),
+                        observed,
+                        explanation,
+                        validated: true,
+                    }),
+                }
+            };
         match ob {
             Ob::Collision(i) => {
                 let mut buckets: BTreeMap<String, Vec<Value>> = BTreeMap::new();
                 for _ in 0..self.samples {
                     let Some(x) = g.sample(src) else { continue };
                     n += 1;
-                    let Ok(y) = run_chain(&ctx.stages, &x) else { continue };
+                    let Ok(y) = run_chain(ctx.stages, &x) else {
+                        continue;
+                    };
                     let key = canonical_json(&y.to_json());
                     let b = buckets.entry(key).or_default();
                     for other in b.iter() {
@@ -406,7 +480,9 @@ impl<'a> Verifier<'a> {
             Ob::LensPutGet => {
                 let tgt = &ctx.stages[0].target;
                 for _ in 0..self.samples {
-                    let (Some(x), Some(v)) = (g.sample(src), g.sample(tgt)) else { continue };
+                    let (Some(x), Some(v)) = (g.sample(src), g.sample(tgt)) else {
+                        continue;
+                    };
                     n += 1;
                     let inputs = vec![x, v];
                     if let Some(r) = ctx.violates(ob, &inputs) {
@@ -427,7 +503,12 @@ impl<'a> Verifier<'a> {
         if n == 0 {
             return None;
         }
-        Some(Empirical { status: EmpiricalStatus::TestedPass, samples: n, seed: self.seed, witness: None })
+        Some(Empirical {
+            status: EmpiricalStatus::TestedPass,
+            samples: n,
+            seed: self.seed,
+            witness: None,
+        })
     }
 }
 
@@ -468,11 +549,14 @@ pub fn run_chain(stages: &[TransformIr], x: &Value) -> Result<Value, RtError> {
     let mut cur = x.clone();
     for (i, st) in stages.iter().enumerate() {
         if i > 0 {
-            check_value(&cur, &st.source, "").map_err(|e| RtError::new("E_DOMAIN", &format!("stage{i}:{}", e.at), e.message))?;
+            check_value(&cur, &st.source, "")
+                .map_err(|e| RtError::new("E_DOMAIN", &format!("stage{i}:{}", e.at), e.message))?;
         }
         let out = run_outputs(&st.outputs, &cur, None)?;
         if i + 1 < stages.len() {
-            check_value(&out, &st.target, "").map_err(|e| RtError::new("E_TARGET_INVALID", &format!("stage{i}:{}", e.at), e.message))?;
+            check_value(&out, &st.target, "").map_err(|e| {
+                RtError::new("E_TARGET_INVALID", &format!("stage{i}:{}", e.at), e.message)
+            })?;
         }
         cur = out;
     }
@@ -525,7 +609,11 @@ fn numeric_vars(v: &Sv, out: &mut Vec<String>) {
 }
 
 fn present(v: Sv) -> Slot {
-    Slot { pres: "true".into(), null: "false".into(), v }
+    Slot {
+        pres: "true".into(),
+        null: "false".into(),
+        v,
+    }
 }
 
 impl<'s> Ctx<'s> {
@@ -556,10 +644,15 @@ impl<'s> Ctx<'s> {
     fn precondition(&self, ob: &Ob, id: &str) -> Option<ObligationResult> {
         let ir = &self.stages[0];
         match ob {
-            Ob::RoundtripLeft | Ob::RoundtripRight | Ob::LensGetPut | Ob::LensPutGet if ir.inverse.is_none() => {
+            Ob::RoundtripLeft | Ob::RoundtripRight | Ob::LensGetPut | Ob::LensPutGet
+                if ir.inverse.is_none() =>
+            {
                 let mut why = "the mapping has no inverse".to_string();
                 if !ir.inverse_unavailable.is_empty() {
-                    why = format!("no inverse could be synthesized for: {}", ir.inverse_unavailable.join(", "));
+                    why = format!(
+                        "no inverse could be synthesized for: {}",
+                        ir.inverse_unavailable.join(", ")
+                    );
                 }
                 Some(na(id, ob, &why))
             }
@@ -584,10 +677,20 @@ impl<'s> Ctx<'s> {
                 let d = smt.valid(&cur, true, false, &st.source, &format!("stage{i}"))?;
                 err = or(&[err, not(&d)]);
             }
-            let mut env = Env { input: &cur, complement: None, items: vec![] };
+            let mut env = Env {
+                input: &cur,
+                complement: None,
+                items: vec![],
+            };
             let r = smt.outputs(&st.outputs, &mut env)?;
             err = or(&[err, r.err]);
-            let v = smt.valid(&r.slot, true, false, &st.target, &format!("stage{i}/target"))?;
+            let v = smt.valid(
+                &r.slot,
+                true,
+                false,
+                &st.target,
+                &format!("stage{i}/target"),
+            )?;
             if i + 1 < n {
                 err = or(&[err, not(&v)]);
             } else {
@@ -600,8 +703,15 @@ impl<'s> Ctx<'s> {
 
     fn backward(&self, smt: &mut Smt, y: &Slot, comp: Option<&Slot>) -> R<(Slot, String, String)> {
         let ir = &self.stages[0];
-        let inv = ir.inverse.as_ref().ok_or(Unsupported { at: "/inverse".into(), reason: "no inverse".into() })?;
-        let mut env = Env { input: y, complement: comp, items: vec![] };
+        let inv = ir.inverse.as_ref().ok_or(Unsupported {
+            at: "/inverse".into(),
+            reason: "no inverse".into(),
+        })?;
+        let mut env = Env {
+            input: y,
+            complement: comp,
+            items: vec![],
+        };
         let r = smt.outputs(inv, &mut env)?;
         let v = smt.valid(&r.slot, true, false, &ir.source, "/inverse")?;
         Ok((r.slot, r.err, v))
@@ -610,18 +720,28 @@ impl<'s> Ctx<'s> {
     /// Complement projection of a source slot (mirror of `interp::complement_value`).
     fn project(&self, smt: &mut Smt, x: &Slot) -> R<Slot> {
         let ir = &self.stages[0];
-        let c = ir.complement.as_ref().ok_or(Unsupported { at: "/complement".into(), reason: "no complement".into() })?;
+        let c = ir.complement.as_ref().ok_or(Unsupported {
+            at: "/complement".into(),
+            reason: "no complement".into(),
+        })?;
         let mut root = present(Sv::Rec(BTreeMap::new()));
         for p in &c.fields {
             let v = smt.nav(x.clone(), p, "/complement")?;
             let mut cur = &mut root;
             for (k, seg) in p.iter().enumerate() {
-                let Sv::Rec(m) = &mut cur.v else { return Err(Unsupported { at: "/complement".into(), reason: "overlapping complement paths".into() }) };
+                let Sv::Rec(m) = &mut cur.v else {
+                    return Err(Unsupported {
+                        at: "/complement".into(),
+                        reason: "overlapping complement paths".into(),
+                    });
+                };
                 if k + 1 == p.len() {
                     m.insert(seg.clone(), v.clone());
                     break;
                 }
-                cur = m.entry(seg.clone()).or_insert_with(|| present(Sv::Rec(BTreeMap::new())));
+                cur = m
+                    .entry(seg.clone())
+                    .or_insert_with(|| present(Sv::Rec(BTreeMap::new())));
             }
         }
         Ok(root)
@@ -637,7 +757,11 @@ impl<'s> Ctx<'s> {
                 let cls = |id: &str| {
                     let mut t = format!("(+ {id} 1000000)");
                     for (ci, c) in classes.iter().enumerate().rev() {
-                        let conds: Vec<String> = c.iter().filter_map(|v| self.strings.id(v)).map(|k| eq(id, &k.to_string())).collect();
+                        let conds: Vec<String> = c
+                            .iter()
+                            .filter_map(|v| self.strings.id(v))
+                            .map(|k| eq(id, &k.to_string()))
+                            .collect();
                         t = format!("(ite {} {ci} {t})", or(&conds));
                     }
                     t
@@ -647,7 +771,12 @@ impl<'s> Ctx<'s> {
             (_, Some((tol, ts)), Sv::N { t: u, scale: su }, Sv::N { t: v, scale: sv }) => {
                 let s = (*su).max(*sv).max(*ts);
                 let m = |k: u32| pow10(s - k).unwrap_or(1);
-                format!("(<= (abs (- (* {u} {}) (* {v} {}))) {})", int(m(*su)), int(m(*sv)), int(tol * m(*ts)))
+                format!(
+                    "(<= (abs (- (* {u} {}) (* {v} {}))) {})",
+                    int(m(*su)),
+                    int(m(*sv)),
+                    int(tol * m(*ts))
+                )
             }
             _ => smt.eq_v(&x.v, &y.v),
         };
@@ -737,7 +866,11 @@ impl<'s> Ctx<'s> {
         for (s, _) in &inputs {
             numeric_vars(&s.v, &mut numeric);
         }
-        Ok(Query { smt, inputs, numeric })
+        Ok(Query {
+            smt,
+            inputs,
+            numeric,
+        })
     }
 
     /// Re-run a candidate through the reference interpreter. Returns the observed outcome
@@ -754,7 +887,10 @@ impl<'s> Ctx<'s> {
                     return None;
                 }
                 match run_chain(self.stages, x) {
-                    Err(e) => Some((err_json(&e), format!("a legal input fails at runtime with {} at {}", e.code, e.at))),
+                    Err(e) => Some((
+                        err_json(&e),
+                        format!("a legal input fails at runtime with {} at {}", e.code, e.at),
+                    )),
                     Ok(_) => None,
                 }
             }
@@ -766,7 +902,13 @@ impl<'s> Ctx<'s> {
                 let y = run_chain(self.stages, x).ok()?;
                 let last = self.stages.last().expect("stage");
                 match check_value(&y, &last.target, "") {
-                    Err(e) => Some((y.to_witness_json(), format!("output violates the target schema at {}: {}", e.at, e.message))),
+                    Err(e) => Some((
+                        y.to_witness_json(),
+                        format!(
+                            "output violates the target schema at {}: {}",
+                            e.at, e.message
+                        ),
+                    )),
                     Ok(()) => None,
                 }
             }
@@ -800,8 +942,14 @@ impl<'s> Ctx<'s> {
                 }
                 let y = run_chain(self.stages, x).ok()?;
                 match backward_value(ir, &y, None) {
-                    Err(e) => Some((err_json(&e), format!("inverse fails on a forward image with {}", e.code))),
-                    Ok(b) if !val_eq(&b, x) => Some((b.to_witness_json(), "inverse(forward(x)) differs from x".into())),
+                    Err(e) => Some((
+                        err_json(&e),
+                        format!("inverse fails on a forward image with {}", e.code),
+                    )),
+                    Ok(b) if !val_eq(&b, x) => Some((
+                        b.to_witness_json(),
+                        "inverse(forward(x)) differs from x".into(),
+                    )),
                     Ok(_) => None,
                 }
             }
@@ -812,8 +960,14 @@ impl<'s> Ctx<'s> {
                 }
                 let b = backward_value(ir, y, None).ok()?;
                 match run_chain(self.stages, &b) {
-                    Err(e) => Some((err_json(&e), format!("forward fails on an inverse image with {}", e.code))),
-                    Ok(z) if !val_eq(&z, y) => Some((z.to_witness_json(), "forward(inverse(y)) differs from y".into())),
+                    Err(e) => Some((
+                        err_json(&e),
+                        format!("forward fails on an inverse image with {}", e.code),
+                    )),
+                    Ok(z) if !val_eq(&z, y) => Some((
+                        z.to_witness_json(),
+                        "forward(inverse(y)) differs from y".into(),
+                    )),
                     Ok(_) => None,
                 }
             }
@@ -826,7 +980,10 @@ impl<'s> Ctx<'s> {
                 let c = complement_value(ir, x);
                 match backward_value(ir, &y, c.as_ref()) {
                     Err(e) => Some((err_json(&e), format!("put(get(x)) fails with {}", e.code))),
-                    Ok(p) if !val_eq(&p, x) => Some((p.to_witness_json(), "GetPut violated: put(get(x), c(x)) differs from x".into())),
+                    Ok(p) if !val_eq(&p, x) => Some((
+                        p.to_witness_json(),
+                        "GetPut violated: put(get(x), c(x)) differs from x".into(),
+                    )),
                     Ok(_) => None,
                 }
             }
@@ -840,7 +997,10 @@ impl<'s> Ctx<'s> {
                 let p = backward_value(ir, v, c.as_ref()).ok()?;
                 match run_chain(self.stages, &p) {
                     Err(e) => Some((err_json(&e), format!("get(put(v)) fails with {}", e.code))),
-                    Ok(z) if !val_eq(&z, v) => Some((z.to_witness_json(), "PutGet violated: get(put(v, c)) differs from v".into())),
+                    Ok(z) if !val_eq(&z, v) => Some((
+                        z.to_witness_json(),
+                        "PutGet violated: get(put(v, c)) differs from v".into(),
+                    )),
                     Ok(_) => None,
                 }
             }

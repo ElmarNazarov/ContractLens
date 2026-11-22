@@ -17,3 +17,14 @@ inherits = "release"
 opt-level = "s"
 lto = true
 panic = "abort"
+
+# Deliberate style choices; correctness lints stay denied in CI (-D warnings).
+[workspace.lints.clippy]
+# Rounding branches are spelled out per mode to mirror the specification table.
+if_same_then_else = "allow"
+needless_range_loop = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+should_implement_trait = "allow"
+only_used_in_recursion = "allow"
+doc_lazy_continuation = "allow"

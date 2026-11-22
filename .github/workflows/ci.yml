@@ -1,0 +1,69 @@
+name: ci
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions: {contents: read}
+concurrency: {group: "ci-${{ github.ref }}", cancel-in-progress: true}
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    container: {image: "rust:1.100-trixie"}
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: {POSTGRES_PASSWORD: cl, POSTGRES_DB: contractlens}
+    env:
+      CONTRACTLENS_SOLVER: z3
+      CONTRACTLENS_TEST_DATABASE_URL: postgres://postgres:cl@postgres/contractlens
+    steps:
+      - uses: actions/checkout@v5
+      - run: apt-get update && apt-get install -y --no-install-recommends z3 python3 python3-venv nodejs npm
+      - run: rustup target add wasm32-unknown-unknown && rustup component add clippy rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo build --locked -p contractlens-wasm-runtime --profile wasm --target wasm32-unknown-unknown
+      - run: cargo test --workspace --locked --release
+      - run: cargo test -p contractlens-server --locked --release --test api postgres_backend_lifecycle
+      - run: python3 -m venv /opt/venv && /opt/venv/bin/pip install wasmtime==51.0.0 && PATH=/opt/venv/bin:$PATH bash scripts/e2e.sh
+      - uses: actions/upload-artifact@v5
+        with: {name: server-bin, path: "target/release/contractlens-server\ntarget/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm"}
+
+  python:
+    needs: rust
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - uses: actions/download-artifact@v5
+        with: {name: server-bin, path: bin}
+      - run: chmod +x bin/release/contractlens-server && cp bin/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm bin/release/contractlens_runtime.wasm
+      - run: pip install -e "integrations/mcp[test]" -e "services/ai-worker[test]" -e "sdk/python[test]" ruff
+      - run: ruff check integrations services sdk/python
+      - run: CONTRACTLENS_SERVER_BIN=$PWD/bin/release/contractlens-server pytest -q integrations/mcp services/ai-worker sdk/python
+
+  node:
+    needs: rust
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: "22"}
+      - uses: actions/download-artifact@v5
+        with: {name: server-bin, path: bin}
+      - run: chmod +x bin/release/contractlens-server && cp bin/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm bin/release/contractlens_runtime.wasm
+      - run: cd sdk/typescript && npm ci && CONTRACTLENS_SERVER_BIN=$GITHUB_WORKSPACE/bin/release/contractlens-server npm test
+      - run: cd web && npm ci && npm test && npx next build
+
+  deploy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose -f deploy/compose/docker-compose.yml config -q
+        env: {PG_PASSWORD: x, CONTRACTLENS_TOKENS: "a:0000000000000000000000000000000000000000000000000000000000000000"}
+      - uses: azure/setup-helm@v4
+      - run: helm lint deploy/helm/contractlens --set mcp.enabled=true --set aiWorker.enabled=true
+
+  # Contract gate example for downstream repositories: fails on validated violations and,
+  # under strict policy, on stale or unknown required proofs. It never edits thresholds.

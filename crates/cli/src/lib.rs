@@ -35,7 +35,12 @@ pub struct Failure {
 
 impl Failure {
     pub fn new(exit: u8, code: &str, message: impl Into<String>) -> Self {
-        Failure { exit, code: code.into(), message: message.into(), diagnostics: vec![] }
+        Failure {
+            exit,
+            code: code.into(),
+            message: message.into(),
+            diagnostics: vec![],
+        }
     }
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(exit::INVALID, "INVALID_INPUT", message)

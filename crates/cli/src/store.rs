@@ -49,7 +49,11 @@ pub fn results_dir(store: &Path) -> PathBuf {
 }
 
 pub fn save(store: &Path, s: &mut Stored) -> Res<String> {
-    let key = format!("{}|{}", s.meta.ir_digests.join(","), contractlens_core::value::canonical_json(&serde_json::to_value(&s.report).expect("report")));
+    let key = format!(
+        "{}|{}",
+        s.meta.ir_digests.join(","),
+        contractlens_core::value::canonical_json(&serde_json::to_value(&s.report).expect("report"))
+    );
     let id = contractlens_core::digest::sha256(key.as_bytes())[7..19].to_string();
     s.meta.id = id.clone();
     let dir = results_dir(store).join(&id);
@@ -58,9 +62,18 @@ pub fn save(store: &Path, s: &mut Stored) -> Res<String> {
     write_atomic(&dir.join("report.json"), &json(&s.report))?;
     for (i, ir) in s.irs.iter().enumerate() {
         write_atomic(&dir.join(format!("ir-{i}.json")), &json(ir))?;
-        write_atomic(&dir.join(format!("mapping-{i}.yaml")), s.specs[i].as_bytes())?;
-        write_atomic(&dir.join(format!("source-{i}.json")), &json(&s.schemas[i].0))?;
-        write_atomic(&dir.join(format!("target-{i}.json")), &json(&s.schemas[i].1))?;
+        write_atomic(
+            &dir.join(format!("mapping-{i}.yaml")),
+            s.specs[i].as_bytes(),
+        )?;
+        write_atomic(
+            &dir.join(format!("source-{i}.json")),
+            &json(&s.schemas[i].0),
+        )?;
+        write_atomic(
+            &dir.join(format!("target-{i}.json")),
+            &json(&s.schemas[i].1),
+        )?;
     }
     write_atomic(&store.join("latest"), id.as_bytes())?;
     Ok(id)
@@ -68,13 +81,17 @@ pub fn save(store: &Path, s: &mut Stored) -> Res<String> {
 
 fn read_json<T: serde::de::DeserializeOwned>(p: &Path) -> Res<T> {
     let b = std::fs::read(p).map_err(|e| Failure::invalid(format!("{}: {e}", p.display())))?;
-    serde_json::from_slice(&b).map_err(|e| Failure::invalid(format!("{} is corrupt: {e}", p.display())))
+    serde_json::from_slice(&b)
+        .map_err(|e| Failure::invalid(format!("{} is corrupt: {e}", p.display())))
 }
 
 /// Resolve `latest`, a full id or a unique prefix (at least 4 characters).
 pub fn resolve(store: &Path, id: &str) -> Res<String> {
     let id = if id == "latest" {
-        std::fs::read_to_string(store.join("latest")).map_err(|_| Failure::invalid("no results stored yet"))?.trim().to_string()
+        std::fs::read_to_string(store.join("latest"))
+            .map_err(|_| Failure::invalid("no results stored yet"))?
+            .trim()
+            .to_string()
     } else {
         id.to_string()
     };
@@ -93,7 +110,10 @@ pub fn resolve(store: &Path, id: &str) -> Res<String> {
     }
     match hits.len() {
         1 => Ok(hits.remove(0)),
-        0 => Err(Failure::invalid(format!("result '{id}' not found in {}", dir.display()))),
+        0 => Err(Failure::invalid(format!(
+            "result '{id}' not found in {}",
+            dir.display()
+        ))),
         _ => Err(Failure::invalid(format!("result id '{id}' is ambiguous"))),
     }
 }
@@ -109,13 +129,27 @@ pub fn load(store: &Path, id: &str) -> Res<Stored> {
     for i in 0..meta.ir_digests.len() {
         let ir: TransformIr = read_json(&dir.join(format!("ir-{i}.json")))?;
         if ir.digest() != meta.ir_digests[i] {
-            return Err(Failure::invalid(format!("stored IR {i} of result {id} does not match its digest (tampered store)")));
+            return Err(Failure::invalid(format!(
+                "stored IR {i} of result {id} does not match its digest (tampered store)"
+            )));
         }
         irs.push(ir);
-        specs.push(std::fs::read_to_string(dir.join(format!("mapping-{i}.yaml"))).map_err(|e| Failure::invalid(e.to_string()))?);
-        schemas.push((read_json(&dir.join(format!("source-{i}.json")))?, read_json(&dir.join(format!("target-{i}.json")))?));
+        specs.push(
+            std::fs::read_to_string(dir.join(format!("mapping-{i}.yaml")))
+                .map_err(|e| Failure::invalid(e.to_string()))?,
+        );
+        schemas.push((
+            read_json(&dir.join(format!("source-{i}.json")))?,
+            read_json(&dir.join(format!("target-{i}.json")))?,
+        ));
     }
-    Ok(Stored { meta, report, irs, specs, schemas })
+    Ok(Stored {
+        meta,
+        report,
+        irs,
+        specs,
+        schemas,
+    })
 }
 
 pub fn list(store: &Path) -> Vec<ResultMeta> {

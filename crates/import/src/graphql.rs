@@ -67,12 +67,17 @@ fn lex(text: &str, max_tokens: usize) -> Result<Lexer, Diagnostic> {
             toks.push((Tok::Punct(c), line));
             i += 1;
         } else {
-            let mut d = Diagnostic::error("GRAPHQL_SYNTAX", "", format!("unexpected character '{c}'"));
+            let mut d =
+                Diagnostic::error("GRAPHQL_SYNTAX", "", format!("unexpected character '{c}'"));
             d.span = Some(contractlens_core::diag::Span { line, col: 1 });
             return Err(d);
         }
         if toks.len() > max_tokens {
-            return Err(Diagnostic::error("LIMIT_NODES", "", "SDL exceeds token limit"));
+            return Err(Diagnostic::error(
+                "LIMIT_NODES",
+                "",
+                "SDL exceeds token limit",
+            ));
         }
     }
     Ok(Lexer { toks })
@@ -88,11 +93,18 @@ impl P {
         self.t.get(self.i).map(|x| &x.0)
     }
     fn line(&self) -> usize {
-        self.t.get(self.i).or(self.t.last()).map(|x| x.1).unwrap_or(0)
+        self.t
+            .get(self.i)
+            .or(self.t.last())
+            .map(|x| x.1)
+            .unwrap_or(0)
     }
     fn err(&self, m: &str) -> Diagnostic {
         let mut d = Diagnostic::error("GRAPHQL_SYNTAX", "", m);
-        d.span = Some(contractlens_core::diag::Span { line: self.line(), col: 1 });
+        d.span = Some(contractlens_core::diag::Span {
+            line: self.line(),
+            col: 1,
+        });
         d
     }
     fn name(&mut self) -> Result<String, Diagnostic> {
@@ -113,7 +125,11 @@ impl P {
         }
     }
     fn expect(&mut self, c: char) -> Result<(), Diagnostic> {
-        if self.eat(c) { Ok(()) } else { Err(self.err(&format!("expected '{c}'"))) }
+        if self.eat(c) {
+            Ok(())
+        } else {
+            Err(self.err(&format!("expected '{c}'")))
+        }
     }
     fn skip_desc(&mut self) {
         while self.peek() == Some(&Tok::Str) {
@@ -178,26 +194,53 @@ fn to_ty(t: &TRef, enums: &[String], objects: &[String], scalars: &[String]) -> 
     match t {
         TRef::List(inner, _) => {
             if !non_null(inner) {
-                return Ty::Opaque { reason: "list with nullable items".into() };
+                return Ty::Opaque {
+                    reason: "list with nullable items".into(),
+                };
             }
-            Ty::Vector { item: Box::new(to_ty(inner, enums, objects, scalars)), min_len: 0, max_len: None, unique: false }
+            Ty::Vector {
+                item: Box::new(to_ty(inner, enums, objects, scalars)),
+                min_len: 0,
+                max_len: None,
+                unique: false,
+            }
         }
         TRef::Named(n, _) => match n.as_str() {
-            "Int" => Ty::Int { min: Some(i32::MIN as i64), max: Some(i32::MAX as i64) },
+            "Int" => Ty::Int {
+                min: Some(i32::MIN as i64),
+                max: Some(i32::MAX as i64),
+            },
             "String" => Ty::string(),
             "Boolean" => Ty::Bool,
-            "ID" => Ty::Identifier { namespace: "graphql".into(), max_len: None, pattern: None },
-            "Float" => Ty::Opaque { reason: "GraphQL Float is binary floating point".into() },
+            "ID" => Ty::Identifier {
+                namespace: "graphql".into(),
+                max_len: None,
+                pattern: None,
+            },
+            "Float" => Ty::Opaque {
+                reason: "GraphQL Float is binary floating point".into(),
+            },
             "DateTime" | "Timestamp" => Ty::Timestamp,
             "Date" => Ty::Date,
-            other if enums.iter().any(|e| e == other) || objects.iter().any(|e| e == other) => Ty::Ref { name: other.into() },
-            other if scalars.iter().any(|e| e == other) => Ty::Opaque { reason: format!("custom scalar {other} without declared semantics") },
-            other => Ty::Opaque { reason: format!("unknown type {other}") },
+            other if enums.iter().any(|e| e == other) || objects.iter().any(|e| e == other) => {
+                Ty::Ref { name: other.into() }
+            }
+            other if scalars.iter().any(|e| e == other) => Ty::Opaque {
+                reason: format!("custom scalar {other} without declared semantics"),
+            },
+            other => Ty::Opaque {
+                reason: format!("unknown type {other}"),
+            },
         },
     }
 }
 
-pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Result<SchemaIr, Vec<Diagnostic>> {
+pub fn import(
+    name: &str,
+    text: &str,
+    digest: &str,
+    opts: &ImportOptions,
+) -> Result<SchemaIr, Vec<Diagnostic>> {
     let lx = lex(text, opts.limits.max_nodes * 20).map_err(|d| vec![d])?;
     let mut p = P { t: lx.toks, i: 0 };
     let mut s = SchemaIr::new(name, "graphql", "October2021", digest.to_string());
@@ -238,7 +281,10 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
                         let t = type_ref(&mut p).map_err(|d| vec![d])?;
                         if p.eat('=') {
                             // input default value: skip one value token or group
-                            if !p.peek().is_some_and(|t| matches!(t, Tok::Punct('[') | Tok::Punct('{'))) {
+                            if !p
+                                .peek()
+                                .is_some_and(|t| matches!(t, Tok::Punct('[') | Tok::Punct('{')))
+                            {
                                 p.i += 1;
                             } else if p.peek() == Some(&Tok::Punct('[')) {
                                 p.skip_group('[', ']').map_err(|d| vec![d])?;
@@ -249,14 +295,24 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
                         let dirs = p.directives().map_err(|d| vec![d])?;
                         for d in dirs {
                             if d != "deprecated" {
-                                s.unsupported.push(OpaqueConstraint { path: format!("{n}.{fname}"), keyword: format!("@{d}"), value: serde_json::Value::Null, reason: "directive not modeled".into() });
+                                s.unsupported.push(OpaqueConstraint {
+                                    path: format!("{n}.{fname}"),
+                                    keyword: format!("@{d}"),
+                                    value: serde_json::Value::Null,
+                                    reason: "directive not modeled".into(),
+                                });
                             }
                         }
                         fields.push((fname, t, fl));
                     }
                 }
                 if kw == "interface" {
-                    s.entities.insert(n.clone(), Ty::Opaque { reason: "interface types are not in the certified subset".into() });
+                    s.entities.insert(
+                        n.clone(),
+                        Ty::Opaque {
+                            reason: "interface types are not in the certified subset".into(),
+                        },
+                    );
                     let _ = line;
                 } else {
                     objs.push(Obj { name: n, fields });
@@ -291,17 +347,28 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
                 while p.eat('|') {
                     p.name().map_err(|d| vec![d])?;
                 }
-                s.entities.insert(n, Ty::Opaque { reason: "union types are not in the certified subset".into() });
+                s.entities.insert(
+                    n,
+                    Ty::Opaque {
+                        reason: "union types are not in the certified subset".into(),
+                    },
+                );
             }
             "schema" | "extend" | "directive" => {
                 // Not part of the data shape. Skip to the end of the definition.
-                s.diagnostics.push(Diagnostic::info("GRAPHQL_SKIPPED", "", format!("'{kw}' definition ignored (not a data shape)")));
+                s.diagnostics.push(Diagnostic::info(
+                    "GRAPHQL_SKIPPED",
+                    "",
+                    format!("'{kw}' definition ignored (not a data shape)"),
+                ));
                 while let Some(t) = p.peek() {
                     if matches!(t, Tok::Punct('{')) {
                         p.skip_group('{', '}').map_err(|d| vec![d])?;
                         break;
                     }
-                    if matches!(t, Tok::Name(n) if ["type", "input", "enum", "scalar", "union", "interface", "schema", "directive", "extend"].contains(&n.as_str())) && kw == "directive" {
+                    if matches!(t, Tok::Name(n) if ["type", "input", "enum", "scalar", "union", "interface", "schema", "directive", "extend"].contains(&n.as_str()))
+                        && kw == "directive"
+                    {
                         break;
                     }
                     p.i += 1;
@@ -320,15 +387,33 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
             .fields
             .iter()
             .map(|(fname, t, line)| {
-                let mut f = Field::new(fname, to_ty(t, &enum_names, &obj_names, &scalars), true, !non_null(t));
-                f.source = Some(SourceLoc { pointer: format!("{}.{}", o.name, fname), line: Some(*line) });
+                let mut f = Field::new(
+                    fname,
+                    to_ty(t, &enum_names, &obj_names, &scalars),
+                    true,
+                    !non_null(t),
+                );
+                f.source = Some(SourceLoc {
+                    pointer: format!("{}.{}", o.name, fname),
+                    line: Some(*line),
+                });
                 f
             })
             .collect();
-        s.entities.insert(o.name, Ty::Record { fields, closed: true });
+        s.entities.insert(
+            o.name,
+            Ty::Record {
+                fields,
+                closed: true,
+            },
+        );
     }
     if s.entities.is_empty() {
-        return Err(vec![Diagnostic::error("SCHEMA_EMPTY", "", "no GraphQL types found")]);
+        return Err(vec![Diagnostic::error(
+            "SCHEMA_EMPTY",
+            "",
+            "no GraphQL types found",
+        )]);
     }
     Ok(crate::finish(s))
 }

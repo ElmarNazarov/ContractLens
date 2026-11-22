@@ -116,41 +116,74 @@ impl Authenticator {
     pub fn new(personal: bool, cfg: AuthConfig) -> Result<Self, String> {
         let oidc = match cfg.oidc {
             Some(o) => {
-                let text = std::fs::read_to_string(&o.jwks_file).map_err(|e| format!("{}: {e}", o.jwks_file))?;
-                let set: jsonwebtoken::jwk::JwkSet = serde_json::from_str(&text).map_err(|e| format!("jwks: {e}"))?;
+                let text = std::fs::read_to_string(&o.jwks_file)
+                    .map_err(|e| format!("{}: {e}", o.jwks_file))?;
+                let set: jsonwebtoken::jwk::JwkSet =
+                    serde_json::from_str(&text).map_err(|e| format!("jwks: {e}"))?;
                 Some((o, set))
             }
             None => None,
         };
-        Ok(Authenticator { personal, tokens: cfg.tokens, oidc })
+        Ok(Authenticator {
+            personal,
+            tokens: cfg.tokens,
+            oidc,
+        })
     }
 
     pub fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, Problem> {
-        let bearer = headers.get("authorization").and_then(|h| h.to_str().ok()).and_then(|h| h.strip_prefix("Bearer ")).map(str::trim);
+        let bearer = headers
+            .get("authorization")
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .map(str::trim);
         let Some(tok) = bearer else {
             if self.personal {
-                return Ok(Principal { id: "local".into(), local: true, operator: true });
+                return Ok(Principal {
+                    id: "local".into(),
+                    local: true,
+                    operator: true,
+                });
             }
             return Err(Problem::unauthenticated());
         };
         let h = token_hash(tok);
-        if let Some(t) = self.tokens.iter().find(|t| ct_eq(t.sha256.as_bytes(), h.as_bytes())) {
-            return Ok(Principal { id: t.principal.clone(), local: false, operator: t.operator });
+        if let Some(t) = self
+            .tokens
+            .iter()
+            .find(|t| ct_eq(t.sha256.as_bytes(), h.as_bytes()))
+        {
+            return Ok(Principal {
+                id: t.principal.clone(),
+                local: false,
+                operator: t.operator,
+            });
         }
         if let Some((cfg, set)) = &self.oidc {
-            let header = jsonwebtoken::decode_header(tok).map_err(|_| Problem::unauthenticated())?;
+            let header =
+                jsonwebtoken::decode_header(tok).map_err(|_| Problem::unauthenticated())?;
             let jwk = match &header.kid {
                 Some(k) => set.find(k),
                 None => set.keys.first(),
             }
             .ok_or_else(Problem::unauthenticated)?;
-            let key = jsonwebtoken::DecodingKey::from_jwk(jwk).map_err(|_| Problem::unauthenticated())?;
+            let key =
+                jsonwebtoken::DecodingKey::from_jwk(jwk).map_err(|_| Problem::unauthenticated())?;
             let mut v = jsonwebtoken::Validation::new(header.alg);
             v.set_issuer(&[cfg.issuer.as_str()]);
             v.set_audience(&[cfg.audience.as_str()]);
-            let data = jsonwebtoken::decode::<serde_json::Value>(tok, &key, &v).map_err(|_| Problem::unauthenticated())?;
-            let id = data.claims.get(&cfg.principal_claim).and_then(|x| x.as_str()).ok_or_else(Problem::unauthenticated)?;
-            return Ok(Principal { id: format!("oidc:{id}"), local: false, operator: false });
+            let data = jsonwebtoken::decode::<serde_json::Value>(tok, &key, &v)
+                .map_err(|_| Problem::unauthenticated())?;
+            let id = data
+                .claims
+                .get(&cfg.principal_claim)
+                .and_then(|x| x.as_str())
+                .ok_or_else(Problem::unauthenticated)?;
+            return Ok(Principal {
+                id: format!("oidc:{id}"),
+                local: false,
+                operator: false,
+            });
         }
         Err(Problem::unauthenticated())
     }
@@ -161,7 +194,11 @@ pub fn role_in(project: &serde_json::Value, p: &Principal) -> Option<Role> {
     if p.local {
         return Some(Role::Owner);
     }
-    project.get("members").and_then(|m| m.get(&p.id)).and_then(|r| r.as_str()).and_then(Role::parse)
+    project
+        .get("members")
+        .and_then(|m| m.get(&p.id))
+        .and_then(|r| r.as_str())
+        .and_then(Role::parse)
 }
 
 /// 404 for non-members (no existence oracle), 403 for members lacking the permission.
@@ -169,6 +206,8 @@ pub fn require(project: &serde_json::Value, p: &Principal, perm: Perm) -> Result
     match role_in(project, p) {
         None => Err(Problem::not_found()),
         Some(r) if allows(r, perm) => Ok(r),
-        Some(r) => Err(Problem::denied(format!("role {r:?} may not perform this action"))),
+        Some(r) => Err(Problem::denied(format!(
+            "role {r:?} may not perform this action"
+        ))),
     }
 }

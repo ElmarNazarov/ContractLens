@@ -27,9 +27,45 @@ from pydantic import BaseModel, ConfigDict, Field
 from .redact import Redactor, RedactionError
 
 MAX_DRAFT = 64 * 1024
-ALLOWED_OPS = {"field", "lit", "record", "vector", "map_enum", "if", "eq", "ne", "lt", "le", "gt", "ge", "and", "or", "not", "is_missing", "is_null",
-               "is_present", "coalesce", "add", "sub", "mul", "neg", "exact_minor_units", "from_minor_units", "rescale", "scale_ratio", "cast_exact",
-               "len", "index", "vmap", "get", "item", "concat", "to_string", "parse_int", "ts_date"}
+ALLOWED_OPS = {
+    "field",
+    "lit",
+    "record",
+    "vector",
+    "map_enum",
+    "if",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "and",
+    "or",
+    "not",
+    "is_missing",
+    "is_null",
+    "is_present",
+    "coalesce",
+    "add",
+    "sub",
+    "mul",
+    "neg",
+    "exact_minor_units",
+    "from_minor_units",
+    "rescale",
+    "scale_ratio",
+    "cast_exact",
+    "len",
+    "index",
+    "vmap",
+    "get",
+    "item",
+    "concat",
+    "to_string",
+    "parse_int",
+    "ts_date",
+}
 
 
 class Side(BaseModel):
@@ -59,8 +95,13 @@ def _settings() -> dict[str, str | None]:
     tok = None
     if f := os.environ.get("CONTRACTLENS_AI_TOKEN_FILE"):
         tok = open(f, encoding="utf-8").read().strip()
-    return {"provider": os.environ.get("CONTRACTLENS_AI_PROVIDER"), "base_url": os.environ.get("CONTRACTLENS_AI_BASE_URL"),
-            "model": os.environ.get("CONTRACTLENS_AI_MODEL"), "key": key, "token": tok}
+    return {
+        "provider": os.environ.get("CONTRACTLENS_AI_PROVIDER"),
+        "base_url": os.environ.get("CONTRACTLENS_AI_BASE_URL"),
+        "model": os.environ.get("CONTRACTLENS_AI_MODEL"),
+        "key": key,
+        "token": tok,
+    }
 
 
 def _norm(name: str) -> str:
@@ -129,8 +170,11 @@ async def openai_compatible(cfg: dict[str, str | None], src: dict[str, Any], tgt
     )
     headers = {"authorization": f"Bearer {cfg['key']}"} if cfg["key"] else {}
     async with httpx.AsyncClient(timeout=60) as c:
-        r = await c.post(f"{cfg['base_url'].rstrip('/')}/chat/completions", headers=headers,
-                         json={"model": cfg["model"], "temperature": 0, "messages": [{"role": "user", "content": prompt}]})
+        r = await c.post(
+            f"{cfg['base_url'].rstrip('/')}/chat/completions",
+            headers=headers,
+            json={"model": cfg["model"], "temperature": 0, "messages": [{"role": "user", "content": prompt}]},
+        )
     if r.status_code != 200:
         raise HTTPException(502, "provider error")
     text = r.json()["choices"][0]["message"]["content"]
@@ -167,12 +211,22 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "source and target must be record entities")
         if cfg["provider"] == "heuristic":
             mapping, notes = heuristic(src, tgt)
-            doc = {"apiVersion": "contractlens.io/v1", "name": "suggested-mapping", "description": "Heuristic draft. Review before approval.",
-                   "source": req.source.ref, "target": req.target.ref, "mode": "preserve_selected",
-                   "preserve": [f["name"] for f in src["fields"] if (f.get("annotations") or {}).get("identity")], "mapping": mapping}
+            doc = {
+                "apiVersion": "contractlens.io/v1",
+                "name": "suggested-mapping",
+                "description": "Heuristic draft. Review before approval.",
+                "source": req.source.ref,
+                "target": req.target.ref,
+                "mode": "preserve_selected",
+                "preserve": [f["name"] for f in src["fields"] if (f.get("annotations") or {}).get("identity")],
+                "mapping": mapping,
+            }
             draft = yaml.safe_dump(doc, sort_keys=False)
         elif cfg["provider"] == "openai-compatible":
-            draft, notes = await openai_compatible(cfg, src, tgt, req.source.ref, req.target.ref), ["model draft: untrusted until type-checked and reviewed"]
+            draft, notes = (
+                await openai_compatible(cfg, src, tgt, req.source.ref, req.target.ref),
+                ["model draft: untrusted until type-checked and reviewed"],
+            )
         else:
             raise HTTPException(503, f"unknown provider '{cfg['provider']}'")
         try:

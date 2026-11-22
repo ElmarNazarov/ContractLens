@@ -1,0 +1,38 @@
+image:
+  server: contractlens/server:0.1.0
+  web: contractlens/web:0.1.0
+  mcp: contractlens/mcp:0.1.0
+  aiWorker: contractlens/ai-worker:0.1.0
+  pullPolicy: IfNotPresent
+
+# Existing secret with keys: database-url, tokens (principal:sha256[:operator],...)
+existingSecret: contractlens
+# Optional secret with key signing.key (hex Ed25519) for signed bundles.
+signingKeySecret: ""
+
+api:
+  replicas: 2
+  resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
+worker:
+  replicas: 2
+  threads: 2
+  resources: {requests: {cpu: "1", memory: 1Gi}, limits: {cpu: "2", memory: 2Gi}}
+web:
+  enabled: true
+  replicas: 1
+mcp:
+  enabled: false
+aiWorker:
+  enabled: false
+  provider: ""          # off; "heuristic" or "openai-compatible"
+
+storage:
+  # Shared content-addressed store for API and workers (ReadWriteMany).
+  size: 20Gi
+  storageClassName: ""
+
+ingress:
+  enabled: false
+  className: ""
+  host: contractlens.example.internal
+  tlsSecret: ""

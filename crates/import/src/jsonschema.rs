@@ -13,8 +13,21 @@ use contractlens_core::schema::{Annotations, Field, OpaqueConstraint, SchemaIr, 
 use serde_json::Value;
 
 const ANNOTATION_KEYWORDS: &[&str] = &[
-    "title", "description", "examples", "example", "default", "$comment", "deprecated", "readOnly", "writeOnly",
-    "$schema", "$id", "$anchor", "externalDocs", "xml", "discriminator",
+    "title",
+    "description",
+    "examples",
+    "example",
+    "default",
+    "$comment",
+    "deprecated",
+    "readOnly",
+    "writeOnly",
+    "$schema",
+    "$id",
+    "$anchor",
+    "externalDocs",
+    "xml",
+    "discriminator",
 ];
 
 struct Ctx<'a> {
@@ -29,20 +42,34 @@ fn esc(k: &str) -> String {
 
 impl Ctx<'_> {
     fn unsupported(&mut self, path: &str, keyword: &str, value: &Value, reason: &str) {
-        self.schema.unsupported.push(OpaqueConstraint { path: path.into(), keyword: keyword.into(), value: value.clone(), reason: reason.into() });
+        self.schema.unsupported.push(OpaqueConstraint {
+            path: path.into(),
+            keyword: keyword.into(),
+            value: value.clone(),
+            reason: reason.into(),
+        });
     }
 
     fn ref_type(&mut self, r: &str, ptr: &str) -> Ty {
         for pre in ["#/$defs/", "#/definitions/", "#/components/schemas/"] {
-            if let Some(name) = r.strip_prefix(pre) {
-                if !name.contains('/') {
-                    return Ty::Ref { name: name.replace("~1", "/").replace("~0", "~") };
-                }
+            if let Some(name) = r.strip_prefix(pre)
+                && !name.contains('/')
+            {
+                return Ty::Ref {
+                    name: name.replace("~1", "/").replace("~0", "~"),
+                };
             }
         }
         if r.starts_with('#') {
-            self.unsupported(ptr, "$ref", &Value::String(r.into()), "local reference outside $defs/definitions/components is not supported");
-            return Ty::Opaque { reason: format!("unsupported local $ref {r}") };
+            self.unsupported(
+                ptr,
+                "$ref",
+                &Value::String(r.into()),
+                "local reference outside $defs/definitions/components is not supported",
+            );
+            return Ty::Opaque {
+                reason: format!("unsupported local $ref {r}"),
+            };
         }
         // Remote reference: only owner-approved documents pinned by digest.
         let (uri, frag) = r.split_once('#').unwrap_or((r, ""));
@@ -50,28 +77,56 @@ impl Ctx<'_> {
             Some((digest, text)) => {
                 let got = contractlens_core::digest::sha256(text.as_bytes());
                 if &got != digest {
-                    self.schema.diagnostics.push(Diagnostic::error("REF_DIGEST_MISMATCH", ptr, format!("approved reference {uri} has digest {got}, expected {digest}")));
-                    return Ty::Opaque { reason: format!("approved $ref {uri} digest mismatch") };
+                    self.schema.diagnostics.push(Diagnostic::error(
+                        "REF_DIGEST_MISMATCH",
+                        ptr,
+                        format!("approved reference {uri} has digest {got}, expected {digest}"),
+                    ));
+                    return Ty::Opaque {
+                        reason: format!("approved $ref {uri} digest mismatch"),
+                    };
                 }
                 let doc = match contractlens_core::srcmap::parse(text, &self.opts.limits) {
                     Ok(p) => p.value,
                     Err(d) => {
-                        self.schema.diagnostics.push(Diagnostic::error("REF_PARSE", ptr, d.message));
-                        return Ty::Opaque { reason: format!("approved $ref {uri} failed to parse") };
+                        self.schema.diagnostics.push(Diagnostic::error(
+                            "REF_PARSE",
+                            ptr,
+                            d.message,
+                        ));
+                        return Ty::Opaque {
+                            reason: format!("approved $ref {uri} failed to parse"),
+                        };
                     }
                 };
-                let target = if frag.is_empty() { Some(&doc) } else { doc.pointer(frag) };
+                let target = if frag.is_empty() {
+                    Some(&doc)
+                } else {
+                    doc.pointer(frag)
+                };
                 match target {
                     Some(t) => {
-                        let name = frag.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("External").to_string();
+                        let name = frag
+                            .rsplit('/')
+                            .next()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("External")
+                            .to_string();
                         if !self.schema.entities.contains_key(&name) {
-                            self.schema.entities.insert(name.clone(), Ty::Opaque { reason: "resolving".into() });
+                            self.schema.entities.insert(
+                                name.clone(),
+                                Ty::Opaque {
+                                    reason: "resolving".into(),
+                                },
+                            );
                             let (t2, _) = self.conv(&t.clone(), &format!("{uri}#{frag}"), 0);
                             self.schema.entities.insert(name.clone(), t2);
                         }
                         Ty::Ref { name }
                     }
-                    None => Ty::Opaque { reason: format!("approved $ref {r} fragment not found") },
+                    None => Ty::Opaque {
+                        reason: format!("approved $ref {r} fragment not found"),
+                    },
                 }
             }
             None => {
@@ -80,7 +135,9 @@ impl Ctx<'_> {
                     ptr,
                     format!("remote $ref '{r}' is denied by default; approve it with a pinned digest to resolve it"),
                 ));
-                Ty::Opaque { reason: format!("remote $ref {r} denied") }
+                Ty::Opaque {
+                    reason: format!("remote $ref {r} denied"),
+                }
             }
         }
     }
@@ -105,45 +162,101 @@ impl Ctx<'_> {
     fn conv(&mut self, v: &Value, ptr: &str, depth: usize) -> (Ty, bool) {
         self.nodes += 1;
         if depth > self.opts.limits.max_depth {
-            self.schema.diagnostics.push(Diagnostic::error("LIMIT_DEPTH", ptr, "schema nesting exceeds depth limit"));
-            return (Ty::Opaque { reason: "depth limit".into() }, false);
+            self.schema.diagnostics.push(Diagnostic::error(
+                "LIMIT_DEPTH",
+                ptr,
+                "schema nesting exceeds depth limit",
+            ));
+            return (
+                Ty::Opaque {
+                    reason: "depth limit".into(),
+                },
+                false,
+            );
         }
         let Some(obj) = v.as_object() else {
             if v == &Value::Bool(true) {
-                return (Ty::Opaque { reason: "unconstrained schema (true)".into() }, true);
+                return (
+                    Ty::Opaque {
+                        reason: "unconstrained schema (true)".into(),
+                    },
+                    true,
+                );
             }
-            return (Ty::Opaque { reason: "boolean/invalid schema".into() }, false);
+            return (
+                Ty::Opaque {
+                    reason: "boolean/invalid schema".into(),
+                },
+                false,
+            );
         };
         if let Some(Value::String(r)) = obj.get("$ref") {
             for k in obj.keys() {
-                if k != "$ref" && !ANNOTATION_KEYWORDS.contains(&k.as_str()) && !k.starts_with("x-") && k != "nullable" {
+                if k != "$ref"
+                    && !ANNOTATION_KEYWORDS.contains(&k.as_str())
+                    && !k.starts_with("x-")
+                    && k != "nullable"
+                {
                     self.unsupported(ptr, k, &obj[k], "keyword next to $ref is not modeled");
                 }
             }
-            let nullable = obj.get("nullable").and_then(|x| x.as_bool()).unwrap_or(false);
+            let nullable = obj
+                .get("nullable")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
             return (self.ref_type(r, ptr), nullable);
         }
-        if let Some(Value::Array(all)) = obj.get("allOf") {
-            if all.len() == 1 {
-                let (t, n) = self.conv(&all[0], &format!("{ptr}/allOf/0"), depth + 1);
-                return (t, n || obj.get("nullable").and_then(|x| x.as_bool()).unwrap_or(false));
-            }
+        if let Some(Value::Array(all)) = obj.get("allOf")
+            && all.len() == 1
+        {
+            let (t, n) = self.conv(&all[0], &format!("{ptr}/allOf/0"), depth + 1);
+            return (
+                t,
+                n || obj
+                    .get("nullable")
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(false),
+            );
         }
         for comb in ["oneOf", "anyOf"] {
             if let Some(Value::Array(br)) = obj.get(comb) {
-                let non_null: Vec<(usize, &Value)> = br.iter().enumerate().filter(|(_, b)| b.get("type") != Some(&Value::String("null".into()))).collect();
+                let non_null: Vec<(usize, &Value)> = br
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b.get("type") != Some(&Value::String("null".into())))
+                    .collect();
                 if non_null.len() == 1 && br.len() == 2 {
-                    let (t, _) = self.conv(non_null[0].1, &format!("{ptr}/{comb}/{}", non_null[0].0), depth + 1);
+                    let (t, _) = self.conv(
+                        non_null[0].1,
+                        &format!("{ptr}/{comb}/{}", non_null[0].0),
+                        depth + 1,
+                    );
                     return (t, true);
                 }
-                self.unsupported(ptr, comb, &Value::Null, "union types are not in the certified subset");
-                return (Ty::Opaque { reason: format!("{comb} union at {ptr}") }, false);
+                self.unsupported(
+                    ptr,
+                    comb,
+                    &Value::Null,
+                    "union types are not in the certified subset",
+                );
+                return (
+                    Ty::Opaque {
+                        reason: format!("{comb} union at {ptr}"),
+                    },
+                    false,
+                );
             }
         }
-        let mut nullable = obj.get("nullable").and_then(|x| x.as_bool()).unwrap_or(false);
+        let mut nullable = obj
+            .get("nullable")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
         let mut types: Vec<String> = match obj.get("type") {
             Some(Value::String(t)) => vec![t.clone()],
-            Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect(),
             _ => vec![],
         };
         if types.iter().any(|t| t == "null") {
@@ -162,46 +275,96 @@ impl Ctx<'_> {
             if vals.iter().any(|x| x.is_null()) {
                 nullable = true;
             }
-            let strs: Vec<String> = vals.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+            let strs: Vec<String> = vals
+                .iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect();
             if strs.len() == vals.iter().filter(|x| !x.is_null()).count() && !strs.is_empty() {
                 let mut s = strs;
                 s.sort();
                 s.dedup();
                 Ty::Enum { values: s }
             } else {
-                self.unsupported(ptr, "enum", &Value::Array(vals.clone()), "only string enums are modeled");
-                Ty::Opaque { reason: "non-string enum".into() }
+                self.unsupported(
+                    ptr,
+                    "enum",
+                    &Value::Array(vals.clone()),
+                    "only string enums are modeled",
+                );
+                Ty::Opaque {
+                    reason: "non-string enum".into(),
+                }
             }
         } else if types.len() > 1 {
-            self.unsupported(ptr, "type", &obj["type"], "multi-type values are not modeled");
-            Ty::Opaque { reason: "multiple JSON types".into() }
+            self.unsupported(
+                ptr,
+                "type",
+                &obj["type"],
+                "multi-type values are not modeled",
+            );
+            Ty::Opaque {
+                reason: "multiple JSON types".into(),
+            }
         } else {
             match types.first().map(|s| s.as_str()) {
                 Some("boolean") => Ty::Bool,
                 Some("integer") => {
-                    handled.extend(["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "format"]);
+                    handled.extend([
+                        "minimum",
+                        "maximum",
+                        "exclusiveMinimum",
+                        "exclusiveMaximum",
+                        "format",
+                    ]);
                     let (mut min, mut max) = match obj.get("format").and_then(|f| f.as_str()) {
                         Some("int32") => (Some(i32::MIN as i64), Some(i32::MAX as i64)),
                         Some("int64") | None => (None, None),
                         Some(f) => {
-                            self.unsupported(ptr, "format", &Value::String(f.into()), "integer format not modeled");
+                            self.unsupported(
+                                ptr,
+                                "format",
+                                &Value::String(f.into()),
+                                "integer format not modeled",
+                            );
                             (None, None)
                         }
                     };
-                    let num = |k: &str| obj.get(k).and_then(|x| if x.is_number() { parse_decimal(&x.to_string()).ok() } else { None });
+                    let num = |k: &str| {
+                        obj.get(k).and_then(|x| {
+                            if x.is_number() {
+                                parse_decimal(&x.to_string()).ok()
+                            } else {
+                                None
+                            }
+                        })
+                    };
                     let excl_bool = |k: &str| obj.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
                     let floor = |(u, s): (i128, u32)| u.div_euclid(10i128.pow(s)) as i64;
                     let ceil = |(u, s): (i128, u32)| -((-u).div_euclid(10i128.pow(s))) as i64;
                     if let Some(m) = num("minimum") {
                         let c = ceil(m);
-                        min = Some(if excl_bool("exclusiveMinimum") && (m.0 % 10i128.pow(m.1) == 0) { c + 1 } else { c }.max(min.unwrap_or(i64::MIN)));
+                        min = Some(
+                            if excl_bool("exclusiveMinimum") && (m.0 % 10i128.pow(m.1) == 0) {
+                                c + 1
+                            } else {
+                                c
+                            }
+                            .max(min.unwrap_or(i64::MIN)),
+                        );
                     }
                     if let Some(m) = num("exclusiveMinimum") {
                         min = Some((floor(m) + 1).max(min.unwrap_or(i64::MIN)));
                     }
                     if let Some(m) = num("maximum") {
                         let f = floor(m);
-                        max = Some(if excl_bool("exclusiveMaximum") && (m.0 % 10i128.pow(m.1) == 0) { f - 1 } else { f }.min(max.unwrap_or(i64::MAX)));
+                        max = Some(
+                            if excl_bool("exclusiveMaximum") && (m.0 % 10i128.pow(m.1) == 0) {
+                                f - 1
+                            } else {
+                                f
+                            }
+                            .min(max.unwrap_or(i64::MAX)),
+                        );
                     }
                     if let Some(m) = num("exclusiveMaximum") {
                         max = Some((ceil(m) - 1).min(max.unwrap_or(i64::MAX)));
@@ -209,25 +372,49 @@ impl Ctx<'_> {
                     Ty::Int { min, max }
                 }
                 Some("number") => {
-                    handled.extend(["minimum", "maximum", "multipleOf", "format", "exclusiveMinimum", "exclusiveMaximum"]);
+                    handled.extend([
+                        "minimum",
+                        "maximum",
+                        "multipleOf",
+                        "format",
+                        "exclusiveMinimum",
+                        "exclusiveMaximum",
+                    ]);
                     let scale = obj
                         .get("x-scale")
                         .and_then(|x| x.as_u64())
                         .map(|x| x as u32)
                         .or_else(|| {
-                            obj.get("multipleOf").and_then(|m| parse_decimal(&m.to_string()).ok()).and_then(|(u, s)| if u == 1 { Some(s) } else { None })
+                            obj.get("multipleOf")
+                                .and_then(|m| parse_decimal(&m.to_string()).ok())
+                                .and_then(|(u, s)| if u == 1 { Some(s) } else { None })
                         });
                     if obj.get("multipleOf").is_some() && scale.is_none() {
-                        self.unsupported(ptr, "multipleOf", &obj["multipleOf"], "only multipleOf of the form 10^-k is modeled");
+                        self.unsupported(
+                            ptr,
+                            "multipleOf",
+                            &obj["multipleOf"],
+                            "only multipleOf of the form 10^-k is modeled",
+                        );
                     }
                     for k in ["exclusiveMinimum", "exclusiveMaximum"] {
                         if let Some(x) = obj.get(k) {
-                            self.unsupported(ptr, k, x, "exclusive decimal bounds are over-approximated as inclusive");
+                            self.unsupported(
+                                ptr,
+                                k,
+                                x,
+                                "exclusive decimal bounds are over-approximated as inclusive",
+                            );
                         }
                     }
                     match scale {
                         Some(s) if s <= 18 => {
-                            let precision = obj.get("x-precision").and_then(|x| x.as_u64()).map(|x| x as u32).unwrap_or(18).min(18);
+                            let precision = obj
+                                .get("x-precision")
+                                .and_then(|x| x.as_u64())
+                                .map(|x| x as u32)
+                                .unwrap_or(18)
+                                .min(18);
                             Ty::Decimal {
                                 precision,
                                 scale: s,
@@ -242,7 +429,9 @@ impl Ctx<'_> {
                                 ptr,
                                 "number has no declared exact decimal scale (multipleOf 10^-k or x-scale); binary floating point is not supported",
                             ));
-                            Ty::Opaque { reason: "number without exact decimal scale".into() }
+                            Ty::Opaque {
+                                reason: "number without exact decimal scale".into(),
+                            }
                         }
                     }
                 }
@@ -252,8 +441,14 @@ impl Ctx<'_> {
                     if let Some(ns) = obj.get("x-identifier").and_then(|x| x.as_str()) {
                         Ty::Identifier {
                             namespace: ns.into(),
-                            max_len: obj.get("maxLength").and_then(|x| x.as_u64()).map(|x| x as u32),
-                            pattern: obj.get("pattern").and_then(|x| x.as_str()).map(String::from),
+                            max_len: obj
+                                .get("maxLength")
+                                .and_then(|x| x.as_u64())
+                                .map(|x| x as u32),
+                            pattern: obj
+                                .get("pattern")
+                                .and_then(|x| x.as_str())
+                                .map(String::from),
                         }
                     } else {
                         match fmt {
@@ -261,17 +456,35 @@ impl Ctx<'_> {
                             Some("date") => Ty::Date,
                             other => {
                                 if let Some(f) = other {
-                                    self.unsupported(ptr, "format", &Value::String(f.into()), "string format is not validated");
+                                    self.unsupported(
+                                        ptr,
+                                        "format",
+                                        &Value::String(f.into()),
+                                        "string format is not validated",
+                                    );
                                 }
-                                if let Some(p) = obj.get("pattern").and_then(|x| x.as_str()) {
-                                    if contractlens_core::schema::pattern_matches(p, "").is_err() {
-                                        self.unsupported(ptr, "pattern", &Value::String(p.into()), "pattern syntax not supported (no backreferences/lookaround)");
-                                    }
+                                if let Some(p) = obj.get("pattern").and_then(|x| x.as_str())
+                                    && contractlens_core::schema::pattern_matches(p, "").is_err()
+                                {
+                                    self.unsupported(ptr, "pattern", &Value::String(p.into()), "pattern syntax not supported (no backreferences/lookaround)");
                                 }
-                                let pat = obj.get("pattern").and_then(|x| x.as_str()).map(String::from).filter(|p| contractlens_core::schema::pattern_matches(p, "").is_ok());
+                                let pat = obj
+                                    .get("pattern")
+                                    .and_then(|x| x.as_str())
+                                    .map(String::from)
+                                    .filter(|p| {
+                                        contractlens_core::schema::pattern_matches(p, "").is_ok()
+                                    });
                                 Ty::String {
-                                    min_len: obj.get("minLength").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
-                                    max_len: obj.get("maxLength").and_then(|x| x.as_u64()).map(|x| x as u32),
+                                    min_len: obj
+                                        .get("minLength")
+                                        .and_then(|x| x.as_u64())
+                                        .unwrap_or(0)
+                                        as u32,
+                                    max_len: obj
+                                        .get("maxLength")
+                                        .and_then(|x| x.as_u64())
+                                        .map(|x| x as u32),
                                     pattern: pat,
                                     format: None,
                                 }
@@ -285,25 +498,50 @@ impl Ctx<'_> {
                         Some(it) => {
                             let (t, n) = self.conv(it, &format!("{ptr}/items"), depth + 1);
                             if n {
-                                self.unsupported(ptr, "items", &Value::Null, "nullable array items are not modeled");
-                                Ty::Opaque { reason: "nullable array items".into() }
+                                self.unsupported(
+                                    ptr,
+                                    "items",
+                                    &Value::Null,
+                                    "nullable array items are not modeled",
+                                );
+                                Ty::Opaque {
+                                    reason: "nullable array items".into(),
+                                }
                             } else {
                                 t
                             }
                         }
-                        None => Ty::Opaque { reason: "array without items schema".into() },
+                        None => Ty::Opaque {
+                            reason: "array without items schema".into(),
+                        },
                     };
                     Ty::Vector {
                         item: Box::new(item),
                         min_len: obj.get("minItems").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
-                        max_len: obj.get("maxItems").and_then(|x| x.as_u64()).map(|x| x as u32),
-                        unique: obj.get("uniqueItems").and_then(|x| x.as_bool()).unwrap_or(false),
+                        max_len: obj
+                            .get("maxItems")
+                            .and_then(|x| x.as_u64())
+                            .map(|x| x as u32),
+                        unique: obj
+                            .get("uniqueItems")
+                            .and_then(|x| x.as_bool())
+                            .unwrap_or(false),
                     }
                 }
-                Some("object") | None if obj.contains_key("properties") || types.first().map(|s| s.as_str()) == Some("object") => {
+                Some("object") | None
+                    if obj.contains_key("properties")
+                        || types.first().map(|s| s.as_str()) == Some("object") =>
+                {
                     handled.extend(["properties", "required", "additionalProperties"]);
-                    let required: Vec<String> =
-                        obj.get("required").and_then(|r| r.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                    let required: Vec<String> = obj
+                        .get("required")
+                        .and_then(|r| r.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     let mut fields = vec![];
                     if let Some(Value::Object(props)) = obj.get("properties") {
                         for (k, pv) in props {
@@ -314,20 +552,32 @@ impl Ctx<'_> {
                             if let Some(d) = pv.get("default") {
                                 f.default = Some(d.clone());
                             }
-                            f.source = Some(SourceLoc { pointer: pptr, line: None });
+                            f.source = Some(SourceLoc {
+                                pointer: pptr,
+                                line: None,
+                            });
                             fields.push(f);
                         }
                     }
                     for r in &required {
                         if !fields.iter().any(|f| &f.name == r) {
-                            self.schema.diagnostics.push(Diagnostic::warning("SCHEMA_REQUIRED_UNDECLARED", ptr, format!("required property '{r}' is not declared")));
+                            self.schema.diagnostics.push(Diagnostic::warning(
+                                "SCHEMA_REQUIRED_UNDECLARED",
+                                ptr,
+                                format!("required property '{r}' is not declared"),
+                            ));
                         }
                     }
                     let closed = match obj.get("additionalProperties") {
                         Some(Value::Bool(false)) => true,
                         Some(Value::Bool(true)) | None => false,
                         Some(other) => {
-                            self.unsupported(ptr, "additionalProperties", other, "typed additional properties are not modeled");
+                            self.unsupported(
+                                ptr,
+                                "additionalProperties",
+                                other,
+                                "typed additional properties are not modeled",
+                            );
                             false
                         }
                     };
@@ -335,13 +585,22 @@ impl Ctx<'_> {
                 }
                 Some(t) => {
                     self.unsupported(ptr, "type", &Value::String(t.into()), "unknown type");
-                    Ty::Opaque { reason: format!("type {t}") }
+                    Ty::Opaque {
+                        reason: format!("type {t}"),
+                    }
                 }
-                None => Ty::Opaque { reason: "schema without type".into() },
+                None => Ty::Opaque {
+                    reason: "schema without type".into(),
+                },
             }
         };
         for (k, val) in obj {
-            if handled.contains(&k.as_str()) || ANNOTATION_KEYWORDS.contains(&k.as_str()) || k.starts_with("x-") || k == "$defs" || k == "definitions" {
+            if handled.contains(&k.as_str())
+                || ANNOTATION_KEYWORDS.contains(&k.as_str())
+                || k.starts_with("x-")
+                || k == "$defs"
+                || k == "definitions"
+            {
                 continue;
             }
             if ["allOf", "oneOf", "anyOf"].contains(&k.as_str()) {
@@ -353,19 +612,43 @@ impl Ctx<'_> {
     }
 }
 
-pub fn import(name: &str, text: &str, digest: &str, openapi: bool, opts: &ImportOptions) -> Result<SchemaIr, Vec<Diagnostic>> {
+pub fn import(
+    name: &str,
+    text: &str,
+    digest: &str,
+    openapi: bool,
+    opts: &ImportOptions,
+) -> Result<SchemaIr, Vec<Diagnostic>> {
     let parsed = contractlens_core::srcmap::parse(text, &opts.limits).map_err(|d| vec![d])?;
     let doc = parsed.value;
     let (format, version) = if openapi {
-        let v = doc.get("openapi").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let v = doc
+            .get("openapi")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         if !(v.starts_with("3.0") || v.starts_with("3.1")) {
-            return Err(vec![Diagnostic::error("OPENAPI_VERSION", "/openapi", format!("unsupported OpenAPI version '{v}' (3.0/3.1 supported)"))]);
+            return Err(vec![Diagnostic::error(
+                "OPENAPI_VERSION",
+                "/openapi",
+                format!("unsupported OpenAPI version '{v}' (3.0/3.1 supported)"),
+            )]);
         }
         ("openapi", v)
     } else {
-        ("jsonschema", doc.get("$schema").and_then(|v| v.as_str()).unwrap_or("2020-12").to_string())
+        (
+            "jsonschema",
+            doc.get("$schema")
+                .and_then(|v| v.as_str())
+                .unwrap_or("2020-12")
+                .to_string(),
+        )
     };
-    let mut ctx = Ctx { schema: SchemaIr::new(name, format, &version, digest.to_string()), opts, nodes: 0 };
+    let mut ctx = Ctx {
+        schema: SchemaIr::new(name, format, &version, digest.to_string()),
+        opts,
+        nodes: 0,
+    };
     if openapi {
         if let Some(Value::Object(schemas)) = doc.pointer("/components/schemas") {
             for (k, v) in schemas {
@@ -375,23 +658,41 @@ pub fn import(name: &str, text: &str, digest: &str, openapi: bool, opts: &Import
         }
         if let Some(Value::Object(paths)) = doc.get("paths") {
             for (p, item) in paths {
-                let Some(ops) = item.as_object() else { continue };
+                let Some(ops) = item.as_object() else {
+                    continue;
+                };
                 for (method, op) in ops {
-                    let opid = op.get("operationId").and_then(|x| x.as_str()).map(String::from).unwrap_or_else(|| format!("{method}{}", p.replace(['/', '{', '}'], "_")));
+                    let opid = op
+                        .get("operationId")
+                        .and_then(|x| x.as_str())
+                        .map(String::from)
+                        .unwrap_or_else(|| format!("{method}{}", p.replace(['/', '{', '}'], "_")));
                     let base = format!("/paths/{}/{method}", esc(p));
-                    if let Some(s) = op.pointer("/requestBody/content/application~1json/schema") {
-                        if s.get("$ref").is_none() {
-                            let (t, _) = ctx.conv(s, &format!("{base}/requestBody/content/application~1json/schema"), 0);
-                            ctx.schema.entities.insert(format!("{opid}_request"), t);
-                        }
+                    if let Some(s) = op.pointer("/requestBody/content/application~1json/schema")
+                        && s.get("$ref").is_none()
+                    {
+                        let (t, _) = ctx.conv(
+                            s,
+                            &format!("{base}/requestBody/content/application~1json/schema"),
+                            0,
+                        );
+                        ctx.schema.entities.insert(format!("{opid}_request"), t);
                     }
                     if let Some(Value::Object(resps)) = op.get("responses") {
                         for (code, r) in resps {
-                            if let Some(s) = r.pointer("/content/application~1json/schema") {
-                                if s.get("$ref").is_none() {
-                                    let (t, _) = ctx.conv(s, &format!("{base}/responses/{code}/content/application~1json/schema"), 0);
-                                    ctx.schema.entities.insert(format!("{opid}_response_{code}"), t);
-                                }
+                            if let Some(s) = r.pointer("/content/application~1json/schema")
+                                && s.get("$ref").is_none()
+                            {
+                                let (t, _) = ctx.conv(
+                                    s,
+                                    &format!(
+                                        "{base}/responses/{code}/content/application~1json/schema"
+                                    ),
+                                    0,
+                                );
+                                ctx.schema
+                                    .entities
+                                    .insert(format!("{opid}_response_{code}"), t);
                             }
                         }
                     }
@@ -407,15 +708,24 @@ pub fn import(name: &str, text: &str, digest: &str, openapi: bool, opts: &Import
                 }
             }
         }
-        let root_name = doc.get("title").and_then(|t| t.as_str()).map(|s| s.replace(' ', "")).unwrap_or_else(|| "Root".into());
-        if doc.get("type").is_some() || doc.get("properties").is_some() || doc.get("$ref").is_some() {
+        let root_name = doc
+            .get("title")
+            .and_then(|t| t.as_str())
+            .map(|s| s.replace(' ', ""))
+            .unwrap_or_else(|| "Root".into());
+        if doc.get("type").is_some() || doc.get("properties").is_some() || doc.get("$ref").is_some()
+        {
             let (t, _) = ctx.conv(&doc, "", 0);
             ctx.schema.entities.insert(root_name.clone(), t);
             ctx.schema.root = Some(root_name);
         }
     }
     if ctx.schema.entities.is_empty() {
-        return Err(vec![Diagnostic::error("SCHEMA_EMPTY", "", "no schema entities found")]);
+        return Err(vec![Diagnostic::error(
+            "SCHEMA_EMPTY",
+            "",
+            "no schema entities found",
+        )]);
     }
     let _ = ctx.nodes;
     Ok(crate::finish(ctx.schema))

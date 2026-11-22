@@ -29,13 +29,31 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     pub fn error(code: &str, path: impl Into<String>, msg: impl Into<String>) -> Self {
-        Diagnostic { code: code.into(), severity: Severity::Error, message: msg.into(), path: path.into(), span: None }
+        Diagnostic {
+            code: code.into(),
+            severity: Severity::Error,
+            message: msg.into(),
+            path: path.into(),
+            span: None,
+        }
     }
     pub fn warning(code: &str, path: impl Into<String>, msg: impl Into<String>) -> Self {
-        Diagnostic { code: code.into(), severity: Severity::Warning, message: msg.into(), path: path.into(), span: None }
+        Diagnostic {
+            code: code.into(),
+            severity: Severity::Warning,
+            message: msg.into(),
+            path: path.into(),
+            span: None,
+        }
     }
     pub fn info(code: &str, path: impl Into<String>, msg: impl Into<String>) -> Self {
-        Diagnostic { code: code.into(), severity: Severity::Info, message: msg.into(), path: path.into(), span: None }
+        Diagnostic {
+            code: code.into(),
+            severity: Severity::Info,
+            message: msg.into(),
+            path: path.into(),
+            span: None,
+        }
     }
 }
 
@@ -51,7 +69,11 @@ impl std::fmt::Display for Diagnostic {
             Severity::Info => "info",
         };
         match &self.span {
-            Some(s) => write!(f, "{sev}[{}] {}:{} {}: {}", self.code, s.line, s.col, self.path, self.message),
+            Some(s) => write!(
+                f,
+                "{sev}[{}] {}:{} {}: {}",
+                self.code, s.line, s.col, self.path, self.message
+            ),
             None => write!(f, "{sev}[{}] {}: {}", self.code, self.path, self.message),
         }
     }

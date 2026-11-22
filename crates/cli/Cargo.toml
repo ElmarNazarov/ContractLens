@@ -13,6 +13,9 @@ path = "src/lib.rs"
 name = "contractlens"
 path = "src/main.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 contractlens-core = { path = "../core" }
 contractlens-import = { path = "../import" }

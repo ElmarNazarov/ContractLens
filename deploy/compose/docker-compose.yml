@@ -1,0 +1,81 @@
+# Team profile on one host: PostgreSQL, API, networkless solver worker, web UI.
+# Optional profiles: `ai` (suggestion worker, provider off unless configured), `mcp` (HTTP MCP bridge).
+# First run: ./deploy/compose/init.sh  (creates .env with a random API token)
+name: contractlens
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: contractlens
+      POSTGRES_USER: contractlens
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+    secrets: [pg_password]
+    volumes: [pg:/var/lib/postgresql/data]
+    networks: [backend]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U contractlens"], interval: 5s, retries: 20}
+
+  api:
+    build: {context: ../.., dockerfile: deploy/docker/server.Dockerfile}
+    image: contractlens/server:local
+    environment: &server-env
+      CONTRACTLENS_MODE: team
+      CONTRACTLENS_DATABASE_URL: postgres://contractlens:${PG_PASSWORD}@postgres/contractlens
+      CONTRACTLENS_TOKENS: ${CONTRACTLENS_TOKENS}
+      CONTRACTLENS_AI_WORKER_URL: ${CONTRACTLENS_AI_WORKER_URL:-}
+    command: ["--role", "api"]
+    volumes: [data:/var/lib/contractlens]
+    ports: ["127.0.0.1:8080:8080"]
+    networks: [backend, frontend]
+    depends_on: {postgres: {condition: service_healthy}}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  worker:
+    image: contractlens/server:local
+    environment: *server-env
+    command: ["--role", "worker"]
+    volumes: [data:/var/lib/contractlens]
+    networks: [backend]
+    depends_on: {postgres: {condition: service_healthy}, api: {condition: service_started}}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    deploy: {resources: {limits: {cpus: "2", memory: 2g}}}
+
+  web:
+    build: {context: ../.., dockerfile: deploy/docker/web.Dockerfile}
+    image: contractlens/web:local
+    environment: {CONTRACTLENS_API_URL: "http://api:8080"}
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [frontend]
+    depends_on: [api]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  ai-worker:
+    profiles: [ai]
+    build: {context: ../.., dockerfile: deploy/docker/python.Dockerfile, args: {PKG: services/ai-worker}}
+    image: contractlens/ai-worker:local
+    command: ["contractlens-ai-worker", "--host", "0.0.0.0"]
+    environment: {CONTRACTLENS_AI_PROVIDER: "${CONTRACTLENS_AI_PROVIDER:-}"}
+    networks: [backend]
+
+  mcp:
+    profiles: [mcp]
+    build: {context: ../.., dockerfile: deploy/docker/python.Dockerfile, args: {PKG: integrations/mcp}}
+    image: contractlens/mcp:local
+    command: ["contractlens-mcp", "--transport", "streamable-http", "--host", "0.0.0.0", "--api", "http://api:8080", "--public-url", "http://127.0.0.1:8765/mcp"]
+    ports: ["127.0.0.1:${CONTRACTLENS_MCP_PORT:-8765}:8765"]
+    networks: [frontend]
+
+volumes: {pg: {}, data: {}}
+networks:
+  backend: {internal: true}
+  frontend: {}
+secrets:
+  pg_password: {file: ./.pg_password}

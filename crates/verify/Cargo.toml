@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Obligation generator, SMT-LIB encoder, isolated solver supervisor, witness validation, empirical fallback and composition"
 
+[lints]
+workspace = true
+
 [dependencies]
 contractlens-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }

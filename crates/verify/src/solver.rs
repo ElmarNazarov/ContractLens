@@ -43,7 +43,10 @@ impl Solver {
     pub fn from_env() -> Result<Solver, String> {
         let spec = std::env::var("CONTRACTLENS_SOLVER").unwrap_or_else(|_| "z3".into());
         let backend = match spec.strip_prefix("python:") {
-            Some(r) => Backend::Python { python: std::env::var("CONTRACTLENS_PYTHON").unwrap_or_else(|_| "python3".into()), runner: r.to_string() },
+            Some(r) => Backend::Python {
+                python: std::env::var("CONTRACTLENS_PYTHON").unwrap_or_else(|_| "python3".into()),
+                runner: r.to_string(),
+            },
             None => Backend::Binary(spec),
         };
         Solver::new(backend)
@@ -52,25 +55,48 @@ impl Solver {
     pub fn new(backend: Backend) -> Result<Solver, String> {
         let out = match &backend {
             Backend::Binary(b) => Command::new(b).arg("--version").output(),
-            Backend::Python { python, runner } => Command::new(python).arg(runner).arg("--version").output(),
+            Backend::Python { python, runner } => {
+                Command::new(python).arg(runner).arg("--version").output()
+            }
         }
         .map_err(|e| format!("solver not available: {e}"))?;
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !out.status.success() || text.is_empty() {
-            return Err(format!("solver not available: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(format!(
+                "solver not available: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
         }
         // "Z3 version 4.13.3 - 64 bit" or "4.13.3"
-        let version = text.split_whitespace().find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit())).unwrap_or(&text).to_string();
+        let version = text
+            .split_whitespace()
+            .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))
+            .unwrap_or(&text)
+            .to_string();
         let mode = match backend {
             Backend::Binary(_) => "binary",
             Backend::Python { .. } => "python-runner",
         };
-        Ok(Solver { info: SolverInfo { name: "z3".into(), version, mode: mode.into() }, backend })
+        Ok(Solver {
+            info: SolverInfo {
+                name: "z3".into(),
+                version,
+                mode: mode.into(),
+            },
+            backend,
+        })
     }
 
     /// Run an SMT-LIB2 script that ends with `(check-sat)` and, when satisfiable,
     /// `(get-value (...))` for `terms`.
-    pub fn check(&self, assertions: &str, terms: &[String], timeout_ms: u64, memory_mb: u64, minimize: Option<&str>) -> Answer {
+    pub fn check(
+        &self,
+        assertions: &str,
+        terms: &[String],
+        timeout_ms: u64,
+        memory_mb: u64,
+        minimize: Option<&str>,
+    ) -> Answer {
         let mut script = String::new();
         script.push_str("(set-option :produce-models true)\n");
         script.push_str(&format!("(set-option :timeout {timeout_ms})\n"));
@@ -92,31 +118,54 @@ impl Solver {
         parse_answer(&out, terms.len())
     }
 
-    fn run(&self, script: &str, timeout_ms: u64, memory_mb: u64, wall: Duration) -> Result<String, String> {
+    fn run(
+        &self,
+        script: &str,
+        timeout_ms: u64,
+        memory_mb: u64,
+        wall: Duration,
+    ) -> Result<String, String> {
         let mut cmd = match &self.backend {
             Backend::Binary(b) => {
                 let mut c = Command::new(b);
-                c.arg("-in").arg("-smt2").arg(format!("-T:{}", timeout_ms.div_ceil(1000) + 2)).arg(format!("-memory:{memory_mb}"));
+                c.arg("-in")
+                    .arg("-smt2")
+                    .arg(format!("-T:{}", timeout_ms.div_ceil(1000) + 2))
+                    .arg(format!("-memory:{memory_mb}"));
                 c
             }
             Backend::Python { python, runner } => {
                 let mut c = Command::new(python);
-                c.arg(runner).arg("--timeout-ms").arg(timeout_ms.to_string()).arg("--memory-mb").arg(memory_mb.to_string());
+                c.arg(runner)
+                    .arg("--timeout-ms")
+                    .arg(timeout_ms.to_string())
+                    .arg("--memory-mb")
+                    .arg(memory_mb.to_string());
                 c
             }
         };
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
         // The solver never needs the environment of the caller (no tokens, no network).
         cmd.env_clear();
         if let Ok(p) = std::env::var("PATH") {
             cmd.env("PATH", p);
         }
-        for k in ["SYSTEMROOT", "PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "LD_LIBRARY_PATH"] {
+        for k in [
+            "SYSTEMROOT",
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "VIRTUAL_ENV",
+            "LD_LIBRARY_PATH",
+        ] {
             if let Ok(v) = std::env::var(k) {
                 cmd.env(k, v);
             }
         }
-        let mut child = cmd.spawn().map_err(|e| format!("cannot start solver: {e}"))?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("cannot start solver: {e}"))?;
         let mut stdin = child.stdin.take().ok_or("no stdin")?;
         let script = script.to_string();
         let writer = std::thread::spawn(move || {
@@ -170,7 +219,9 @@ impl Sexp {
     pub fn as_int(&self) -> Option<i128> {
         match self {
             Sexp::Atom(a) => a.parse().ok(),
-            Sexp::List(v) if v.len() == 2 && v[0] == Sexp::Atom("-".into()) => v[1].as_int().map(|x| -x),
+            Sexp::List(v) if v.len() == 2 && v[0] == Sexp::Atom("-".into()) => {
+                v[1].as_int().map(|x| -x)
+            }
             _ => None,
         }
     }
@@ -233,8 +284,12 @@ fn parse_answer(out: &str, nterms: usize) -> Answer {
                 return Answer::Sat(vec![]);
             }
             let rest: String = lines.collect::<Vec<_>>().join("\n");
-            let Some(items) = parse_sexps(&rest) else { return Answer::Unknown("malformed model".into()) };
-            let Some(Sexp::List(pairs)) = items.into_iter().next() else { return Answer::Unknown("missing model".into()) };
+            let Some(items) = parse_sexps(&rest) else {
+                return Answer::Unknown("malformed model".into());
+            };
+            let Some(Sexp::List(pairs)) = items.into_iter().next() else {
+                return Answer::Unknown("missing model".into());
+            };
             if pairs.len() != nterms {
                 return Answer::Unknown("incomplete model".into());
             }
@@ -247,9 +302,14 @@ fn parse_answer(out: &str, nterms: usize) -> Answer {
             }
             Answer::Sat(vals)
         }
-        "unknown" => Answer::Unknown("solver returned unknown (timeout, resource limit or incompleteness)".into()),
+        "unknown" => Answer::Unknown(
+            "solver returned unknown (timeout, resource limit or incompleteness)".into(),
+        ),
         "timeout" => Answer::Unknown("solver timeout".into()),
-        other if other.starts_with("(error") => Answer::Unknown(format!("solver error: {}", other.chars().take(300).collect::<String>())),
+        other if other.starts_with("(error") => Answer::Unknown(format!(
+            "solver error: {}",
+            other.chars().take(300).collect::<String>()
+        )),
         _ => Answer::Unknown("no answer from solver".into()),
     }
 }
@@ -259,7 +319,10 @@ mod tests {
     use super::*;
     #[test]
     fn parses_answers() {
-        assert_eq!(parse_answer("unsat\n(error \"model is not available\")", 2), Answer::Unsat);
+        assert_eq!(
+            parse_answer("unsat\n(error \"model is not available\")", 2),
+            Answer::Unsat
+        );
         let a = parse_answer("sat\n((v0 5)\n (v1 (- 3))\n ((slen v2) 4))", 3);
         let Answer::Sat(v) = a else { panic!() };
         assert_eq!(v[1].as_int(), Some(-3));

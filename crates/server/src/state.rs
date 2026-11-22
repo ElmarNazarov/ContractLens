@@ -1,13 +1,13 @@
 //! Shared server state, configuration, CAS and audit helpers.
 use crate::auth::{AuthConfig, Authenticator, Principal};
-use crate::db::{new_id, now_ms, Db};
+use crate::db::{Db, new_id, now_ms};
 use crate::problem::{ApiResult, Problem};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use tokio::sync::Mutex;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -112,11 +112,19 @@ impl AppState {
         }
         let auth = Authenticator::new(personal, cfg.auth.clone())?;
         let signing_key = match &cfg.signing_key_file {
-            Some(f) => Some(contractlens_compile::bundle::signing_key_from_hex(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?)?),
+            Some(f) => Some(contractlens_compile::bundle::signing_key_from_hex(
+                &std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?,
+            )?),
             None => None,
         };
         let webhook_secret = match &cfg.webhook_secret_file {
-            Some(f) => Some(std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?.trim().as_bytes().to_vec()),
+            Some(f) => Some(
+                std::fs::read_to_string(f)
+                    .map_err(|e| format!("{f}: {e}"))?
+                    .trim()
+                    .as_bytes()
+                    .to_vec(),
+            ),
             None => None,
         };
         let cas = data.join("cas");
@@ -130,7 +138,10 @@ impl AppState {
             webhook_secret,
             worker_id: new_id("wrk"),
             solver: contractlens_engine::solver(),
-            http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build().map_err(|e| e.to_string())?,
+            http: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .build()
+                .map_err(|e| e.to_string())?,
             cfg,
         })
     }
@@ -148,7 +159,10 @@ impl AppState {
     }
 
     pub fn cas_get(&self, digest: &str) -> ApiResult<Vec<u8>> {
-        let hexpart = digest.strip_prefix("sha256:").filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit())).ok_or_else(Problem::not_found)?;
+        let hexpart = digest
+            .strip_prefix("sha256:")
+            .filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()))
+            .ok_or_else(Problem::not_found)?;
         let b = std::fs::read(self.cas.join(hexpart)).map_err(|_| Problem::not_found())?;
         if contractlens_core::digest::sha256(&b) != digest {
             return Err(Problem::internal("CAS object corrupted"));
@@ -156,9 +170,19 @@ impl AppState {
         Ok(b)
     }
 
-    pub async fn audit(&self, project: &str, who: &Principal, action: &str, target: &str, details: Value) -> ApiResult<()> {
+    pub async fn audit(
+        &self,
+        project: &str,
+        who: &Principal,
+        action: &str,
+        target: &str,
+        details: Value,
+    ) -> ApiResult<()> {
         let id = new_id("aud");
         let doc = json!({"id": id, "projectId": project, "at": now_ms(), "principal": who.id, "action": action, "target": target, "details": details});
-        self.db.put("audit", &id, project, &doc).await.map_err(Problem::internal)
+        self.db
+            .put("audit", &id, project, &doc)
+            .await
+            .map_err(Problem::internal)
     }
 }
