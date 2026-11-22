@@ -322,6 +322,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "contractlens-plugin-avro"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "contractlens-server"
 version = "0.1.0"
 dependencies = [

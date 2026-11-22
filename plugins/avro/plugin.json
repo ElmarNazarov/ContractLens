@@ -1,0 +1,11 @@
+{
+  "apiVersion": "contractlens.io/v1",
+  "kind": "Plugin",
+  "name": "avro",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "capabilities": ["schema-import"],
+  "formats": ["avro"],
+  "wasm": "contractlens_plugin_avro.wasm",
+  "description": "Apache Avro record schemas (JSON form) to canonical types"
+}
