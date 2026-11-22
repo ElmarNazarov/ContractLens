@@ -1,0 +1,17 @@
+{
+ "id": "D2-chain-loss-1",
+ "category": "drift_multihop",
+ "kind": "compose",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "collision:st": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "hop1.yaml",
+  "hop2.yaml"
+ ],
+ "note": "second hop merges X and Y; each hop alone verifies",
+ "holdout": false
+}

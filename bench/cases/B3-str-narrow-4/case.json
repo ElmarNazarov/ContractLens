@@ -1,0 +1,16 @@
+{
+ "id": "B3-str-narrow-4",
+ "category": "counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "target_validity": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "strings longer than the target bound",
+ "holdout": true
+}

@@ -1,0 +1,16 @@
+{
+ "id": "A5-str-widen-1",
+ "category": "valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "target_validity": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "target length bound is larger",
+ "holdout": false
+}

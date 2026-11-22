@@ -1,0 +1,25 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "S",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "f0",
+  "f1",
+  "f2"
+ ],
+ "properties": {
+  "f0": {
+   "type": "string",
+   "maxLength": 20
+  },
+  "f1": {
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 1000
+  },
+  "f2": {
+   "type": "boolean"
+  }
+ }
+}

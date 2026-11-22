@@ -1,0 +1,58 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "T",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "g0",
+  "g1",
+  "g2",
+  "g3",
+  "g4",
+  "g5",
+  "g6",
+  "g7"
+ ],
+ "properties": {
+  "g0": {
+   "type": "string",
+   "maxLength": 20
+  },
+  "g1": {
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 1000
+  },
+  "g2": {
+   "type": "boolean"
+  },
+  "g3": {
+   "type": "string",
+   "enum": [
+    "a",
+    "b",
+    "c"
+   ]
+  },
+  "g4": {
+   "type": "string",
+   "maxLength": 20
+  },
+  "g5": {
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 1000
+  },
+  "g6": {
+   "type": "boolean"
+  },
+  "g7": {
+   "type": "string",
+   "enum": [
+    "a",
+    "b",
+    "c"
+   ]
+  }
+ }
+}

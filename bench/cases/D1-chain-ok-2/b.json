@@ -1,0 +1,24 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "B",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "key",
+  "state"
+ ],
+ "properties": {
+  "key": {
+   "type": "string",
+   "maxLength": 20
+  },
+  "state": {
+   "type": "string",
+   "enum": [
+    "X",
+    "Y",
+    "Z"
+   ]
+  }
+ }
+}

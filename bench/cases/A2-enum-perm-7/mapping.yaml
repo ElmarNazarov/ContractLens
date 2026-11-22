@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: perm
+source: src#S
+target: tgt#T
+mode: bijective
+mapping:
+  id: {op: field, path: id}
+  st: {op: map_enum, value: {op: field, path: st}, cases: {v0: w1, v1: w2, v2: w3, v3: w4, v4: w5, v5: w6, v6: w0}}

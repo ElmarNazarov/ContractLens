@@ -1,0 +1,7 @@
+apiVersion: contractlens.io/v1
+name: rename
+source: src#S
+target: tgt#T
+mode: bijective
+mapping:
+  g0: {op: field, path: f0}

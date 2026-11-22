@@ -1,0 +1,16 @@
+{
+ "id": "B6-combine-eq",
+ "category": "counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "collision:a": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "combining two inputs loses a",
+ "holdout": true
+}

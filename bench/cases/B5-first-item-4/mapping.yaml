@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+name: first
+source: src#S
+target: tgt#T
+mode: preserve_selected
+preserve: [id, serials]
+mapping:
+  id: {op: field, path: id}
+  serial: {op: index, value: {op: field, path: serials}, index: 0}

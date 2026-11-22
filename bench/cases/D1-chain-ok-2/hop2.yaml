@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+name: hop2
+source: b#B
+target: c#C
+mode: preserve_selected
+preserve: [key, state]
+mapping:
+  ref: {op: field, path: key}
+  status: {op: map_enum, value: {op: field, path: state}, cases: {X: p, Y: q, Z: r}}

@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+name: bad-complement
+source: src#S
+target: tgt#T
+mode: lens
+complement: {fields: [missing_field]}
+lossPolicy: {complement: enabled}
+mapping:
+  id: {op: field, path: id}

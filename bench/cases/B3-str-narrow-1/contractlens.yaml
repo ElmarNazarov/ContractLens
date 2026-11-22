@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "B3-str-narrow-1",
+ "schemas": {
+  "src": {
+   "file": "src.json"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

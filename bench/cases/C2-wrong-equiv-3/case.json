@@ -1,0 +1,16 @@
+{
+ "id": "C2-wrong-equiv-3",
+ "category": "lens_or_approved_loss",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "collision:st": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "approval covers v0/v2, the mapping merges v0/v1",
+ "holdout": false
+}

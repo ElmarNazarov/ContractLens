@@ -1,0 +1,16 @@
+{
+ "id": "E4-target-pattern-same",
+ "category": "unsupported_empty",
+ "kind": "verify",
+ "expect": {
+  "verdict": "inconclusive",
+  "obligations": {
+   "target_validity": "UNKNOWN"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "valid, but target regex is not encoded: UNKNOWN, never PROVED",
+ "holdout": true
+}

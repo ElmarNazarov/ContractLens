@@ -1,0 +1,16 @@
+{
+ "id": "B1-enum-merge-6",
+ "category": "counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "collision:st": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "v0 and v1 both become w0",
+ "holdout": false
+}

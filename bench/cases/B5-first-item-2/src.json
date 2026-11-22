@@ -1,0 +1,25 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "S",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "id",
+  "serials"
+ ],
+ "properties": {
+  "id": {
+   "type": "string",
+   "maxLength": 20
+  },
+  "serials": {
+   "type": "array",
+   "items": {
+    "type": "string",
+    "maxLength": 20
+   },
+   "minItems": 0,
+   "maxItems": 5
+  }
+ }
+}

@@ -490,8 +490,16 @@ pub fn drift_check(old: &SchemaIr, new: &SchemaIr, ir: Option<&TransformIr>) -> 
             reads.extend(ir.preserve.iter().map(|p| p.path.join(".")));
             let writes: Vec<String> = ir.outputs.iter().map(|o| o.name.clone()).collect();
             for c in &relevant {
-                let as_target = touches(&writes, &c.path);
-                let as_source = touches(&reads, &c.path);
+                // The diffed schema's role in this mapping, by digest; unknown provenance means both roles.
+                let (is_src, is_tgt) = match (
+                    old.digest() == ir.source_schema_digest,
+                    old.digest() == ir.target_schema_digest,
+                ) {
+                    (false, false) => (true, true),
+                    roles => roles,
+                };
+                let as_target = is_tgt && touches(&writes, &c.path);
+                let as_source = is_src && touches(&reads, &c.path);
                 if !as_target && !as_source {
                     continue;
                 }

@@ -1,0 +1,17 @@
+{
+ "id": "C3-lens-6",
+ "category": "lens_or_approved_loss",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "lens_get_put": "PROVED",
+   "lens_put_get": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "retained complement restores the hidden fields",
+ "holdout": false
+}

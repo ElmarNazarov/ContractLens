@@ -1,0 +1,17 @@
+{
+ "id": "E2-empty-domain-2",
+ "category": "unsupported_empty",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "domain_sat": "INVALID_DOMAIN",
+   "totality": "NOT_APPLICABLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "contradictory domain is never vacuously proved",
+ "holdout": true
+}

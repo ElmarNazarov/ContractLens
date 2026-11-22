@@ -1,0 +1,16 @@
+{
+ "id": "B5-first-item-0",
+ "category": "counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "totality": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "empty list has no first item",
+ "holdout": false
+}

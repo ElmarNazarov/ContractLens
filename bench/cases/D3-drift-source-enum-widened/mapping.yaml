@@ -1,0 +1,10 @@
+apiVersion: contractlens.io/v1
+name: drift
+source: old#S
+target: tgt#T
+mode: preserve_selected
+preserve: [id, st, n]
+mapping:
+  id: {op: field, path: id}
+  st: {op: map_enum, value: {op: field, path: st}, cases: {a: A, b: B}}
+  n: {op: field, path: n}

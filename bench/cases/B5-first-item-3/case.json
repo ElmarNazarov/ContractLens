@@ -1,0 +1,16 @@
+{
+ "id": "B5-first-item-3",
+ "category": "counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "collision:serials": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "two-item lists lose the second serial",
+ "holdout": false
+}

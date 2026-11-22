@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: bad-complement
+source: src#S
+target: tgt#T
+mode: lens
+complement: {fields: [email]}
+mapping:
+  id: {op: field, path: id}

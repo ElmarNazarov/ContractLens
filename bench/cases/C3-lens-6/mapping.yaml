@@ -1,0 +1,22 @@
+apiVersion: contractlens.io/v1
+name: lens
+source: src#S
+target: tgt#T
+mode: lens
+complement: {fields: [st, wh], key: id}
+lossPolicy: {complement: enabled}
+mapping:
+  id: {op: field, path: id}
+  active: {op: ne, a: {op: field, path: st}, b: {op: lit, value: s5}}
+inverse:
+  id: {op: field, path: id}
+  wh: {op: complement, path: wh}
+  st:
+    op: if
+    cond: {op: field, path: active}
+    then:
+      op: if
+      cond: {op: eq, a: {op: complement, path: st}, b: {op: lit, value: s5}}
+      then: {op: lit, value: s0}
+      else: {op: complement, path: st}
+    else: {op: lit, value: s5}

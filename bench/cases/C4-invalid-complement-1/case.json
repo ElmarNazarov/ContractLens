@@ -1,0 +1,13 @@
+{
+ "id": "C4-invalid-complement-1",
+ "category": "lens_or_approved_loss",
+ "kind": "verify",
+ "expect": {
+  "check": "error"
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "complement disabled or names an unknown field",
+ "holdout": false
+}

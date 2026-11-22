@@ -1,0 +1,502 @@
+[
+ {
+  "id": "A1-rename-1",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A1-rename-2",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A1-rename-3",
+  "category": "valid",
+  "holdout": true
+ },
+ {
+  "id": "A1-rename-4",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A1-rename-5",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A1-rename-6",
+  "category": "valid",
+  "holdout": true
+ },
+ {
+  "id": "A1-rename-7",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A1-rename-8",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A2-enum-perm-2",
+  "category": "valid",
+  "holdout": true
+ },
+ {
+  "id": "A2-enum-perm-3",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A2-enum-perm-4",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A2-enum-perm-5",
+  "category": "valid",
+  "holdout": true
+ },
+ {
+  "id": "A2-enum-perm-6",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A2-enum-perm-7",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A3-int-widen-1",
+  "category": "valid",
+  "holdout": true
+ },
+ {
+  "id": "A3-int-widen-2",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A3-int-widen-3",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A3-int-widen-4",
+  "category": "valid",
+  "holdout": true
+ },
+ {
+  "id": "A3-int-widen-5",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A3-int-widen-6",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A4-cents-1",
+  "category": "valid",
+  "holdout": true
+ },
+ {
+  "id": "A4-cents-2",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A4-cents-3",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A4-cents-4",
+  "category": "valid",
+  "holdout": true
+ },
+ {
+  "id": "A4-cents-5",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A5-str-widen-1",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A5-str-widen-2",
+  "category": "valid",
+  "holdout": true
+ },
+ {
+  "id": "A5-str-widen-3",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A5-str-widen-4",
+  "category": "valid",
+  "holdout": false
+ },
+ {
+  "id": "A5-str-widen-5",
+  "category": "valid",
+  "holdout": true
+ },
+ {
+  "id": "B1-enum-merge-3",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B1-enum-merge-4",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B1-enum-merge-5",
+  "category": "counterexample",
+  "holdout": true
+ },
+ {
+  "id": "B1-enum-merge-6",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B1-enum-merge-7",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B1-enum-merge-8",
+  "category": "counterexample",
+  "holdout": true
+ },
+ {
+  "id": "B1-enum-merge-9",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B1-enum-merge-10",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B2-int-overflow-1",
+  "category": "counterexample",
+  "holdout": true
+ },
+ {
+  "id": "B2-int-overflow-2",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B2-int-overflow-3",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B2-int-overflow-4",
+  "category": "counterexample",
+  "holdout": true
+ },
+ {
+  "id": "B2-int-overflow-5",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B2-int-overflow-6",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B3-str-narrow-1",
+  "category": "counterexample",
+  "holdout": true
+ },
+ {
+  "id": "B3-str-narrow-2",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B3-str-narrow-3",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B3-str-narrow-4",
+  "category": "counterexample",
+  "holdout": true
+ },
+ {
+  "id": "B3-str-narrow-5",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B3-str-narrow-6",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B4-inexact-1",
+  "category": "counterexample",
+  "holdout": true
+ },
+ {
+  "id": "B4-inexact-2",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B4-inexact-3",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B4-inexact-4",
+  "category": "counterexample",
+  "holdout": true
+ },
+ {
+  "id": "B4-inexact-5",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B5-first-item-0",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B5-first-item-1",
+  "category": "counterexample",
+  "holdout": true
+ },
+ {
+  "id": "B5-first-item-2",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B5-first-item-3",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B5-first-item-4",
+  "category": "counterexample",
+  "holdout": true
+ },
+ {
+  "id": "B6-combine-add",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B6-combine-sub",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B6-combine-eq",
+  "category": "counterexample",
+  "holdout": true
+ },
+ {
+  "id": "B6-combine-ne",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "B6-combine-lt",
+  "category": "counterexample",
+  "holdout": false
+ },
+ {
+  "id": "C1-approved-equiv-3",
+  "category": "lens_or_approved_loss",
+  "holdout": true
+ },
+ {
+  "id": "C1-approved-equiv-4",
+  "category": "lens_or_approved_loss",
+  "holdout": false
+ },
+ {
+  "id": "C1-approved-equiv-5",
+  "category": "lens_or_approved_loss",
+  "holdout": false
+ },
+ {
+  "id": "C1-approved-equiv-6",
+  "category": "lens_or_approved_loss",
+  "holdout": true
+ },
+ {
+  "id": "C1-approved-equiv-7",
+  "category": "lens_or_approved_loss",
+  "holdout": false
+ },
+ {
+  "id": "C2-wrong-equiv-3",
+  "category": "lens_or_approved_loss",
+  "holdout": false
+ },
+ {
+  "id": "C2-wrong-equiv-4",
+  "category": "lens_or_approved_loss",
+  "holdout": true
+ },
+ {
+  "id": "C2-wrong-equiv-5",
+  "category": "lens_or_approved_loss",
+  "holdout": false
+ },
+ {
+  "id": "C3-lens-3",
+  "category": "lens_or_approved_loss",
+  "holdout": false
+ },
+ {
+  "id": "C3-lens-4",
+  "category": "lens_or_approved_loss",
+  "holdout": true
+ },
+ {
+  "id": "C3-lens-5",
+  "category": "lens_or_approved_loss",
+  "holdout": false
+ },
+ {
+  "id": "C3-lens-6",
+  "category": "lens_or_approved_loss",
+  "holdout": false
+ },
+ {
+  "id": "C3-lens-7",
+  "category": "lens_or_approved_loss",
+  "holdout": true
+ },
+ {
+  "id": "C4-invalid-complement-0",
+  "category": "lens_or_approved_loss",
+  "holdout": false
+ },
+ {
+  "id": "C4-invalid-complement-1",
+  "category": "lens_or_approved_loss",
+  "holdout": false
+ },
+ {
+  "id": "D1-chain-ok-0",
+  "category": "drift_multihop",
+  "holdout": true
+ },
+ {
+  "id": "D1-chain-ok-1",
+  "category": "drift_multihop",
+  "holdout": false
+ },
+ {
+  "id": "D1-chain-ok-2",
+  "category": "drift_multihop",
+  "holdout": false
+ },
+ {
+  "id": "D2-chain-loss-0",
+  "category": "drift_multihop",
+  "holdout": true
+ },
+ {
+  "id": "D2-chain-loss-1",
+  "category": "drift_multihop",
+  "holdout": false
+ },
+ {
+  "id": "D2-chain-loss-2",
+  "category": "drift_multihop",
+  "holdout": false
+ },
+ {
+  "id": "D3-drift-source-enum-widened",
+  "category": "drift_multihop",
+  "holdout": true
+ },
+ {
+  "id": "D3-drift-source-range-widened",
+  "category": "drift_multihop",
+  "holdout": false
+ },
+ {
+  "id": "D3-drift-source-range-narrowed",
+  "category": "drift_multihop",
+  "holdout": false
+ },
+ {
+  "id": "D3-drift-unrelated-description",
+  "category": "drift_multihop",
+  "holdout": true
+ },
+ {
+  "id": "E1-concat-0",
+  "category": "unsupported_empty",
+  "holdout": false
+ },
+ {
+  "id": "E1-concat-1",
+  "category": "unsupported_empty",
+  "holdout": false
+ },
+ {
+  "id": "E1-concat-2",
+  "category": "unsupported_empty",
+  "holdout": true
+ },
+ {
+  "id": "E2-empty-domain-0",
+  "category": "unsupported_empty",
+  "holdout": false
+ },
+ {
+  "id": "E2-empty-domain-1",
+  "category": "unsupported_empty",
+  "holdout": false
+ },
+ {
+  "id": "E2-empty-domain-2",
+  "category": "unsupported_empty",
+  "holdout": true
+ },
+ {
+  "id": "E3-nonlinear-0",
+  "category": "unsupported_empty",
+  "holdout": false
+ },
+ {
+  "id": "E3-nonlinear-1",
+  "category": "unsupported_empty",
+  "holdout": false
+ },
+ {
+  "id": "E4-target-pattern-same",
+  "category": "unsupported_empty",
+  "holdout": true
+ },
+ {
+  "id": "E4-target-pattern-violated",
+  "category": "unsupported_empty",
+  "holdout": false
+ }
+]

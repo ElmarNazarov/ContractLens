@@ -25,3 +25,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 clap = { version = "4.6.10", features = ["derive"] }
 hex = "0.4"
+
+[[bin]]
+name = "contractlens-bench"
+path = "src/bin/bench.rs"

@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: pattern
+source: src#S
+target: tgt#T
+mode: preserve_selected
+preserve: [code]
+mapping:
+  code: {op: field, path: code}
