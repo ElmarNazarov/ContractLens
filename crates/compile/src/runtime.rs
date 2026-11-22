@@ -13,13 +13,15 @@ pub fn locate() -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("CONTRACTLENS_RUNTIME_WASM") {
         cands.push(PathBuf::from(p));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(d) = exe.parent() {
-            cands.push(d.join(RUNTIME_FILE));
-            cands.push(d.join("../share/contractlens").join(RUNTIME_FILE));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(d) = exe.parent()
+    {
+        cands.push(d.join(RUNTIME_FILE));
+        cands.push(d.join("../share/contractlens").join(RUNTIME_FILE));
     }
-    let target = std::env::var("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("target"));
+    let target = std::env::var("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("target"));
     cands.push(target.join("wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm"));
     for c in &cands {
         if c.is_file() {
@@ -28,7 +30,11 @@ pub fn locate() -> Result<PathBuf, String> {
     }
     Err(format!(
         "WASM runtime module not found (looked in: {}); build it with `cargo build -p contractlens-wasm-runtime --profile wasm --target wasm32-unknown-unknown` or set CONTRACTLENS_RUNTIME_WASM",
-        cands.iter().map(|c| c.display().to_string()).collect::<Vec<_>>().join(", ")
+        cands
+            .iter()
+            .map(|c| c.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
     ))
 }
 
@@ -43,13 +49,24 @@ pub fn patch(runtime: &[u8], ir: &TransformIr) -> Result<Vec<u8>, String> {
     if runtime.get(..4) != Some(b"\0asm") {
         return Err("runtime is not a WebAssembly module".into());
     }
-    let hits: Vec<usize> = runtime.windows(MAGIC.len()).enumerate().filter(|(_, w)| *w == MAGIC).map(|(i, _)| i).collect();
+    let hits: Vec<usize> = runtime
+        .windows(MAGIC.len())
+        .enumerate()
+        .filter(|(_, w)| *w == MAGIC)
+        .map(|(i, _)| i)
+        .collect();
     if hits.len() != 1 {
-        return Err(format!("runtime must contain exactly one IR blob marker, found {}", hits.len()));
+        return Err(format!(
+            "runtime must contain exactly one IR blob marker, found {}",
+            hits.len()
+        ));
     }
     let json = ir.to_canonical_json().into_bytes();
     if json.len() > CAPACITY {
-        return Err(format!("transform IR is {} bytes, the runtime blob holds at most {CAPACITY}", json.len()));
+        return Err(format!(
+            "transform IR is {} bytes, the runtime blob holds at most {CAPACITY}",
+            json.len()
+        ));
     }
     let start = hits[0] + MAGIC.len();
     if runtime.len() < start + 4 + CAPACITY {

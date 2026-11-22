@@ -64,14 +64,22 @@ class Redactor:
                 if self.fields > MAX_FIELDS:
                     raise RedactionError("schema too large")
                 ann = f.get("annotations") or {}
-                field: dict[str, Any] = {"name": self.text(str(f.get("name", ""))), "required": bool(f.get("required")), "nullable": bool(f.get("nullable"))}
+                field: dict[str, Any] = {
+                    "name": self.text(str(f.get("name", ""))),
+                    "required": bool(f.get("required")),
+                    "nullable": bool(f.get("nullable")),
+                }
                 if ann.get("pii"):
                     field["type"] = {"kind": f.get("type", {}).get("kind", "opaque")}
                     field["pii"] = True
                     self.count += 1
                 else:
                     field["type"] = self.ty(f.get("type"), depth + 1)
-                kept = {} if ann.get("pii") else {a: (self.text(v) if isinstance(v, str) else v) for a, v in ann.items() if a in KEEP_ANNOTATIONS}
+                kept = (
+                    {}
+                    if ann.get("pii")
+                    else {a: (self.text(v) if isinstance(v, str) else v) for a, v in ann.items() if a in KEEP_ANNOTATIONS}
+                )
                 if kept:
                     field["annotations"] = kept
                 out["fields"].append(field)

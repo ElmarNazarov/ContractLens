@@ -32,9 +32,16 @@ impl Limits {
     /// Limits used for schema documents. Node budget is larger than the 1000-node
     /// "typed shape" default because raw documents carry descriptions/examples.
     pub fn for_schema_documents() -> Self {
-        Limits { max_nodes: 200_000, ..Default::default() }
+        Limits {
+            max_nodes: 200_000,
+            ..Default::default()
+        }
     }
     pub fn for_mappings() -> Self {
-        Limits { max_nodes: 100_000, max_depth: 64, ..Default::default() }
+        Limits {
+            max_nodes: 100_000,
+            max_depth: 64,
+            ..Default::default()
+        }
     }
 }

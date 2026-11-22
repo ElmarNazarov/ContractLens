@@ -4,9 +4,9 @@
 use crate::db::now_ms;
 use crate::state::St;
 use contractlens_core::ir::TransformIr;
-use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const LEASE_MS: u64 = 120_000;
 const MAX_ATTEMPTS: u64 = 3;
@@ -37,7 +37,9 @@ async fn event(st: &St, id: &str, v: Value) {
 }
 
 async fn finish(st: &St, id: &str, state: &str, result: Value, error: Value) {
-    let Ok(Some(mut j)) = st.db.get("job", id).await else { return };
+    let Ok(Some(mut j)) = st.db.get("job", id).await else {
+        return;
+    };
     j["state"] = json!(state);
     j["result"] = result;
     j["error"] = error.clone();
@@ -47,13 +49,22 @@ async fn finish(st: &St, id: &str, state: &str, result: Value, error: Value) {
     if let Err(e) = st.db.put("job", id, &pid, &j).await {
         eprintln!("job {id}: {e}");
     }
-    event(st, id, json!({"type": state, "at": now_ms(), "error": error})).await;
+    event(
+        st,
+        id,
+        json!({"type": state, "at": now_ms(), "error": error}),
+    )
+    .await;
 }
 
 async fn load_irs(st: &St, ids: &[Value]) -> Result<Vec<(TransformIr, Value)>, String> {
     let mut out = vec![];
     for id in ids {
-        let v = st.db.get("mapping_version", id.as_str().unwrap_or("")).await?.ok_or("mapping version disappeared")?;
+        let v = st
+            .db
+            .get("mapping_version", id.as_str().unwrap_or(""))
+            .await?
+            .ok_or("mapping version disappeared")?;
         let ir: TransformIr = serde_json::from_value(v["ir"].clone()).map_err(|e| e.to_string())?;
         if json!(ir.digest()) != v["irDigest"] {
             return Err("stored IR does not match its digest".into());
@@ -66,7 +77,14 @@ async fn load_irs(st: &St, ids: &[Value]) -> Result<Vec<(TransformIr, Value)>, S
 async fn run(st: &St, job: Value) {
     let id = job["id"].as_str().unwrap_or("").to_string();
     if job["attempts"].as_u64().unwrap_or(0) > MAX_ATTEMPTS {
-        finish(st, &id, "failed", Value::Null, json!({"code": "INTERNAL_ERROR", "message": "job exceeded its retry budget"})).await;
+        finish(
+            st,
+            &id,
+            "failed",
+            Value::Null,
+            json!({"code": "INTERNAL_ERROR", "message": "job exceeded its retry budget"}),
+        )
+        .await;
         return;
     }
     if job["cancelRequested"] == json!(true) {
@@ -75,7 +93,12 @@ async fn run(st: &St, job: Value) {
     }
     let cancel = Arc::new(AtomicBool::new(false));
     st.cancels.lock().await.insert(id.clone(), cancel.clone());
-    event(st, &id, json!({"type": "started", "at": now_ms(), "attempt": job["attempts"]})).await;
+    event(
+        st,
+        &id,
+        json!({"type": "started", "at": now_ms(), "attempt": job["attempts"]}),
+    )
+    .await;
 
     // Lease heartbeat and cancellation watcher.
     let hb = {
@@ -85,7 +108,9 @@ async fn run(st: &St, job: Value) {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                let Ok(Some(mut j)) = st.db.get("job", &id).await else { return };
+                let Ok(Some(mut j)) = st.db.get("job", &id).await else {
+                    return;
+                };
                 if j["state"] != "running" {
                     return;
                 }
@@ -118,9 +143,15 @@ async fn run(st: &St, job: Value) {
 }
 
 async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Result<Value, Value> {
-    let ids = job["input"]["versionIds"].as_array().cloned().unwrap_or_default();
-    let irs = load_irs(st, &ids).await.map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e}))?;
-    let profile: contractlens_verify::Profile = serde_json::from_value(job["input"]["profile"].clone()).unwrap_or_default();
+    let ids = job["input"]["versionIds"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let irs = load_irs(st, &ids)
+        .await
+        .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e}))?;
+    let profile: contractlens_verify::Profile =
+        serde_json::from_value(job["input"]["profile"].clone()).unwrap_or_default();
     let samples = job["input"]["samples"].as_u64().unwrap_or(2000) as usize;
     let solver = st.solver.clone();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
@@ -150,33 +181,52 @@ async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Resu
     if let Some(rs) = rv["results"].as_array_mut() {
         for r in rs {
             if let Some(smt) = r["smt"].as_str().map(String::from) {
-                r["smtRef"] = st.cas_put(smt.as_bytes()).map(|d| json!(d)).unwrap_or(Value::Null);
+                r["smtRef"] = st
+                    .cas_put(smt.as_bytes())
+                    .map(|d| json!(d))
+                    .unwrap_or(Value::Null);
                 r.as_object_mut().map(|o| o.remove("smt"));
             }
         }
     }
-    Ok(json!({"verdict": report.verdict, "summary": report.summary, "report": rv,
-              "mappingVersions": irs.iter().map(|(_, v)| json!({"id": v["id"], "irDigest": v["irDigest"]})).collect::<Vec<_>>()}))
+    Ok(
+        json!({"verdict": report.verdict, "summary": report.summary, "report": rv,
+              "mappingVersions": irs.iter().map(|(_, v)| json!({"id": v["id"], "irDigest": v["irDigest"]})).collect::<Vec<_>>()}),
+    )
 }
 
 async fn compile(st: &St, _id: &str, job: &Value) -> Result<Value, Value> {
     let vid = job["input"]["versionId"].clone();
-    let (ir, v) = load_irs(st, &[vid]).await.map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e}))?.remove(0);
-    let name = v["mappingName"].as_str().unwrap_or("mapping").to_string();
-    let targets: Vec<String> = job["input"]["targets"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default();
-    let ir2 = ir.clone();
-    let compiled = tokio::task::spawn_blocking(move || contractlens_engine::compile_artifacts(&ir2, &name))
+    let (ir, v) = load_irs(st, &[vid])
         .await
-        .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e.to_string()}))?
-        .map_err(|f| json!({"code": f.code, "message": f.message}))?;
+        .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e}))?
+        .remove(0);
+    let name = v["mappingName"].as_str().unwrap_or("mapping").to_string();
+    let targets: Vec<String> = job["input"]["targets"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| t.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let ir2 = ir.clone();
+    let compiled =
+        tokio::task::spawn_blocking(move || contractlens_engine::compile_artifacts(&ir2, &name))
+            .await
+            .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e.to_string()}))?
+            .map_err(|f| json!({"code": f.code, "message": f.message}))?;
     // Self-test the compiled module against the reference interpreter before publishing.
     let ir3 = ir.clone();
-    let test = tokio::task::spawn_blocking(move || contractlens_engine::run_tests(&ir3, &[], 200, &[]))
-        .await
-        .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e.to_string()}))?
-        .map_err(|f| json!({"code": f.code, "message": f.message}))?;
+    let test =
+        tokio::task::spawn_blocking(move || contractlens_engine::run_tests(&ir3, &[], 200, &[]))
+            .await
+            .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e.to_string()}))?
+            .map_err(|f| json!({"code": f.code, "message": f.message}))?;
     if !test.differential_mismatches.is_empty() {
-        return Err(json!({"code": "INTERNAL_ERROR", "message": "compiled artifact disagrees with the reference interpreter", "mismatches": test.differential_mismatches}));
+        return Err(
+            json!({"code": "INTERNAL_ERROR", "message": "compiled artifact disagrees with the reference interpreter", "mismatches": test.differential_mismatches}),
+        );
     }
     let mut artifacts = vec![];
     for (path, bytes) in &compiled.files {
@@ -190,9 +240,13 @@ async fn compile(st: &St, _id: &str, job: &Value) -> Result<Value, Value> {
         if t != "other" && !targets.iter().any(|x| x == t) {
             continue;
         }
-        let d = st.cas_put(bytes).map_err(|p| json!({"code": p.code, "message": p.message}))?;
+        let d = st
+            .cas_put(bytes)
+            .map_err(|p| json!({"code": p.code, "message": p.message}))?;
         artifacts.push(json!({"path": path, "target": t, "sha256": d, "size": bytes.len()}));
     }
-    Ok(json!({"artifacts": artifacts, "runtimeDigest": compiled.runtime_digest, "irDigest": ir.digest(), "differential": {"cases": test.differential_cases, "backend": test.backend},
-              "diagnostics": [], "verificationJobId": job["input"]["verificationJobId"]}))
+    Ok(
+        json!({"artifacts": artifacts, "runtimeDigest": compiled.runtime_digest, "irDigest": ir.digest(), "differential": {"cases": test.differential_cases, "backend": test.backend},
+              "diagnostics": [], "verificationJobId": job["input"]["verificationJobId"]}),
+    )
 }

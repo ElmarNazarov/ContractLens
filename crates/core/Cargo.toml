@@ -6,6 +6,9 @@ license.workspace = true
 description = "ContractLens canonical schema IR, mapping DSL, type checker, transform IR and reference interpreter"
 
 
+[lints]
+workspace = true
+
 [dependencies]
 hex = "0.4.3"
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl"] }

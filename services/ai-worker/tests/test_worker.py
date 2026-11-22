@@ -8,18 +8,24 @@ from fastapi.testclient import TestClient
 from contractlens_ai.app import create_app, validate_draft
 from contractlens_ai.redact import Redactor
 
-SRC: dict[str, Any] = {"kind": "record", "fields": [
-    {"name": "order_id", "type": {"kind": "string", "maxLen": 20}, "required": True, "annotations": {"identity": True}},
-    {"name": "amount", "type": {"kind": "decimal", "precision": 12, "scale": 2}, "required": True, "annotations": {"unit": "EUR"}},
-    {"name": "status", "type": {"kind": "enum", "values": ["pending", "shipped"]}, "required": True},
-    {"name": "email", "type": {"kind": "string"}, "annotations": {"pii": True, "meaning": "customer email alice@example.com"}},
-    {"name": "note", "type": {"kind": "string"}, "default": "password=hunter2", "annotations": {"meaning": "api_key: sk-abcdef"}},
-]}
-TGT: dict[str, Any] = {"kind": "record", "fields": [
-    {"name": "orderId", "type": {"kind": "string"}, "required": True},
-    {"name": "amount_cents", "type": {"kind": "int"}, "required": True},
-    {"name": "state", "type": {"kind": "enum", "values": ["open", "shipped"]}, "required": True},
-]}
+SRC: dict[str, Any] = {
+    "kind": "record",
+    "fields": [
+        {"name": "order_id", "type": {"kind": "string", "maxLen": 20}, "required": True, "annotations": {"identity": True}},
+        {"name": "amount", "type": {"kind": "decimal", "precision": 12, "scale": 2}, "required": True, "annotations": {"unit": "EUR"}},
+        {"name": "status", "type": {"kind": "enum", "values": ["pending", "shipped"]}, "required": True},
+        {"name": "email", "type": {"kind": "string"}, "annotations": {"pii": True, "meaning": "customer email alice@example.com"}},
+        {"name": "note", "type": {"kind": "string"}, "default": "password=hunter2", "annotations": {"meaning": "api_key: sk-abcdef"}},
+    ],
+}
+TGT: dict[str, Any] = {
+    "kind": "record",
+    "fields": [
+        {"name": "orderId", "type": {"kind": "string"}, "required": True},
+        {"name": "amount_cents", "type": {"kind": "int"}, "required": True},
+        {"name": "state", "type": {"kind": "enum", "values": ["open", "shipped"]}, "required": True},
+    ],
+}
 
 
 def test_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:

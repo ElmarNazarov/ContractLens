@@ -12,13 +12,19 @@ pub type DbResult<T> = Result<T, String>;
 
 /// Time-ordered ids: 12 hex digits of milliseconds + 8 random hex digits.
 pub fn new_id(prefix: &str) -> String {
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
     let r = uuid::Uuid::new_v4().simple().to_string();
     format!("{prefix}_{ms:012x}{}", &r[..8])
 }
 
 pub fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 #[derive(Clone)]
@@ -51,7 +57,10 @@ fn write_atomic(p: &Path, bytes: &[u8]) -> DbResult<()> {
 }
 
 fn safe(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    !s.is_empty()
+        && s.len() <= 128
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 impl FileDb {
@@ -61,21 +70,39 @@ impl FileDb {
         let od = root.join("objects");
         for k in std::fs::read_dir(&od).map_err(|e| e.to_string())?.flatten() {
             let kind = k.file_name().to_string_lossy().to_string();
-            for f in std::fs::read_dir(k.path()).map_err(|e| e.to_string())?.flatten() {
+            for f in std::fs::read_dir(k.path())
+                .map_err(|e| e.to_string())?
+                .flatten()
+            {
                 let name = f.file_name().to_string_lossy().to_string();
-                let Some(id) = name.strip_suffix(".json") else { continue };
-                let v: Value = serde_json::from_slice(&std::fs::read(f.path()).map_err(|e| e.to_string())?).map_err(|e| format!("{name}: {e}"))?;
-                let project = v.get("projectId").and_then(|p| p.as_str()).unwrap_or("").to_string();
-                st.objects.insert((kind.clone(), id.to_string()), (project, v));
+                let Some(id) = name.strip_suffix(".json") else {
+                    continue;
+                };
+                let v: Value =
+                    serde_json::from_slice(&std::fs::read(f.path()).map_err(|e| e.to_string())?)
+                        .map_err(|e| format!("{name}: {e}"))?;
+                let project = v
+                    .get("projectId")
+                    .and_then(|p| p.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                st.objects
+                    .insert((kind.clone(), id.to_string()), (project, v));
             }
         }
         let ed = root.join("events");
         if let Ok(rd) = std::fs::read_dir(&ed) {
             for f in rd.flatten() {
                 let name = f.file_name().to_string_lossy().to_string();
-                let Some(job) = name.strip_suffix(".jsonl") else { continue };
+                let Some(job) = name.strip_suffix(".jsonl") else {
+                    continue;
+                };
                 let text = std::fs::read_to_string(f.path()).map_err(|e| e.to_string())?;
-                let evs = text.lines().filter(|l| !l.trim().is_empty()).filter_map(|l| serde_json::from_str(l).ok()).collect();
+                let evs = text
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .filter_map(|l| serde_json::from_str(l).ok())
+                    .collect();
                 st.events.insert(job.to_string(), evs);
             }
         }
@@ -85,7 +112,10 @@ impl FileDb {
         if let Ok(b) = std::fs::read(root.join("deliveries.json")) {
             st.deliveries = serde_json::from_slice(&b).unwrap_or_default();
         }
-        Ok(FileDb { root: root.to_path_buf(), state: Mutex::new(st) })
+        Ok(FileDb {
+            root: root.to_path_buf(),
+            state: Mutex::new(st),
+        })
     }
 }
 
@@ -109,9 +139,16 @@ const MIGRATIONS: &[&str] = &[
 #[cfg(feature = "postgres")]
 impl PgDb {
     pub async fn connect(url: &str) -> DbResult<PgDb> {
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(10).connect(url).await.map_err(|e| format!("postgres: {e}"))?;
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(10)
+            .connect(url)
+            .await
+            .map_err(|e| format!("postgres: {e}"))?;
         for m in MIGRATIONS {
-            sqlx::query(*m).execute(&pool).await.map_err(|e| format!("migration failed: {e}"))?;
+            sqlx::query(*m)
+                .execute(&pool)
+                .await
+                .map_err(|e| format!("migration failed: {e}"))?;
         }
         Ok(PgDb { pool })
     }
@@ -141,8 +178,12 @@ impl Db {
         match self {
             Db::File(f) => {
                 let mut st = f.state.lock().await;
-                write_atomic(&f.root.join("objects").join(kind).join(format!("{id}.json")), &serde_json::to_vec_pretty(body).map_err(|e| e.to_string())?)?;
-                st.objects.insert((kind.into(), id.into()), (project.into(), body.clone()));
+                write_atomic(
+                    &f.root.join("objects").join(kind).join(format!("{id}.json")),
+                    &serde_json::to_vec_pretty(body).map_err(|e| e.to_string())?,
+                )?;
+                st.objects
+                    .insert((kind.into(), id.into()), (project.into(), body.clone()));
                 Ok(())
             }
             #[cfg(feature = "postgres")]
@@ -165,19 +206,36 @@ impl Db {
             return Ok(None);
         }
         match self {
-            Db::File(f) => Ok(f.state.lock().await.objects.get(&(kind.to_string(), id.to_string())).map(|x| x.1.clone())),
+            Db::File(f) => Ok(f
+                .state
+                .lock()
+                .await
+                .objects
+                .get(&(kind.to_string(), id.to_string()))
+                .map(|x| x.1.clone())),
             #[cfg(feature = "postgres")]
             Db::Pg(p) => {
                 let r: Option<(sqlx::types::Json<Value>,)> =
-                    sqlx::query_as("SELECT body FROM cl_objects WHERE kind = $1 AND id = $2").bind(kind).bind(id).fetch_optional(&p.pool).await.map_err(|e| e.to_string())?;
-                Ok(r.map(|x| x.0 .0))
+                    sqlx::query_as("SELECT body FROM cl_objects WHERE kind = $1 AND id = $2")
+                        .bind(kind)
+                        .bind(id)
+                        .fetch_optional(&p.pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                Ok(r.map(|x| x.0.0))
             }
         }
     }
 
     /// Objects of `kind` in `project` (all projects if `project` is None), ordered by id,
     /// strictly after the cursor id.
-    pub async fn list(&self, kind: &str, project: Option<&str>, after: Option<&str>, limit: usize) -> DbResult<Vec<Value>> {
+    pub async fn list(
+        &self,
+        kind: &str,
+        project: Option<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> DbResult<Vec<Value>> {
         match self {
             Db::File(f) => {
                 let st = f.state.lock().await;
@@ -202,7 +260,7 @@ impl Db {
                 .fetch_all(&p.pool)
                 .await
                 .map_err(|e| e.to_string())?;
-                Ok(rows.into_iter().map(|r| r.0 .0).collect())
+                Ok(rows.into_iter().map(|r| r.0.0).collect())
             }
         }
     }
@@ -217,17 +275,38 @@ impl Db {
                 let p = f.root.join("events").join(format!("{job}.jsonl"));
                 std::fs::create_dir_all(p.parent().expect("dir")).map_err(|e| e.to_string())?;
                 use std::io::Write;
-                let mut fh = std::fs::OpenOptions::new().create(true).append(true).open(&p).map_err(|e| e.to_string())?;
-                writeln!(fh, "{}", serde_json::to_string(&body).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                let mut fh = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&p)
+                    .map_err(|e| e.to_string())?;
+                writeln!(
+                    fh,
+                    "{}",
+                    serde_json::to_string(&body).map_err(|e| e.to_string())?
+                )
+                .map_err(|e| e.to_string())?;
                 evs.push(body);
                 Ok(seq)
             }
             #[cfg(feature = "postgres")]
             Db::Pg(p) => {
                 let mut tx = p.pool.begin().await.map_err(|e| e.to_string())?;
-                let (seq,): (i64,) = sqlx::query_as("SELECT COALESCE(MAX(seq), 0) + 1 FROM cl_events WHERE job = $1").bind(job).fetch_one(&mut *tx).await.map_err(|e| e.to_string())?;
+                let (seq,): (i64,) = sqlx::query_as(
+                    "SELECT COALESCE(MAX(seq), 0) + 1 FROM cl_events WHERE job = $1",
+                )
+                .bind(job)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
                 body["seq"] = seq.into();
-                sqlx::query("INSERT INTO cl_events (job, seq, body) VALUES ($1, $2, $3)").bind(job).bind(seq).bind(sqlx::types::Json(&body)).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+                sqlx::query("INSERT INTO cl_events (job, seq, body) VALUES ($1, $2, $3)")
+                    .bind(job)
+                    .bind(seq)
+                    .bind(sqlx::types::Json(&body))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 tx.commit().await.map_err(|e| e.to_string())?;
                 Ok(seq as u64)
             }
@@ -236,27 +315,52 @@ impl Db {
 
     pub async fn events(&self, job: &str, after: u64) -> DbResult<Vec<Value>> {
         match self {
-            Db::File(f) => Ok(f.state.lock().await.events.get(job).map(|e| e.iter().skip(after as usize).cloned().collect()).unwrap_or_default()),
+            Db::File(f) => Ok(f
+                .state
+                .lock()
+                .await
+                .events
+                .get(job)
+                .map(|e| e.iter().skip(after as usize).cloned().collect())
+                .unwrap_or_default()),
             #[cfg(feature = "postgres")]
             Db::Pg(p) => {
-                let rows: Vec<(sqlx::types::Json<Value>,)> =
-                    sqlx::query_as("SELECT body FROM cl_events WHERE job = $1 AND seq > $2 ORDER BY seq").bind(job).bind(after as i64).fetch_all(&p.pool).await.map_err(|e| e.to_string())?;
-                Ok(rows.into_iter().map(|r| r.0 .0).collect())
+                let rows: Vec<(sqlx::types::Json<Value>,)> = sqlx::query_as(
+                    "SELECT body FROM cl_events WHERE job = $1 AND seq > $2 ORDER BY seq",
+                )
+                .bind(job)
+                .bind(after as i64)
+                .fetch_all(&p.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(|r| r.0.0).collect())
             }
         }
     }
 
     /// Idempotency: returns Ok(Some(ref)) for a replay with the same hash, Err on a different
     /// body under the same key, Ok(None) after recording a new key.
-    pub async fn idempotency(&self, scope: &str, hash: &str, new_ref: &str) -> DbResult<Result<Option<String>, ()>> {
+    pub async fn idempotency(
+        &self,
+        scope: &str,
+        hash: &str,
+        new_ref: &str,
+    ) -> DbResult<Result<Option<String>, ()>> {
         match self {
             Db::File(f) => {
                 let mut st = f.state.lock().await;
                 if let Some((h, r)) = st.idem.get(scope) {
-                    return Ok(if h == hash { Ok(Some(r.clone())) } else { Err(()) });
+                    return Ok(if h == hash {
+                        Ok(Some(r.clone()))
+                    } else {
+                        Err(())
+                    });
                 }
                 st.idem.insert(scope.into(), (hash.into(), new_ref.into()));
-                write_atomic(&f.root.join("idempotency.json"), &serde_json::to_vec(&st.idem).map_err(|e| e.to_string())?)?;
+                write_atomic(
+                    &f.root.join("idempotency.json"),
+                    &serde_json::to_vec(&st.idem).map_err(|e| e.to_string())?,
+                )?;
                 Ok(Ok(None))
             }
             #[cfg(feature = "postgres")]
@@ -271,7 +375,12 @@ impl Db {
                 if ins.rows_affected() == 1 {
                     return Ok(Ok(None));
                 }
-                let (h, r): (String, String) = sqlx::query_as("SELECT hash, ref FROM cl_idempotency WHERE scope = $1").bind(scope).fetch_one(&p.pool).await.map_err(|e| e.to_string())?;
+                let (h, r): (String, String) =
+                    sqlx::query_as("SELECT hash, ref FROM cl_idempotency WHERE scope = $1")
+                        .bind(scope)
+                        .fetch_one(&p.pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
                 Ok(if h == hash { Ok(Some(r)) } else { Err(()) })
             }
         }
@@ -286,7 +395,10 @@ impl Db {
                     return Ok(false);
                 }
                 st.deliveries.insert(id.into(), now_ms());
-                write_atomic(&f.root.join("deliveries.json"), &serde_json::to_vec(&st.deliveries).map_err(|e| e.to_string())?)?;
+                write_atomic(
+                    &f.root.join("deliveries.json"),
+                    &serde_json::to_vec(&st.deliveries).map_err(|e| e.to_string())?,
+                )?;
                 Ok(true)
             }
             #[cfg(feature = "postgres")]
@@ -309,17 +421,27 @@ impl Db {
                     .iter()
                     .filter(|((k, _), _)| k == "job")
                     .find(|(_, (_, v))| {
-                        v["state"] == "queued" || (v["state"] == "running" && v["lease"]["expiresAt"].as_u64().is_some_and(|e| e < now))
+                        v["state"] == "queued"
+                            || (v["state"] == "running"
+                                && v["lease"]["expiresAt"].as_u64().is_some_and(|e| e < now))
                     })
                     .map(|(k, (p, v))| (k.clone(), p.clone(), v.clone()));
-                let Some((key, project, mut v)) = hit else { return Ok(None) };
+                let Some((key, project, mut v)) = hit else {
+                    return Ok(None);
+                };
                 v["state"] = "running".into();
                 v["lease"] = lease;
                 v["attempts"] = (v["attempts"].as_u64().unwrap_or(0) + 1).into();
                 if v["startedAt"].is_null() {
                     v["startedAt"] = now.into();
                 }
-                write_atomic(&f.root.join("objects").join("job").join(format!("{}.json", key.1)), &serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?)?;
+                write_atomic(
+                    &f.root
+                        .join("objects")
+                        .join("job")
+                        .join(format!("{}.json", key.1)),
+                    &serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?,
+                )?;
                 st.objects.insert(key, (project, v.clone()));
                 Ok(Some(v))
             }
@@ -335,7 +457,7 @@ impl Db {
                 .fetch_optional(&p.pool)
                 .await
                 .map_err(|e| e.to_string())?;
-                Ok(r.map(|x| x.0 .0))
+                Ok(r.map(|x| x.0.0))
             }
         }
     }

@@ -1,0 +1,29 @@
+{{- define "cl.labels" -}}
+app.kubernetes.io/name: contractlens
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+{{- end }}
+{{- define "cl.security" -}}
+securityContext:
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+  seccompProfile: {type: RuntimeDefault}
+{{- end }}
+{{- define "cl.serverEnv" -}}
+- name: CONTRACTLENS_MODE
+  value: team
+- name: CONTRACTLENS_DATABASE_URL
+  valueFrom: {secretKeyRef: {name: {{ .Values.existingSecret }}, key: database-url}}
+- name: CONTRACTLENS_TOKENS
+  valueFrom: {secretKeyRef: {name: {{ .Values.existingSecret }}, key: tokens}}
+{{- if .Values.signingKeySecret }}
+- name: CONTRACTLENS_SIGNING_KEY_FILE
+  value: /secrets/signing/signing.key
+{{- end }}
+{{- if .Values.aiWorker.enabled }}
+- name: CONTRACTLENS_AI_WORKER_URL
+  value: http://{{ .Release.Name }}-ai-worker:8090
+{{- end }}
+{{- end }}

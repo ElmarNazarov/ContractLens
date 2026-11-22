@@ -3,7 +3,7 @@
 //! be reported as COUNTEREXAMPLE (CL-FR-20).
 use crate::smt::{Slot, StrTable, Sv, TS_LEN};
 use crate::solver::Sexp;
-use contractlens_core::schema::{pattern_matches, Ty};
+use contractlens_core::schema::{Ty, pattern_matches};
 use contractlens_core::value::Value;
 use std::collections::BTreeMap;
 
@@ -57,7 +57,10 @@ pub struct Model<'a> {
 
 impl<'a> Model<'a> {
     pub fn new(terms: &[String], vals: Vec<Sexp>, strings: &'a StrTable) -> Self {
-        Model { vals: terms.iter().cloned().zip(vals).collect(), strings }
+        Model {
+            vals: terms.iter().cloned().zip(vals).collect(),
+            strings,
+        }
     }
     fn b(&self, t: &str) -> bool {
         match t {
@@ -67,7 +70,10 @@ impl<'a> Model<'a> {
         }
     }
     fn i(&self, t: &str) -> i128 {
-        t.parse().ok().or_else(|| self.vals.get(t).and_then(Sexp::as_int)).unwrap_or(0)
+        t.parse()
+            .ok()
+            .or_else(|| self.vals.get(t).and_then(Sexp::as_int))
+            .unwrap_or(0)
     }
 
     pub fn decode(&self, s: &Slot, ty: &Ty) -> Value {
@@ -84,7 +90,10 @@ impl<'a> Model<'a> {
         match (v, ty) {
             (Sv::B(t), _) => Value::Bool(self.b(t)),
             (Sv::N { t, .. }, Ty::Int { .. }) => Value::Int(self.i(t)),
-            (Sv::N { t, scale }, _) => Value::Dec { units: self.i(t), scale: *scale },
+            (Sv::N { t, scale }, _) => Value::Dec {
+                units: self.i(t),
+                scale: *scale,
+            },
             (Sv::S { id, len }, _) => {
                 let id = self.i(id);
                 let len = self.i(len).max(0) as usize;
@@ -104,7 +113,12 @@ impl<'a> Model<'a> {
             }
             (Sv::Vec { len, items }, Ty::Vector { item, .. }) => {
                 let n = (self.i(len).max(0) as usize).min(items.len());
-                Value::List(items[..n].iter().map(|s| self.decode_v(&s.v, item)).collect())
+                Value::List(
+                    items[..n]
+                        .iter()
+                        .map(|s| self.decode_v(&s.v, item))
+                        .collect(),
+                )
             }
             _ => Value::Null,
         }
@@ -134,7 +148,12 @@ impl<'a> Model<'a> {
                 }
                 cands
                     .iter()
-                    .find(|c| !self.strings.lits.contains(c) && pattern.as_ref().is_none_or(|p| pattern_matches(p, c).unwrap_or(false)))
+                    .find(|c| {
+                        !self.strings.lits.contains(c)
+                            && pattern
+                                .as_ref()
+                                .is_none_or(|p| pattern_matches(p, c).unwrap_or(false))
+                    })
                     .cloned()
                     .unwrap_or_else(|| cands[0].clone())
             }
@@ -182,7 +201,12 @@ pub fn ts_for(n: u128) -> String {
     let secs = (n % 200_000_000_000) as i64;
     let (y, m, d) = civil_from_days(10957 + secs / 86400);
     let r = secs % 86400;
-    let s = format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", r / 3600, r % 3600 / 60, r % 60);
+    let s = format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        r / 3600,
+        r % 3600 / 60,
+        r % 60
+    );
     debug_assert_eq!(s.len(), TS_LEN);
     s
 }

@@ -1,9 +1,9 @@
 //! Deterministic, boundary-biased value generator for empirical fallback testing (CL-FR-21).
 //! Generated values are filtered through the domain guard, so every sample is a legal input.
 use crate::witness::{date_for, ts_for};
-use contractlens_core::decimal::{pow10, I64_MAX, I64_MIN};
-use contractlens_core::schema::{pattern_matches, Ty};
-use contractlens_core::value::{check_value, Value};
+use contractlens_core::decimal::{I64_MAX, I64_MIN, pow10};
+use contractlens_core::schema::{Ty, pattern_matches};
+use contractlens_core::value::{Value, check_value};
 use std::collections::BTreeMap;
 
 pub struct Rng(u64);
@@ -75,7 +75,9 @@ impl<'a> Gen<'a> {
                     2 => b"abcdefghijklmnopqrstuvwxyz",
                     _ => b"abcXYZ019 -_.",
                 };
-                (0..len).map(|_| alpha[self.rng.below(alpha.len() as u64) as usize] as char).collect()
+                (0..len)
+                    .map(|_| alpha[self.rng.below(alpha.len() as u64) as usize] as char)
+                    .collect()
             };
             if pattern.is_none_or(|p| pattern_matches(p, &s).unwrap_or(false)) {
                 return s;
@@ -87,21 +89,40 @@ impl<'a> Gen<'a> {
     pub fn value(&mut self, ty: &Ty, depth: u32) -> Value {
         match ty {
             Ty::Bool => Value::Bool(self.rng.chance(50)),
-            Ty::Int { min, max } => Value::Int(self.int_in(min.map(|x| x as i128).unwrap_or(I64_MIN), max.map(|x| x as i128).unwrap_or(I64_MAX))),
-            t @ Ty::Decimal { scale, max_fraction_digits, .. } => {
+            Ty::Int { min, max } => Value::Int(self.int_in(
+                min.map(|x| x as i128).unwrap_or(I64_MIN),
+                max.map(|x| x as i128).unwrap_or(I64_MAX),
+            )),
+            t @ Ty::Decimal {
+                scale,
+                max_fraction_digits,
+                ..
+            } => {
                 let (lo, hi) = t.decimal_unit_bounds().unwrap_or((I64_MIN, I64_MAX));
                 let mut u = self.int_in(lo, hi);
-                if let Some(fd) = max_fraction_digits {
-                    if fd < scale {
-                        let q = pow10(scale - fd).unwrap_or(1);
-                        u = u.div_euclid(q) * q;
-                    }
+                if let Some(fd) = max_fraction_digits
+                    && fd < scale
+                {
+                    let q = pow10(scale - fd).unwrap_or(1);
+                    u = u.div_euclid(q) * q;
                 }
-                Value::Dec { units: u, scale: *scale }
+                Value::Dec {
+                    units: u,
+                    scale: *scale,
+                }
             }
-            Ty::Enum { values } => Value::Str(values[self.rng.below(values.len() as u64) as usize].clone()),
-            Ty::String { min_len, max_len, pattern, .. } => Value::Str(self.string(*min_len, *max_len, pattern.as_ref())),
-            Ty::Identifier { max_len, pattern, .. } => Value::Str(self.string(1, *max_len, pattern.as_ref())),
+            Ty::Enum { values } => {
+                Value::Str(values[self.rng.below(values.len() as u64) as usize].clone())
+            }
+            Ty::String {
+                min_len,
+                max_len,
+                pattern,
+                ..
+            } => Value::Str(self.string(*min_len, *max_len, pattern.as_ref())),
+            Ty::Identifier {
+                max_len, pattern, ..
+            } => Value::Str(self.string(1, *max_len, pattern.as_ref())),
             Ty::Date => Value::Str(date_for(self.rng.below(40_000) as u128)),
             Ty::Timestamp => Value::Str(ts_for(self.rng.below(3_000_000_000) as u128)),
             Ty::Record { fields, .. } => {
@@ -121,7 +142,12 @@ impl<'a> Gen<'a> {
                 }
                 Value::Rec(m)
             }
-            Ty::Vector { item, min_len, max_len, .. } => {
+            Ty::Vector {
+                item,
+                min_len,
+                max_len,
+                ..
+            } => {
                 let hi = max_len.unwrap_or(min_len + 4).min(min_len + 6);
                 let n = self.rng.range(*min_len as i128, hi as i128) as usize;
                 Value::List((0..n).map(|_| self.value(item, depth + 1)).collect())

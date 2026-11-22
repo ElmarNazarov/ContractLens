@@ -9,10 +9,12 @@
 //! * `eq`/`ne` are structural and total (Missing == Missing, Null == Null, numbers by value).
 //! * `and`/`or`/`if`/`coalesce` evaluate lazily left to right.
 //! * All integers and decimal units must stay within the signed 64-bit range (`E_OVERFLOW`).
-use crate::decimal::{div_round, fmt_decimal, in_i64, parse_decimal, pow10, rescale_exact, rescale_round};
+use crate::decimal::{
+    div_round, fmt_decimal, in_i64, parse_decimal, pow10, rescale_exact, rescale_round,
+};
 use crate::ir::{Node, Op, Output, TransformIr};
 use crate::schema::Ty;
-use crate::value::{check_value, from_json_typed, to_json_typed, Value};
+use crate::value::{Value, check_value, from_json_typed, to_json_typed};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -25,7 +27,11 @@ pub struct RtError {
 
 impl RtError {
     pub fn new(code: &str, at: &str, msg: impl Into<String>) -> Self {
-        RtError { code: code.into(), at: at.into(), message: msg.into() }
+        RtError {
+            code: code.into(),
+            at: at.into(),
+            message: msg.into(),
+        }
     }
 }
 
@@ -71,10 +77,20 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
         (Value::Missing, Value::Missing) | (Value::Null, Value::Null) => true,
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Str(x), Value::Str(y)) => x == y,
-        (Value::List(x), Value::List(y)) => x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| val_eq(p, q)),
+        (Value::List(x), Value::List(y)) => {
+            x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| val_eq(p, q))
+        }
         (Value::Rec(x), Value::Rec(y)) => {
-            let kx: Vec<&String> = x.iter().filter(|(_, v)| **v != Value::Missing).map(|(k, _)| k).collect();
-            let ky: Vec<&String> = y.iter().filter(|(_, v)| **v != Value::Missing).map(|(k, _)| k).collect();
+            let kx: Vec<&String> = x
+                .iter()
+                .filter(|(_, v)| **v != Value::Missing)
+                .map(|(k, _)| k)
+                .collect();
+            let ky: Vec<&String> = y
+                .iter()
+                .filter(|(_, v)| **v != Value::Missing)
+                .map(|(k, _)| k)
+                .collect();
             kx == ky && kx.iter().all(|k| val_eq(&x[*k], &y[*k]))
         }
         _ => match (a.num(), b.num()) {
@@ -87,14 +103,25 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
 /// Bring a computed value to the representation of its static type (decimal scale).
 fn conform(v: Value, ty: &Ty, at: &str) -> Result<Value, RtError> {
     match (ty, &v) {
-        (Ty::Decimal { scale, .. }, Value::Int(x)) => {
-            Ok(Value::Dec { units: chk(rescale_exact(*x, 0, *scale).ok_or_else(|| ovf(at))?, at)?, scale: *scale })
-        }
+        (Ty::Decimal { scale, .. }, Value::Int(x)) => Ok(Value::Dec {
+            units: chk(rescale_exact(*x, 0, *scale).ok_or_else(|| ovf(at))?, at)?,
+            scale: *scale,
+        }),
         (Ty::Decimal { scale, .. }, Value::Dec { units, scale: s }) if s != scale => {
             if s > scale {
-                return Err(RtError::new("E_INTERNAL", at, "decimal scale larger than its static type"));
+                return Err(RtError::new(
+                    "E_INTERNAL",
+                    at,
+                    "decimal scale larger than its static type",
+                ));
             }
-            Ok(Value::Dec { units: chk(rescale_exact(*units, *s, *scale).ok_or_else(|| ovf(at))?, at)?, scale: *scale })
+            Ok(Value::Dec {
+                units: chk(
+                    rescale_exact(*units, *s, *scale).ok_or_else(|| ovf(at))?,
+                    at,
+                )?,
+                scale: *scale,
+            })
         }
         _ => Ok(v),
     }
@@ -142,7 +169,10 @@ pub fn lit_value(v: &serde_json::Value, ty: &Ty) -> Value {
         J::Number(n) => {
             let (u, s) = parse_decimal(&n.to_string()).unwrap_or((0, 0));
             match ty {
-                Ty::Decimal { scale, .. } => Value::Dec { units: rescale_exact(u, s, *scale).unwrap_or(u), scale: *scale },
+                Ty::Decimal { scale, .. } => Value::Dec {
+                    units: rescale_exact(u, s, *scale).unwrap_or(u),
+                    scale: *scale,
+                },
                 _ => Value::Int(rescale_exact(u, s, 0).unwrap_or(u)),
             }
         }
@@ -176,9 +206,19 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
         Op::Field { path } => env.input.at_path(path),
         Op::Complement { path } => match env.complement {
             Some(c) => c.at_path(path),
-            None => return Err(RtError::new("E_COMPLEMENT_MISSING", at, "no complement supplied")),
+            None => {
+                return Err(RtError::new(
+                    "E_COMPLEMENT_MISSING",
+                    at,
+                    "no complement supplied",
+                ));
+            }
         },
-        Op::Item { depth } => env.items.get(*depth as usize).cloned().ok_or_else(|| RtError::new("E_INTERNAL", at, "item out of scope"))?,
+        Op::Item { depth } => env
+            .items
+            .get(*depth as usize)
+            .cloned()
+            .ok_or_else(|| RtError::new("E_INTERNAL", at, "item out of scope"))?,
         Op::Get { path } => {
             let v = lifted!(arg!(0));
             match v {
@@ -210,12 +250,20 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
         }
         Op::MapEnum { cases, default } => {
             let v = lifted!(arg!(0));
-            let Value::Str(s) = &v else { return Err(RtError::new("E_TYPE", at, "map_enum on non-string")) };
+            let Value::Str(s) = &v else {
+                return Err(RtError::new("E_TYPE", at, "map_enum on non-string"));
+            };
             match cases.iter().find(|(k, _)| k == s) {
                 Some((_, o)) => Value::Str(o.clone()),
                 None => match default {
                     Some(d) => Value::Str(d.clone()),
-                    None => return Err(RtError::new("E_ENUM_UNCOVERED", at, format!("value '{s}' is not covered"))),
+                    None => {
+                        return Err(RtError::new(
+                            "E_ENUM_UNCOVERED",
+                            at,
+                            format!("value '{s}' is not covered"),
+                        ));
+                    }
                 },
             }
         }
@@ -238,7 +286,9 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
             if b.is_absent() {
                 return Err(absent(&b, at, "comparison"));
             }
-            let (Some(x), Some(y)) = (a.num(), b.num()) else { return Err(RtError::new("E_TYPE", at, "comparison of non-numbers")) };
+            let (Some(x), Some(y)) = (a.num(), b.num()) else {
+                return Err(RtError::new("E_TYPE", at, "comparison of non-numbers"));
+            };
             let o = num_cmp(x, y);
             use std::cmp::Ordering::*;
             Value::Bool(match n.op {
@@ -272,7 +322,10 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
         Op::IsMissing => Value::Bool(arg!(0) == Value::Missing),
         Op::IsNull => Value::Bool(arg!(0) == Value::Null),
         Op::IsPresent => Value::Bool(!arg!(0).is_absent()),
-        Op::Coalesce { has_missing, has_null } => {
+        Op::Coalesce {
+            has_missing,
+            has_null,
+        } => {
             let v = arg!(0);
             let null_idx = if *has_missing { 2 } else { 1 };
             match v {
@@ -290,63 +343,122 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
             if b.is_absent() {
                 return Err(absent(&b, at, "arithmetic"));
             }
-            let (Some((x, sx)), Some((y, sy))) = (a.num(), b.num()) else { return Err(RtError::new("E_TYPE", at, "arithmetic on non-numbers")) };
+            let (Some((x, sx)), Some((y, sy))) = (a.num(), b.num()) else {
+                return Err(RtError::new("E_TYPE", at, "arithmetic on non-numbers"));
+            };
             let (r, s) = match n.op {
                 Op::Mul => (x.checked_mul(y).ok_or_else(|| ovf(at))?, sx + sy),
                 _ => {
                     let s = sx.max(sy);
                     let xa = chk(rescale_exact(x, sx, s).ok_or_else(|| ovf(at))?, at)?;
                     let ya = chk(rescale_exact(y, sy, s).ok_or_else(|| ovf(at))?, at)?;
-                    (if matches!(n.op, Op::Add) { xa + ya } else { xa - ya }, s)
+                    (
+                        if matches!(n.op, Op::Add) {
+                            xa + ya
+                        } else {
+                            xa - ya
+                        },
+                        s,
+                    )
                 }
             };
             let r = chk(r, at)?;
-            if matches!(n.ty, Ty::Int { .. }) { Value::Int(r) } else { Value::Dec { units: r, scale: s } }
+            if matches!(n.ty, Ty::Int { .. }) {
+                Value::Int(r)
+            } else {
+                Value::Dec { units: r, scale: s }
+            }
         }
         Op::Neg => {
             let v = lifted!(arg!(0));
             match v {
                 Value::Int(x) => Value::Int(chk(-x, at)?),
-                Value::Dec { units, scale } => Value::Dec { units: chk(-units, at)?, scale },
+                Value::Dec { units, scale } => Value::Dec {
+                    units: chk(-units, at)?,
+                    scale,
+                },
                 _ => return Err(RtError::new("E_TYPE", at, "neg on non-number")),
             }
         }
         Op::ExactMinorUnits { scale } => {
             let v = lifted!(arg!(0));
-            let (u, s) = v.num().ok_or_else(|| RtError::new("E_TYPE", at, "not a number"))?;
+            let (u, s) = v
+                .num()
+                .ok_or_else(|| RtError::new("E_TYPE", at, "not a number"))?;
             match rescale_exact(u, s, *scale) {
                 Some(r) => Value::Int(chk(r, at)?),
                 None if *scale < s => {
-                    return Err(RtError::new("E_INEXACT", at, format!("{} is not exactly representable with {scale} fraction digits", fmt_decimal(u, s))));
+                    return Err(RtError::new(
+                        "E_INEXACT",
+                        at,
+                        format!(
+                            "{} is not exactly representable with {scale} fraction digits",
+                            fmt_decimal(u, s)
+                        ),
+                    ));
                 }
                 None => return Err(ovf(at)),
             }
         }
         Op::FromMinorUnits { scale } => {
             let v = lifted!(arg!(0));
-            let Value::Int(x) = v else { return Err(RtError::new("E_TYPE", at, "not an integer")) };
-            Value::Dec { units: x, scale: *scale }
+            let Value::Int(x) = v else {
+                return Err(RtError::new("E_TYPE", at, "not an integer"));
+            };
+            Value::Dec {
+                units: x,
+                scale: *scale,
+            }
         }
         Op::Rescale { scale, rounding } => {
             let v = lifted!(arg!(0));
-            let (u, s) = v.num().ok_or_else(|| RtError::new("E_TYPE", at, "not a number"))?;
+            let (u, s) = v
+                .num()
+                .ok_or_else(|| RtError::new("E_TYPE", at, "not a number"))?;
             match rescale_round(u, s, *scale, *rounding) {
-                Some(r) => Value::Dec { units: chk(r, at)?, scale: *scale },
-                None if *scale < s => return Err(RtError::new("E_INEXACT", at, format!("{} needs rounding", fmt_decimal(u, s)))),
+                Some(r) => Value::Dec {
+                    units: chk(r, at)?,
+                    scale: *scale,
+                },
+                None if *scale < s => {
+                    return Err(RtError::new(
+                        "E_INEXACT",
+                        at,
+                        format!("{} needs rounding", fmt_decimal(u, s)),
+                    ));
+                }
                 None => return Err(ovf(at)),
             }
         }
-        Op::ScaleRatio { numer, denom, scale, rounding } => {
+        Op::ScaleRatio {
+            numer,
+            denom,
+            scale,
+            rounding,
+        } => {
             let v = lifted!(arg!(0));
-            let (u, s) = v.num().ok_or_else(|| RtError::new("E_TYPE", at, "not a number"))?;
+            let (u, s) = v
+                .num()
+                .ok_or_else(|| RtError::new("E_TYPE", at, "not a number"))?;
             let num = u
                 .checked_mul(*numer as i128)
                 .and_then(|x| x.checked_mul(pow10(*scale)?))
                 .ok_or_else(|| ovf(at))?;
-            let den = (*denom as i128).checked_mul(pow10(s).ok_or_else(|| ovf(at))?).ok_or_else(|| ovf(at))?;
+            let den = (*denom as i128)
+                .checked_mul(pow10(s).ok_or_else(|| ovf(at))?)
+                .ok_or_else(|| ovf(at))?;
             match div_round(num, den, *rounding) {
-                Some(r) => Value::Dec { units: chk(r, at)?, scale: *scale },
-                None => return Err(RtError::new("E_INEXACT", at, "ratio conversion is not exact")),
+                Some(r) => Value::Dec {
+                    units: chk(r, at)?,
+                    scale: *scale,
+                },
+                None => {
+                    return Err(RtError::new(
+                        "E_INEXACT",
+                        at,
+                        "ratio conversion is not exact",
+                    ));
+                }
             }
         }
         Op::CastExact { to } => {
@@ -359,7 +471,11 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
                 }
                 (Ty::Decimal { scale, .. }, _) => {
                     let (u, s) = v.num().ok_or_else(|| cerr("not a number".into()))?;
-                    Value::Dec { units: rescale_exact(u, s, *scale).ok_or_else(|| cerr(format!("not exact at scale {scale}")))?, scale: *scale }
+                    Value::Dec {
+                        units: rescale_exact(u, s, *scale)
+                            .ok_or_else(|| cerr(format!("not exact at scale {scale}")))?,
+                        scale: *scale,
+                    }
                 }
                 _ => v.clone(),
             };
@@ -378,12 +494,23 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
         }
         Op::ParseInt => {
             let v = lifted!(arg!(0));
-            let Value::Str(s) = v else { return Err(RtError::new("E_TYPE", at, "not a string")) };
+            let Value::Str(s) = v else {
+                return Err(RtError::new("E_TYPE", at, "not a string"));
+            };
             let digits = s.strip_prefix('-').unwrap_or(&s);
-            if digits.is_empty() || digits.len() > 19 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(RtError::new("E_PARSE", at, format!("'{s}' is not an integer")));
+            if digits.is_empty() || digits.len() > 19 || !digits.bytes().all(|b| b.is_ascii_digit())
+            {
+                return Err(RtError::new(
+                    "E_PARSE",
+                    at,
+                    format!("'{s}' is not an integer"),
+                ));
             }
-            Value::Int(chk(s.parse::<i128>().map_err(|_| RtError::new("E_PARSE", at, "bad integer"))?, at)?)
+            Value::Int(chk(
+                s.parse::<i128>()
+                    .map_err(|_| RtError::new("E_PARSE", at, "bad integer"))?,
+                at,
+            )?)
         }
         Op::ToString => {
             let v = lifted!(arg!(0));
@@ -397,8 +524,13 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
         }
         Op::TsDate => {
             let v = lifted!(arg!(0));
-            let Value::Str(s) = v else { return Err(RtError::new("E_TYPE", at, "not a timestamp")) };
-            Value::Str(ts_to_utc_date(&s).ok_or_else(|| RtError::new("E_PARSE", at, "invalid timestamp"))?)
+            let Value::Str(s) = v else {
+                return Err(RtError::new("E_TYPE", at, "not a timestamp"));
+            };
+            Value::Str(
+                ts_to_utc_date(&s)
+                    .ok_or_else(|| RtError::new("E_PARSE", at, "invalid timestamp"))?,
+            )
         }
         Op::Len => {
             let v = lifted!(arg!(0));
@@ -410,16 +542,21 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
         Op::Index { index } => {
             let v = lifted!(arg!(0));
             match v {
-                Value::List(a) => a
-                    .get(*index as usize)
-                    .cloned()
-                    .ok_or_else(|| RtError::new("E_INDEX", at, format!("index {index} out of range (len {})", a.len())))?,
+                Value::List(a) => a.get(*index as usize).cloned().ok_or_else(|| {
+                    RtError::new(
+                        "E_INDEX",
+                        at,
+                        format!("index {index} out of range (len {})", a.len()),
+                    )
+                })?,
                 _ => return Err(RtError::new("E_TYPE", at, "index on non-vector")),
             }
         }
         Op::Vmap => {
             let v = lifted!(arg!(0));
-            let Value::List(a) = v else { return Err(RtError::new("E_TYPE", at, "vmap on non-vector")) };
+            let Value::List(a) = v else {
+                return Err(RtError::new("E_TYPE", at, "vmap on non-vector"));
+            };
             let mut out = Vec::with_capacity(a.len());
             for x in a {
                 env.items.push(x);
@@ -437,8 +574,16 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
 }
 
 /// Evaluate a set of outputs into a record value (fields evaluated in canonical order).
-pub fn run_outputs(outputs: &[Output], input: &Value, complement: Option<&Value>) -> Result<Value, RtError> {
-    let mut env = Env { input, complement, items: vec![] };
+pub fn run_outputs(
+    outputs: &[Output],
+    input: &Value,
+    complement: Option<&Value>,
+) -> Result<Value, RtError> {
+    let mut env = Env {
+        input,
+        complement,
+        items: vec![],
+    };
     let mut m = BTreeMap::new();
     for o in outputs {
         let v = eval(&o.node, &mut env)?;
@@ -457,27 +602,49 @@ pub fn forward_value(ir: &TransformIr, input: &Value) -> Result<Value, RtError> 
 }
 
 /// Full runtime path: JSON in -> domain guard -> transform -> target validation -> JSON out.
-pub fn forward_json(ir: &TransformIr, input: &serde_json::Value) -> Result<serde_json::Value, RtError> {
+pub fn forward_json(
+    ir: &TransformIr,
+    input: &serde_json::Value,
+) -> Result<serde_json::Value, RtError> {
     let v = from_json_typed(input, &ir.source, "")?;
     let out = forward_value(ir, &v)?;
     Ok(to_json_typed(&out, &ir.target))
 }
 
 /// Inverse transform on a target value (bijective mode) or put (lens mode, with complement values).
-pub fn backward_value(ir: &TransformIr, target: &Value, complement: Option<&Value>) -> Result<Value, RtError> {
+pub fn backward_value(
+    ir: &TransformIr,
+    target: &Value,
+    complement: Option<&Value>,
+) -> Result<Value, RtError> {
     let Some(inv) = &ir.inverse else {
-        return Err(RtError::new("E_NO_INVERSE", "/inverse", "mapping has no verified inverse"));
+        return Err(RtError::new(
+            "E_NO_INVERSE",
+            "/inverse",
+            "mapping has no verified inverse",
+        ));
     };
     let out = run_outputs(inv, target, complement)?;
-    check_value(&out, &ir.source, "").map_err(|e| RtError::new("E_INVERSE_DOMAIN", &e.at, e.message))?;
+    check_value(&out, &ir.source, "")
+        .map_err(|e| RtError::new("E_INVERSE_DOMAIN", &e.at, e.message))?;
     Ok(out)
 }
 
-pub fn backward_json(ir: &TransformIr, target: &serde_json::Value, complement: Option<&serde_json::Value>) -> Result<serde_json::Value, RtError> {
+pub fn backward_json(
+    ir: &TransformIr,
+    target: &serde_json::Value,
+    complement: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, RtError> {
     let t = from_json_typed(target, &ir.target, "")?;
     let c = match (complement, &ir.complement) {
         (Some(cj), Some(ci)) => Some(from_json_typed(cj, &ci.ty, "complement")?),
-        (None, Some(_)) => return Err(RtError::new("E_COMPLEMENT_MISSING", "/complement", "lens put requires the retained complement")),
+        (None, Some(_)) => {
+            return Err(RtError::new(
+                "E_COMPLEMENT_MISSING",
+                "/complement",
+                "lens put requires the retained complement",
+            ));
+        }
         _ => None,
     };
     let out = backward_value(ir, &t, c.as_ref())?;
@@ -506,52 +673,114 @@ pub struct ComplementSnapshot {
     pub hash: String,
 }
 
-fn snapshot_hash(ir_digest: &str, key: &serde_json::Value, version: u64, created_at: i64, values: &serde_json::Value) -> String {
+fn snapshot_hash(
+    ir_digest: &str,
+    key: &serde_json::Value,
+    version: u64,
+    created_at: i64,
+    values: &serde_json::Value,
+) -> String {
     let j = serde_json::json!({"ir": ir_digest, "key": key, "version": version, "createdAt": created_at, "values": values});
     crate::digest::sha256(crate::value::canonical_json(&j).as_bytes())
 }
 
 /// `get` with complement update plan: returns (view, snapshot). The runtime never writes a
 /// store itself; the caller's policy decides whether to persist the snapshot.
-pub fn lens_get(ir: &TransformIr, source: &serde_json::Value, version: u64, created_at: i64) -> Result<(serde_json::Value, ComplementSnapshot), RtError> {
+pub fn lens_get(
+    ir: &TransformIr,
+    source: &serde_json::Value,
+    version: u64,
+    created_at: i64,
+) -> Result<(serde_json::Value, ComplementSnapshot), RtError> {
     let ir_digest = ir.digest();
     let v = from_json_typed(source, &ir.source, "")?;
     let view = forward_value(ir, &v)?;
-    let c = complement_value(ir, &v).ok_or_else(|| RtError::new("E_NO_COMPLEMENT", "/complement", "mapping has no complement"))?;
+    let c = complement_value(ir, &v).ok_or_else(|| {
+        RtError::new(
+            "E_NO_COMPLEMENT",
+            "/complement",
+            "mapping has no complement",
+        )
+    })?;
     let key = match ir.complement.as_ref().and_then(|c| c.key.as_ref()) {
         Some(k) => v.at_path(k).to_json(),
         None => serde_json::Value::Null,
     };
     let values = to_json_typed(&c, &ir.complement.as_ref().expect("complement").ty);
     let hash = snapshot_hash(&ir_digest, &key, version, created_at, &values);
-    Ok((to_json_typed(&view, &ir.target), ComplementSnapshot { ir_digest, key, version, created_at, values, hash }))
+    Ok((
+        to_json_typed(&view, &ir.target),
+        ComplementSnapshot {
+            ir_digest,
+            key,
+            version,
+            created_at,
+            values,
+            hash,
+        },
+    ))
 }
 
 /// `put`: rebuild a source from an updated view and the retained complement. Fails closed on
 /// missing, tampered, stale (other mapping revision / version) or expired complements.
-pub fn lens_put(ir: &TransformIr, snap: Option<&ComplementSnapshot>, view: &serde_json::Value, expected_version: Option<u64>, now: Option<i64>) -> Result<serde_json::Value, RtError> {
-    let Some(s) = snap else { return Err(RtError::new("E_COMPLEMENT_MISSING", "/complement", "no complement snapshot; cannot reconstruct")) };
+pub fn lens_put(
+    ir: &TransformIr,
+    snap: Option<&ComplementSnapshot>,
+    view: &serde_json::Value,
+    expected_version: Option<u64>,
+    now: Option<i64>,
+) -> Result<serde_json::Value, RtError> {
+    let Some(s) = snap else {
+        return Err(RtError::new(
+            "E_COMPLEMENT_MISSING",
+            "/complement",
+            "no complement snapshot; cannot reconstruct",
+        ));
+    };
     if s.ir_digest != ir.digest() {
-        return Err(RtError::new("E_COMPLEMENT_STALE", "/complement", "snapshot belongs to another mapping revision"));
+        return Err(RtError::new(
+            "E_COMPLEMENT_STALE",
+            "/complement",
+            "snapshot belongs to another mapping revision",
+        ));
     }
     if snapshot_hash(&s.ir_digest, &s.key, s.version, s.created_at, &s.values) != s.hash {
-        return Err(RtError::new("E_COMPLEMENT_TAMPERED", "/complement", "snapshot integrity hash mismatch"));
+        return Err(RtError::new(
+            "E_COMPLEMENT_TAMPERED",
+            "/complement",
+            "snapshot integrity hash mismatch",
+        ));
     }
-    if let Some(ev) = expected_version {
-        if ev != s.version {
-            return Err(RtError::new("E_COMPLEMENT_STALE", "/complement", format!("snapshot version {} != expected {ev}", s.version)));
-        }
+    if let Some(ev) = expected_version
+        && ev != s.version
+    {
+        return Err(RtError::new(
+            "E_COMPLEMENT_STALE",
+            "/complement",
+            format!("snapshot version {} != expected {ev}", s.version),
+        ));
     }
-    if let (Some(ttl), Some(now)) = (ir.complement.as_ref().and_then(|c| c.ttl_seconds), now) {
-        if now - s.created_at > ttl as i64 {
-            return Err(RtError::new("E_COMPLEMENT_EXPIRED", "/complement", "snapshot exceeded its retention TTL"));
-        }
+    if let (Some(ttl), Some(now)) = (ir.complement.as_ref().and_then(|c| c.ttl_seconds), now)
+        && now - s.created_at > ttl as i64
+    {
+        return Err(RtError::new(
+            "E_COMPLEMENT_EXPIRED",
+            "/complement",
+            "snapshot exceeded its retention TTL",
+        ));
     }
     let out = backward_json(ir, view, Some(&s.values))?;
     if let Some(k) = ir.complement.as_ref().and_then(|c| c.key.as_ref()) {
-        let got = out.pointer(&format!("/{}", k.join("/"))).cloned().unwrap_or(serde_json::Value::Null);
+        let got = out
+            .pointer(&format!("/{}", k.join("/")))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
         if crate::value::canonical_json(&got) != crate::value::canonical_json(&s.key) {
-            return Err(RtError::new("E_COMPLEMENT_STALE", "/complement", "snapshot is bound to a different entity key"));
+            return Err(RtError::new(
+                "E_COMPLEMENT_STALE",
+                "/complement",
+                "snapshot is bound to a different entity key",
+            ));
         }
     }
     Ok(out)
@@ -562,14 +791,29 @@ mod tests {
     use super::*;
     #[test]
     fn utc_dates() {
-        assert_eq!(ts_to_utc_date("2024-03-10T23:30:00-02:00").as_deref(), Some("2024-03-11"));
-        assert_eq!(ts_to_utc_date("2024-03-11T01:30:00+03:00").as_deref(), Some("2024-03-10"));
-        assert_eq!(ts_to_utc_date("2000-02-29T00:00:00Z").as_deref(), Some("2000-02-29"));
+        assert_eq!(
+            ts_to_utc_date("2024-03-10T23:30:00-02:00").as_deref(),
+            Some("2024-03-11")
+        );
+        assert_eq!(
+            ts_to_utc_date("2024-03-11T01:30:00+03:00").as_deref(),
+            Some("2024-03-10")
+        );
+        assert_eq!(
+            ts_to_utc_date("2000-02-29T00:00:00Z").as_deref(),
+            Some("2000-02-29")
+        );
         assert_eq!(ts_to_utc_date("bad"), None);
     }
     #[test]
     fn equality_is_numeric() {
-        assert!(val_eq(&Value::Int(1), &Value::Dec { units: 100, scale: 2 }));
+        assert!(val_eq(
+            &Value::Int(1),
+            &Value::Dec {
+                units: 100,
+                scale: 2
+            }
+        ));
         assert!(!val_eq(&Value::Missing, &Value::Null));
         assert!(!val_eq(&Value::Str("007".into()), &Value::Str("7".into())));
     }

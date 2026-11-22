@@ -94,18 +94,30 @@ pub struct ImportOptions {
 
 impl ImportOptions {
     pub fn new() -> Self {
-        ImportOptions { limits: Limits::for_schema_documents(), ..Default::default() }
+        ImportOptions {
+            limits: Limits::for_schema_documents(),
+            ..Default::default()
+        }
     }
 }
 
 /// Import a schema document. Returns the schema IR (with warnings inside `diagnostics`)
 /// or the blocking diagnostics.
-pub fn import(name: &str, text: &str, format: Format, opts: &ImportOptions) -> Result<SchemaIr, Vec<Diagnostic>> {
+pub fn import(
+    name: &str,
+    text: &str,
+    format: Format,
+    opts: &ImportOptions,
+) -> Result<SchemaIr, Vec<Diagnostic>> {
     if text.len() > opts.limits.max_bytes {
         return Err(vec![Diagnostic::error(
             "LIMIT_BYTES",
             "",
-            format!("schema is {} bytes; limit is {}", text.len(), opts.limits.max_bytes),
+            format!(
+                "schema is {} bytes; limit is {}",
+                text.len(),
+                opts.limits.max_bytes
+            ),
         )]);
     }
     let digest = contractlens_core::digest::sha256(text.as_bytes());
@@ -118,9 +130,14 @@ pub fn import(name: &str, text: &str, format: Format, opts: &ImportOptions) -> R
         Format::Csv => csv::import(name, text, &digest, opts),
         Format::SchemaIr => {
             let p = contractlens_core::srcmap::parse(text, &opts.limits).map_err(|d| vec![d])?;
-            let s: SchemaIr = serde_json::from_value(p.value).map_err(|e| vec![Diagnostic::error("SCHEMA_IR_SHAPE", "", e.to_string())])?;
+            let s: SchemaIr = serde_json::from_value(p.value)
+                .map_err(|e| vec![Diagnostic::error("SCHEMA_IR_SHAPE", "", e.to_string())])?;
             if s.kind != contractlens_core::SCHEMA_IR_VERSION {
-                return Err(vec![Diagnostic::error("SCHEMA_IR_VERSION", "/kind", format!("unsupported schema IR kind '{}'", s.kind))]);
+                return Err(vec![Diagnostic::error(
+                    "SCHEMA_IR_VERSION",
+                    "/kind",
+                    format!("unsupported schema IR kind '{}'", s.kind),
+                )]);
             }
             Ok(s)
         }
@@ -136,13 +153,24 @@ pub(crate) fn finish(mut s: SchemaIr) -> SchemaIr {
     for n in &names {
         if let Ok(t) = s.resolve_entity(Some(n)) {
             for (p, reason) in t.opaque_parts() {
-                if reason.starts_with("recursive") || reason.starts_with("unresolved") || reason.starts_with("reference depth") {
-                    diags.push(Diagnostic::warning("SCHEMA_REF", format!("{n}/{p}"), reason));
+                if reason.starts_with("recursive")
+                    || reason.starts_with("unresolved")
+                    || reason.starts_with("reference depth")
+                {
+                    diags.push(Diagnostic::warning(
+                        "SCHEMA_REF",
+                        format!("{n}/{p}"),
+                        reason,
+                    ));
                 }
             }
         }
         if let Some(Ty::Opaque { reason }) = s.entities.get(n) {
-            diags.push(Diagnostic::warning("SCHEMA_OPAQUE_ENTITY", n.clone(), reason.clone()));
+            diags.push(Diagnostic::warning(
+                "SCHEMA_OPAQUE_ENTITY",
+                n.clone(),
+                reason.clone(),
+            ));
         }
     }
     s.diagnostics.extend(diags);

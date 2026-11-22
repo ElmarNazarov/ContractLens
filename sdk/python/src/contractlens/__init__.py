@@ -15,7 +15,8 @@ from __future__ import annotations
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Iterator, Literal
+from typing import Any, Literal
+from collections.abc import Iterator
 
 import httpx
 
@@ -36,18 +37,38 @@ class ContractLensError(Exception):
 
 
 class InvalidInput(ContractLensError): ...
+
+
 class Unauthenticated(ContractLensError): ...
+
+
 class NotFound(ContractLensError): ...
+
+
 class PolicyDenied(ContractLensError): ...
+
+
 class Conflict(ContractLensError): ...
+
+
 class ApprovalRequired(ContractLensError): ...
+
+
 class ResourceLimit(ContractLensError): ...
+
+
 class InternalError(ContractLensError): ...
 
 
 ERRORS: dict[str, type[ContractLensError]] = {
-    "INVALID_INPUT": InvalidInput, "UNAUTHENTICATED": Unauthenticated, "NOT_FOUND": NotFound, "POLICY_DENIED": PolicyDenied,
-    "CONFLICT": Conflict, "APPROVAL_REQUIRED": ApprovalRequired, "RESOURCE_LIMIT": ResourceLimit, "INTERNAL_ERROR": InternalError,
+    "INVALID_INPUT": InvalidInput,
+    "UNAUTHENTICATED": Unauthenticated,
+    "NOT_FOUND": NotFound,
+    "POLICY_DENIED": PolicyDenied,
+    "CONFLICT": Conflict,
+    "APPROVAL_REQUIRED": ApprovalRequired,
+    "RESOURCE_LIMIT": ResourceLimit,
+    "INTERNAL_ERROR": InternalError,
 }
 
 
@@ -81,14 +102,22 @@ class JobResult:
 
 def _job(j: dict[str, Any]) -> JobResult:
     r = j.get("result") or {}
-    obs = [Obligation(o["id"], o["status"], o.get("detail"), (o.get("empirical") or {}).get("status"), o.get("witness"))
-           for o in (r.get("report") or {}).get("results", [])]
+    obs = [
+        Obligation(o["id"], o["status"], o.get("detail"), (o.get("empirical") or {}).get("status"), o.get("witness"))
+        for o in (r.get("report") or {}).get("results", [])
+    ]
     return JobResult(j["id"], j["kind"], j["state"], r.get("verdict"), r.get("summary"), obs, j)
 
 
 class Client:
-    def __init__(self, base_url: str = "http://127.0.0.1:8080", token: str | None = None, *, timeout: float = 60,
-                 transport: httpx.BaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8080",
+        token: str | None = None,
+        *,
+        timeout: float = 60,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
         headers = {"user-agent": f"contractlens-python/{__version__}"}
         if token:
             headers["authorization"] = f"Bearer {token}"
@@ -158,17 +187,25 @@ class Client:
     def obligations(self, version_id: str) -> dict[str, Any]:
         return dict(self.request("GET", f"/v1/mapping-versions/{version_id}/obligations"))
 
-    def verify(self, version_id: str, *, samples: int | None = None, profile: dict[str, Any] | None = None, idempotency_key: str | None = None) -> dict[str, Any]:
+    def verify(
+        self, version_id: str, *, samples: int | None = None, profile: dict[str, Any] | None = None, idempotency_key: str | None = None
+    ) -> dict[str, Any]:
         body: dict[str, Any] = {}
         if samples is not None:
             body["samples"] = samples
         if profile is not None:
             body["profile"] = profile
-        return dict(self.request("POST", f"/v1/mapping-versions/{version_id}/verification-jobs", body, idempotency_key=idempotency_key or str(uuid.uuid4())))
+        return dict(
+            self.request(
+                "POST", f"/v1/mapping-versions/{version_id}/verification-jobs", body, idempotency_key=idempotency_key or str(uuid.uuid4())
+            )
+        )
 
     def compile(self, version_id: str, targets: list[str] | None = None, *, idempotency_key: str | None = None) -> dict[str, Any]:
         body = {"targets": targets or ["wasm", "python", "typescript"]}
-        return dict(self.request("POST", f"/v1/mapping-versions/{version_id}/compile", body, idempotency_key=idempotency_key or str(uuid.uuid4())))
+        return dict(
+            self.request("POST", f"/v1/mapping-versions/{version_id}/compile", body, idempotency_key=idempotency_key or str(uuid.uuid4()))
+        )
 
     def test(self, version_id: str, fixtures: list[dict[str, Any]], samples: int = 300) -> dict[str, Any]:
         return dict(self.request("POST", f"/v1/mapping-versions/{version_id}/test", {"fixtures": fixtures, "samples": samples}))
@@ -204,7 +241,11 @@ class Client:
         return dict(self.request("POST", f"/v1/projects/{project_id}/compositions", {"name": name, "stages": stages}))
 
     def drift(self, project_id: str, from_revision_id: str, to_revision_id: str) -> dict[str, Any]:
-        return dict(self.request("POST", f"/v1/projects/{project_id}/drift-checks", {"fromRevisionId": from_revision_id, "toRevisionId": to_revision_id}))
+        return dict(
+            self.request(
+                "POST", f"/v1/projects/{project_id}/drift-checks", {"fromRevisionId": from_revision_id, "toRevisionId": to_revision_id}
+            )
+        )
 
     def bundle(self, version_id: str) -> dict[str, Any]:
         return dict(self.request("POST", f"/v1/mapping-versions/{version_id}/bundle"))

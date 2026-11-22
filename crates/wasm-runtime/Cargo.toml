@@ -9,6 +9,9 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[lints]
+workspace = true
+
 [dependencies]
 contractlens-core = { path = "../core", default-features = false }
 serde_json = { version = "1", features = ["arbitrary_precision"] }

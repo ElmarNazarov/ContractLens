@@ -1,0 +1,7 @@
+line-length = 140
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "B", "UP"]
+# Line length is enforced by `ruff format`; executable bits come from Windows checkouts.
+ignore = ["E501", "EXE002"]

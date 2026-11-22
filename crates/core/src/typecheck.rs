@@ -4,7 +4,7 @@
 //! (range narrowing, absent operands) are reported as warnings and become proof
 //! obligations (totality / target validity) instead of being silently accepted.
 use crate::decimal::{fmt_decimal, parse_decimal, rescale_exact};
-use crate::diag::{has_errors, Diagnostic};
+use crate::diag::{Diagnostic, has_errors};
 use crate::dsl::{ComplementMode, DomainRule, Expr, MappingSpec, Mode};
 use crate::ir::{ComplementIr, Node, Op, Output, PreserveIr, TransformIr};
 use crate::schema::{Field, SchemaIr, Ty};
@@ -12,7 +12,13 @@ use crate::value::path_of;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn dec_ty(scale: u32) -> Ty {
-    Ty::Decimal { precision: 18, scale, min: None, max: None, max_fraction_digits: None }
+    Ty::Decimal {
+        precision: 18,
+        scale,
+        min: None,
+        max: None,
+        max_fraction_digits: None,
+    }
 }
 
 pub struct Checker<'a> {
@@ -23,7 +29,14 @@ pub struct Checker<'a> {
 }
 
 fn n(op: Op, ty: Ty, mm: bool, mn: bool, at: &str, args: Vec<Node>) -> Node {
-    Node { op, ty, may_missing: mm, may_null: mn, at: at.to_string(), args }
+    Node {
+        op,
+        ty,
+        may_missing: mm,
+        may_null: mn,
+        at: at.to_string(),
+        args,
+    }
 }
 
 /// Least common type of two branch types.
@@ -37,12 +50,18 @@ pub fn unify(a: &Ty, b: &Ty) -> Option<Ty> {
         (Decimal { scale: s1, .. }, Decimal { scale: s2, .. }) => dec_ty((*s1).max(*s2)),
         (Enum { values: v1 }, Enum { values: v2 }) => {
             let s: BTreeSet<std::string::String> = v1.iter().chain(v2.iter()).cloned().collect();
-            Enum { values: s.into_iter().collect() }
+            Enum {
+                values: s.into_iter().collect(),
+            }
         }
         (Timestamp, Timestamp) => Timestamp,
         (Date, Date) => Date,
         (Identifier { namespace: n1, .. }, Identifier { namespace: n2, .. }) if n1 == n2 => {
-            Identifier { namespace: n1.clone(), max_len: None, pattern: None }
+            Identifier {
+                namespace: n1.clone(),
+                max_len: None,
+                pattern: None,
+            }
         }
         (x, y) if x.is_stringy() && y.is_stringy() => Ty::string(),
         (Record { fields: f1, .. }, Record { fields: f2, .. }) => {
@@ -54,11 +73,32 @@ pub fn unify(a: &Ty, b: &Ty) -> Option<Ty> {
                 if x.name != y.name {
                     return None;
                 }
-                fs.push(Field::new(&x.name, unify(&x.ty, &y.ty)?, x.required && y.required, x.nullable || y.nullable));
+                fs.push(Field::new(
+                    &x.name,
+                    unify(&x.ty, &y.ty)?,
+                    x.required && y.required,
+                    x.nullable || y.nullable,
+                ));
             }
-            Record { fields: fs, closed: true }
+            Record {
+                fields: fs,
+                closed: true,
+            }
         }
-        (Vector { item: i1, min_len: a1, max_len: b1, .. }, Vector { item: i2, min_len: a2, max_len: b2, .. }) => Vector {
+        (
+            Vector {
+                item: i1,
+                min_len: a1,
+                max_len: b1,
+                ..
+            },
+            Vector {
+                item: i2,
+                min_len: a2,
+                max_len: b2,
+                ..
+            },
+        ) => Vector {
             item: Box::new(unify(i1, i2)?),
             min_len: (*a1).min(*a2),
             max_len: match (b1, b2) {
@@ -112,11 +152,10 @@ pub fn assignable(src: &Ty, tgt: &Ty) -> Result<(), String> {
                     }
                 }
             }
-            if *closed {
-                if let Some(x) = sf.iter().find(|x| !tf.iter().any(|f| f.name == x.name)) {
+            if *closed
+                && let Some(x) = sf.iter().find(|x| !tf.iter().any(|f| f.name == x.name)) {
                     return Err(format!("field '{}' not accepted by closed target record", x.name));
                 }
-            }
             Ok(())
         }
         (Vector { item: a, .. }, Vector { item: b, .. }) => assignable(a, b),
@@ -126,7 +165,12 @@ pub fn assignable(src: &Ty, tgt: &Ty) -> Result<(), String> {
 
 impl<'a> Checker<'a> {
     pub fn new(input: &'a Ty, complement: Option<&'a Ty>) -> Self {
-        Checker { input, complement, items: vec![], diags: vec![] }
+        Checker {
+            input,
+            complement,
+            items: vec![],
+            diags: vec![],
+        }
     }
     fn err(&mut self, code: &str, at: &str, msg: impl Into<String>) -> Option<Node> {
         self.diags.push(Diagnostic::error(code, at, msg));
@@ -141,7 +185,11 @@ impl<'a> Checker<'a> {
         let (mut mm, mut mn) = (false, false);
         for p in path {
             let Ty::Record { fields, .. } = &cur else {
-                self.err("TYPE_NOT_RECORD", at, format!("cannot select '{p}' from {}", cur.kind_name()));
+                self.err(
+                    "TYPE_NOT_RECORD",
+                    at,
+                    format!("cannot select '{p}' from {}", cur.kind_name()),
+                );
                 return None;
             };
             match fields.iter().find(|f| &f.name == p) {
@@ -151,7 +199,11 @@ impl<'a> Checker<'a> {
                     cur = f.ty.clone();
                 }
                 None => {
-                    self.err("TYPE_UNKNOWN_FIELD", at, format!("unknown field '{}'", path.join(".")));
+                    self.err(
+                        "TYPE_UNKNOWN_FIELD",
+                        at,
+                        format!("unknown field '{}'", path.join(".")),
+                    );
                     return None;
                 }
             }
@@ -185,14 +237,20 @@ impl<'a> Checker<'a> {
                 let root = self.input.clone();
                 let (t, mm, mn) = self.walk_path(&root, &p, at)?;
                 if let Ty::Opaque { reason } = &t {
-                    let m = format!("field has an unsupported type and cannot be used in a mapping: {reason}");
+                    let m = format!(
+                        "field has an unsupported type and cannot be used in a mapping: {reason}"
+                    );
                     return self.err("TYPE_OPAQUE", at, m);
                 }
                 Some(n(Op::Field { path: p }, t, mm, mn, at, vec![]))
             }
             E::Complement { path } => {
                 let Some(c) = self.complement else {
-                    return self.err("DSL_COMPLEMENT_CONTEXT", at, "complement(...) is only valid in a lens inverse");
+                    return self.err(
+                        "DSL_COMPLEMENT_CONTEXT",
+                        at,
+                        "complement(...) is only valid in a lens inverse",
+                    );
                 };
                 let c = c.clone();
                 let p = path_of(path);
@@ -200,8 +258,21 @@ impl<'a> Checker<'a> {
                 Some(n(Op::Complement { path: p }, t, mm, mn, at, vec![]))
             }
             E::Item => match self.items.last() {
-                Some(t) => Some(n(Op::Item { depth: (self.items.len() - 1) as u32 }, t.clone(), false, false, at, vec![])),
-                None => self.err("DSL_ITEM_CONTEXT", at, "item is only valid inside vmap body"),
+                Some(t) => Some(n(
+                    Op::Item {
+                        depth: (self.items.len() - 1) as u32,
+                    },
+                    t.clone(),
+                    false,
+                    false,
+                    at,
+                    vec![],
+                )),
+                None => self.err(
+                    "DSL_ITEM_CONTEXT",
+                    at,
+                    "item is only valid inside vmap body",
+                ),
             },
             E::Get { path, .. } => {
                 let v = sub(self, 0)?;
@@ -220,8 +291,13 @@ impl<'a> Checker<'a> {
                     args.push(c);
                 }
                 Some(n(
-                    Op::Record { names: fields.keys().cloned().collect() },
-                    Ty::Record { fields: fs, closed: true },
+                    Op::Record {
+                        names: fields.keys().cloned().collect(),
+                    },
+                    Ty::Record {
+                        fields: fs,
+                        closed: true,
+                    },
                     false,
                     false,
                     at,
@@ -234,19 +310,34 @@ impl<'a> Checker<'a> {
                 for i in 0..items.len() {
                     let c = sub(self, i)?;
                     if c.may_missing || c.may_null {
-                        self.warn("TYPE_OPERAND_MAY_BE_ABSENT", at, "vector items may not be missing/null; evaluation fails otherwise");
+                        self.warn(
+                            "TYPE_OPERAND_MAY_BE_ABSENT",
+                            at,
+                            "vector items may not be missing/null; evaluation fails otherwise",
+                        );
                     }
                     t = Some(match t {
                         None => c.ty.clone(),
                         Some(p) => match unify(&p, &c.ty) {
                             Some(u) => u,
-                            None => return self.err("TYPE_MISMATCH", at, "vector items have incompatible types"),
+                            None => {
+                                return self.err(
+                                    "TYPE_MISMATCH",
+                                    at,
+                                    "vector items have incompatible types",
+                                );
+                            }
                         },
                     });
                     args.push(c);
                 }
                 let k = items.len() as u32;
-                let ty = Ty::Vector { item: Box::new(t.unwrap_or(Ty::Null)), min_len: k, max_len: Some(k), unique: false };
+                let ty = Ty::Vector {
+                    item: Box::new(t.unwrap_or(Ty::Null)),
+                    min_len: k,
+                    max_len: Some(k),
+                    unique: false,
+                };
                 Some(n(Op::Vector, ty, false, false, at, args))
             }
             E::MapEnum { cases, default, .. } => {
@@ -258,11 +349,14 @@ impl<'a> Checker<'a> {
                                 return self.err(
                                     "DSL_ENUM_CASE_UNKNOWN",
                                     at,
-                                    format!("case '{k}' is not a value of the source enum {values:?}"),
+                                    format!(
+                                        "case '{k}' is not a value of the source enum {values:?}"
+                                    ),
                                 );
                             }
                         }
-                        let uncovered: Vec<&String> = values.iter().filter(|x| !cases.contains_key(*x)).collect();
+                        let uncovered: Vec<&String> =
+                            values.iter().filter(|x| !cases.contains_key(*x)).collect();
                         if !uncovered.is_empty() && default.is_none() {
                             return self.err(
                                 "TYPE_NON_EXHAUSTIVE",
@@ -271,17 +365,29 @@ impl<'a> Checker<'a> {
                             );
                         }
                         if uncovered.is_empty() && default.is_some() {
-                            self.warn("DSL_UNREACHABLE_DEFAULT", at, "default is unreachable: all values are covered");
+                            self.warn(
+                                "DSL_UNREACHABLE_DEFAULT",
+                                at,
+                                "default is unreachable: all values are covered",
+                            );
                         }
                     }
                     t if t.is_stringy() => {
                         if default.is_none() {
-                            return self.err("TYPE_NON_EXHAUSTIVE", at, "map_enum over a free string requires a default");
+                            return self.err(
+                                "TYPE_NON_EXHAUSTIVE",
+                                at,
+                                "map_enum over a free string requires a default",
+                            );
                         }
                     }
                     t => {
                         let k = t.kind_name();
-                        return self.err("TYPE_MISMATCH", at, format!("map_enum expects an enum, got {k}"));
+                        return self.err(
+                            "TYPE_MISMATCH",
+                            at,
+                            format!("map_enum expects an enum, got {k}"),
+                        );
                     }
                 }
                 let mut outs: BTreeSet<String> = cases.values().cloned().collect();
@@ -294,7 +400,9 @@ impl<'a> Checker<'a> {
                         cases: cases.iter().map(|(a, b)| (a.clone(), b.clone())).collect(),
                         default: default.clone(),
                     },
-                    Ty::Enum { values: outs.into_iter().collect() },
+                    Ty::Enum {
+                        values: outs.into_iter().collect(),
+                    },
                     mm,
                     mn,
                     at,
@@ -310,7 +418,11 @@ impl<'a> Checker<'a> {
                 }
                 self.absent_warn(&c, "if", at);
                 let Some(u) = unify(&t.ty, &o.ty) else {
-                    let m = format!("branches have incompatible types {} and {}", t.ty.kind_name(), o.ty.kind_name());
+                    let m = format!(
+                        "branches have incompatible types {} and {}",
+                        t.ty.kind_name(),
+                        o.ty.kind_name()
+                    );
                     return self.err("TYPE_MISMATCH", at, m);
                 };
                 let mm = t.may_missing || o.may_missing;
@@ -326,10 +438,18 @@ impl<'a> Checker<'a> {
                     || a.ty == Ty::Null
                     || b.ty == Ty::Null;
                 if !ok {
-                    let m = format!("cannot compare {} with {}", a.ty.kind_name(), b.ty.kind_name());
+                    let m = format!(
+                        "cannot compare {} with {}",
+                        a.ty.kind_name(),
+                        b.ty.kind_name()
+                    );
                     return self.err("TYPE_MISMATCH", at, m);
                 }
-                let op = if matches!(e, E::Eq { .. }) { Op::Eq } else { Op::Ne };
+                let op = if matches!(e, E::Eq { .. }) {
+                    Op::Eq
+                } else {
+                    Op::Ne
+                };
                 Some(n(op, Ty::Bool, false, false, at, vec![a, b]))
             }
             E::Lt { .. } | E::Le { .. } | E::Gt { .. } | E::Ge { .. } => {
@@ -361,7 +481,11 @@ impl<'a> Checker<'a> {
                 if v.is_empty() {
                     return self.err("DSL_ARITY", at, "and/or need at least one argument");
                 }
-                let op = if matches!(e, E::And { .. }) { Op::And } else { Op::Or };
+                let op = if matches!(e, E::And { .. }) {
+                    Op::And
+                } else {
+                    Op::Or
+                };
                 Some(n(op, Ty::Bool, false, false, at, v))
             }
             E::Not { .. } => {
@@ -381,7 +505,11 @@ impl<'a> Checker<'a> {
                 };
                 Some(n(op, Ty::Bool, false, false, at, vec![c]))
             }
-            E::Coalesce { on_missing, on_null, .. } => {
+            E::Coalesce {
+                on_missing,
+                on_null,
+                ..
+            } => {
                 let v = sub(self, 0)?;
                 let mut args = vec![v.clone()];
                 let mut ty = v.ty.clone();
@@ -394,7 +522,13 @@ impl<'a> Checker<'a> {
                         idx += 1;
                         ty = match unify(&ty, &c.ty) {
                             Some(u) => u,
-                            None => return self.err("TYPE_MISMATCH", at, "coalesce alternatives have incompatible types"),
+                            None => {
+                                return self.err(
+                                    "TYPE_MISMATCH",
+                                    at,
+                                    "coalesce alternatives have incompatible types",
+                                );
+                            }
                         };
                         mm |= c.may_missing;
                         mn |= c.may_null;
@@ -402,9 +536,16 @@ impl<'a> Checker<'a> {
                     }
                 }
                 if !v.may_missing && !v.may_null {
-                    self.warn("DSL_REDUNDANT", at, "coalesce on a value that is never missing or null");
+                    self.warn(
+                        "DSL_REDUNDANT",
+                        at,
+                        "coalesce on a value that is never missing or null",
+                    );
                 }
-                let op = Op::Coalesce { has_missing: on_missing.is_some(), has_null: on_null.is_some() };
+                let op = Op::Coalesce {
+                    has_missing: on_missing.is_some(),
+                    has_null: on_null.is_some(),
+                };
                 Some(n(op, ty, mm, mn, at, args))
             }
             E::Add { .. } | E::Sub { .. } | E::Mul { .. } => {
@@ -432,7 +573,11 @@ impl<'a> Checker<'a> {
                 if !a.ty.is_numeric() {
                     return self.err("TYPE_MISMATCH", at, "neg requires a number");
                 }
-                let t = if matches!(a.ty, Ty::Int { .. }) { Ty::int() } else { dec_ty(a.ty.scale().unwrap_or(0)) };
+                let t = if matches!(a.ty, Ty::Int { .. }) {
+                    Ty::int()
+                } else {
+                    dec_ty(a.ty.scale().unwrap_or(0))
+                };
                 let (mm, mn) = (a.may_missing, a.may_null);
                 Some(n(Op::Neg, t, mm, mn, at, vec![a]))
             }
@@ -445,23 +590,52 @@ impl<'a> Checker<'a> {
                     return self.err("TYPE_SCALE", at, "scale exceeds 18");
                 }
                 if !a.ty.is_numeric() {
-                    let m = format!("{} requires a number, got {}", e.op_name(), a.ty.kind_name());
+                    let m = format!(
+                        "{} requires a number, got {}",
+                        e.op_name(),
+                        a.ty.kind_name()
+                    );
                     return self.err("TYPE_MISMATCH", at, m);
                 }
                 let (op, t) = match e {
-                    E::ExactMinorUnits { scale, .. } => (Op::ExactMinorUnits { scale: *scale }, Ty::int()),
+                    E::ExactMinorUnits { scale, .. } => {
+                        (Op::ExactMinorUnits { scale: *scale }, Ty::int())
+                    }
                     E::FromMinorUnits { scale, .. } => {
                         if !matches!(a.ty, Ty::Int { .. }) {
-                            return self.err("TYPE_MISMATCH", at, "from_minor_units requires an integer");
+                            return self.err(
+                                "TYPE_MISMATCH",
+                                at,
+                                "from_minor_units requires an integer",
+                            );
                         }
                         (Op::FromMinorUnits { scale: *scale }, dec_ty(*scale))
                     }
-                    E::Rescale { scale, rounding, .. } => (Op::Rescale { scale: *scale, rounding: *rounding }, dec_ty(*scale)),
-                    E::ScaleRatio { numer, denom, scale, rounding, .. } => {
+                    E::Rescale {
+                        scale, rounding, ..
+                    } => (
+                        Op::Rescale {
+                            scale: *scale,
+                            rounding: *rounding,
+                        },
+                        dec_ty(*scale),
+                    ),
+                    E::ScaleRatio {
+                        numer,
+                        denom,
+                        scale,
+                        rounding,
+                        ..
+                    } => {
                         if *denom <= 0 {
                             return self.err("DSL_RATIO", at, "denom must be a positive integer");
                         }
-                        let op = Op::ScaleRatio { numer: *numer, denom: *denom, scale: *scale, rounding: *rounding };
+                        let op = Op::ScaleRatio {
+                            numer: *numer,
+                            denom: *denom,
+                            scale: *scale,
+                            rounding: *rounding,
+                        };
                         (op, dec_ty(*scale))
                     }
                     _ => unreachable!(),
@@ -473,7 +647,11 @@ impl<'a> Checker<'a> {
                 let a = sub(self, 0)?;
                 let ok = match to {
                     Ty::Int { .. } | Ty::Decimal { .. } => a.ty.is_numeric(),
-                    Ty::Enum { .. } | Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp | Ty::Date => a.ty.is_stringy(),
+                    Ty::Enum { .. }
+                    | Ty::String { .. }
+                    | Ty::Identifier { .. }
+                    | Ty::Timestamp
+                    | Ty::Date => a.ty.is_stringy(),
                     Ty::Bool => a.ty == Ty::Bool,
                     _ => false,
                 };
@@ -482,7 +660,14 @@ impl<'a> Checker<'a> {
                     return self.err("TYPE_MISMATCH", at, m);
                 }
                 let (mm, mn) = (a.may_missing, a.may_null);
-                Some(n(Op::CastExact { to: to.clone() }, to.clone(), mm, mn, at, vec![a]))
+                Some(n(
+                    Op::CastExact { to: to.clone() },
+                    to.clone(),
+                    mm,
+                    mn,
+                    at,
+                    vec![a],
+                ))
             }
             E::Concat { parts } => {
                 let mut v = vec![];
@@ -496,7 +681,11 @@ impl<'a> Checker<'a> {
                 }
                 Some(n(Op::Concat, Ty::string(), false, false, at, v))
             }
-            E::ParseInt { .. } | E::ToString { .. } | E::TsDate { .. } | E::Len { .. } | E::Index { .. } => {
+            E::ParseInt { .. }
+            | E::ToString { .. }
+            | E::TsDate { .. }
+            | E::Len { .. }
+            | E::Index { .. } => {
                 let a = sub(self, 0)?;
                 let (op, t) = match e {
                     E::ParseInt { .. } => {
@@ -512,16 +701,23 @@ impl<'a> Checker<'a> {
                         (Op::ToString, Ty::string())
                     }
                     E::TsDate { .. } => {
-                        let ok = a.ty == Ty::Timestamp || matches!(&a.ty, Ty::String { format: Some(f), .. } if f == "date-time");
+                        let ok = a.ty == Ty::Timestamp
+                            || matches!(&a.ty, Ty::String { format: Some(f), .. } if f == "date-time");
                         if !ok {
                             return self.err("TYPE_MISMATCH", at, "ts_date requires a timestamp");
                         }
                         (Op::TsDate, Ty::Date)
                     }
                     E::Len { .. } => match &a.ty {
-                        Ty::Vector { min_len, max_len, .. } => {
-                            (Op::Len, Ty::Int { min: Some(*min_len as i64), max: max_len.map(|x| x as i64) })
-                        }
+                        Ty::Vector {
+                            min_len, max_len, ..
+                        } => (
+                            Op::Len,
+                            Ty::Int {
+                                min: Some(*min_len as i64),
+                                max: max_len.map(|x| x as i64),
+                            },
+                        ),
                         _ => return self.err("TYPE_MISMATCH", at, "len requires a vector"),
                     },
                     E::Index { index, .. } => match &a.ty {
@@ -535,7 +731,13 @@ impl<'a> Checker<'a> {
             }
             E::Vmap { .. } => {
                 let v = sub(self, 0)?;
-                let Ty::Vector { item, min_len, max_len, .. } = v.ty.clone() else {
+                let Ty::Vector {
+                    item,
+                    min_len,
+                    max_len,
+                    ..
+                } = v.ty.clone()
+                else {
                     return self.err("TYPE_MISMATCH", at, "vmap requires a vector");
                 };
                 self.items.push(*item);
@@ -543,16 +745,30 @@ impl<'a> Checker<'a> {
                 self.items.pop();
                 let b = b?;
                 if b.may_missing || b.may_null {
-                    self.warn("TYPE_OPERAND_MAY_BE_ABSENT", at, "vmap body may produce missing/null; evaluation fails then");
+                    self.warn(
+                        "TYPE_OPERAND_MAY_BE_ABSENT",
+                        at,
+                        "vmap body may produce missing/null; evaluation fails then",
+                    );
                 }
-                let t = Ty::Vector { item: Box::new(b.ty.clone()), min_len, max_len, unique: false };
+                let t = Ty::Vector {
+                    item: Box::new(b.ty.clone()),
+                    min_len,
+                    max_len,
+                    unique: false,
+                };
                 let (mm, mn) = (v.may_missing, v.may_null);
                 Some(n(Op::Vmap, t, mm, mn, at, vec![v, b]))
             }
         }
     }
 
-    fn check_lit(&mut self, value: &serde_json::Value, hint: Option<&str>, at: &str) -> Option<Node> {
+    fn check_lit(
+        &mut self,
+        value: &serde_json::Value,
+        hint: Option<&str>,
+        at: &str,
+    ) -> Option<Node> {
         use serde_json::Value as J;
         let t = match (value, hint) {
             (J::Null, _) => Ty::Null,
@@ -567,16 +783,25 @@ impl<'a> Checker<'a> {
                     return self.err("TYPE_LITERAL", at, "literal outside 64-bit range");
                 }
                 if h.is_some() && !matches!(h, Some("decimal" | "int")) {
-                    return self.err("TYPE_LITERAL", at, "number literal type must be int or decimal");
+                    return self.err(
+                        "TYPE_LITERAL",
+                        at,
+                        "number literal type must be int or decimal",
+                    );
                 }
                 let is_dec = h == Some("decimal") || txt.contains(['.', 'e', 'E']);
                 if is_dec {
                     dec_ty(s)
                 } else {
-                    Ty::Int { min: Some(u as i64), max: Some(u as i64) }
+                    Ty::Int {
+                        min: Some(u as i64),
+                        max: Some(u as i64),
+                    }
                 }
             }
-            (J::String(s), None | Some("enum") | Some("string")) => Ty::Enum { values: vec![s.clone()] },
+            (J::String(s), None | Some("enum") | Some("string")) => Ty::Enum {
+                values: vec![s.clone()],
+            },
             (J::String(s), Some("date")) => {
                 if crate::schema::parse_date(s).is_none() {
                     return self.err("TYPE_LITERAL", at, "invalid date literal");
@@ -594,7 +819,11 @@ impl<'a> Checker<'a> {
                 Err(m) => return self.err("TYPE_LITERAL", at, m),
             },
             _ => {
-                return self.err("TYPE_LITERAL", at, "unsupported literal (use record/vector ops for composite values)");
+                return self.err(
+                    "TYPE_LITERAL",
+                    at,
+                    "unsupported literal (use record/vector ops for composite values)",
+                );
             }
         };
         let v = match (&t, value) {
@@ -606,9 +835,18 @@ impl<'a> Checker<'a> {
     }
 
     /// Check a set of top-level outputs against a target record type.
-    pub fn check_outputs(&mut self, outs: &BTreeMap<String, Expr>, target: &Ty, base: &str) -> Vec<Output> {
+    pub fn check_outputs(
+        &mut self,
+        outs: &BTreeMap<String, Expr>,
+        target: &Ty,
+        base: &str,
+    ) -> Vec<Output> {
         let Ty::Record { fields, .. } = target else {
-            self.diags.push(Diagnostic::error("TYPE_TARGET", base, "target entity must be a record"));
+            self.diags.push(Diagnostic::error(
+                "TYPE_TARGET",
+                base,
+                "target entity must be a record",
+            ));
             return vec![];
         };
         let mut res = vec![];
@@ -622,22 +860,40 @@ impl<'a> Checker<'a> {
                 ));
                 continue;
             };
-            let Some(node) = self.check(e, &at) else { continue };
+            let Some(node) = self.check(e, &at) else {
+                continue;
+            };
             if let Err(m) = assignable(&node.ty, &f.ty) {
-                self.diags.push(Diagnostic::error("TYPE_INCOMPATIBLE", &at, m));
+                self.diags
+                    .push(Diagnostic::error("TYPE_INCOMPATIBLE", &at, m));
                 continue;
             }
             if node.ty == Ty::Null && !f.nullable {
-                self.diags.push(Diagnostic::error("TYPE_INCOMPATIBLE", &at, "null assigned to non-nullable field"));
+                self.diags.push(Diagnostic::error(
+                    "TYPE_INCOMPATIBLE",
+                    &at,
+                    "null assigned to non-nullable field",
+                ));
                 continue;
             }
             if node.may_missing && f.required {
-                self.warn("TYPE_MAY_BE_MISSING", &at, "required target field may be missing (target validity obligation)");
+                self.warn(
+                    "TYPE_MAY_BE_MISSING",
+                    &at,
+                    "required target field may be missing (target validity obligation)",
+                );
             }
             if node.may_null && !f.nullable {
-                self.warn("TYPE_MAY_BE_NULL", &at, "non-nullable target field may be null (target validity obligation)");
+                self.warn(
+                    "TYPE_MAY_BE_NULL",
+                    &at,
+                    "non-nullable target field may be null (target validity obligation)",
+                );
             }
-            res.push(Output { name: k.clone(), node });
+            res.push(Output {
+                name: k.clone(),
+                node,
+            });
         }
         for f in fields {
             if f.required && !outs.contains_key(&f.name) {
@@ -653,17 +909,29 @@ impl<'a> Checker<'a> {
 }
 
 /// Narrow a record type with approved domain rules. Returns assumptions for the report.
-pub fn apply_domain(ty: &mut Ty, rules: &BTreeMap<String, DomainRule>, base: &str, diags: &mut Vec<Diagnostic>) -> Vec<String> {
+pub fn apply_domain(
+    ty: &mut Ty,
+    rules: &BTreeMap<String, DomainRule>,
+    base: &str,
+    diags: &mut Vec<Diagnostic>,
+) -> Vec<String> {
     let mut assumptions = vec![];
     for (p, r) in rules {
         let at = format!("{base}/{p}");
         let path = path_of(p);
         let Some(f) = ty.field_at_mut(&path) else {
-            diags.push(Diagnostic::error("DOMAIN_UNKNOWN_FIELD", at, format!("domain rule for unknown field '{p}'")));
+            diags.push(Diagnostic::error(
+                "DOMAIN_UNKNOWN_FIELD",
+                at,
+                format!("domain rule for unknown field '{p}'"),
+            ));
             continue;
         };
         let rule_json = serde_json::to_value(r).unwrap_or_default();
-        assumptions.push(format!("domain {p}: {}", crate::value::canonical_json(&rule_json)));
+        assumptions.push(format!(
+            "domain {p}: {}",
+            crate::value::canonical_json(&rule_json)
+        ));
         if r.required {
             f.required = true;
         }
@@ -691,16 +959,31 @@ pub fn apply_domain(ty: &mut Ty, rules: &BTreeMap<String, DomainRule>, base: &st
             }
             t @ Ty::Decimal { .. } => {
                 let (lo, hi) = t.decimal_unit_bounds().unwrap_or((0, 0));
-                let Ty::Decimal { scale, min, max, max_fraction_digits, .. } = t else { unreachable!() };
+                let Ty::Decimal {
+                    scale,
+                    min,
+                    max,
+                    max_fraction_digits,
+                    ..
+                } = t
+                else {
+                    unreachable!()
+                };
                 let (mut nlo, mut nhi) = (lo, hi);
                 if let Some(s) = &r.min {
-                    match parse_decimal(s).ok().and_then(|(u, sc)| rescale_exact(u, sc, *scale)) {
+                    match parse_decimal(s)
+                        .ok()
+                        .and_then(|(u, sc)| rescale_exact(u, sc, *scale))
+                    {
                         Some(v) => nlo = nlo.max(v),
                         None => errs.push(format!("min '{s}' not representable at scale {scale}")),
                     }
                 }
                 if let Some(s) = &r.max {
-                    match parse_decimal(s).ok().and_then(|(u, sc)| rescale_exact(u, sc, *scale)) {
+                    match parse_decimal(s)
+                        .ok()
+                        .and_then(|(u, sc)| rescale_exact(u, sc, *scale))
+                    {
                         Some(v) => nhi = nhi.min(v),
                         None => errs.push(format!("max '{s}' not representable at scale {scale}")),
                     }
@@ -724,10 +1007,10 @@ pub fn apply_domain(ty: &mut Ty, rules: &BTreeMap<String, DomainRule>, base: &st
                 }
             }
             t @ (Ty::String { .. } | Ty::Identifier { .. }) => {
-                if let Some(m) = r.max_len {
-                    if let Ty::String { max_len, .. } | Ty::Identifier { max_len, .. } = t {
-                        *max_len = Some(max_len.map_or(m, |o| o.min(m)));
-                    }
+                if let Some(m) = r.max_len
+                    && let Ty::String { max_len, .. } | Ty::Identifier { max_len, .. } = t
+                {
+                    *max_len = Some(max_len.map_or(m, |o| o.min(m)));
                 }
                 if let Some(vs) = &r.values {
                     for v in vs {
@@ -735,10 +1018,19 @@ pub fn apply_domain(ty: &mut Ty, rules: &BTreeMap<String, DomainRule>, base: &st
                             errs.push(format!("'{v}': {m}"));
                         }
                     }
-                    *t = Ty::Enum { values: vs.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect() };
+                    *t = Ty::Enum {
+                        values: vs
+                            .iter()
+                            .cloned()
+                            .collect::<BTreeSet<_>>()
+                            .into_iter()
+                            .collect(),
+                    };
                 }
             }
-            Ty::Vector { min_len, max_len, .. } => {
+            Ty::Vector {
+                min_len, max_len, ..
+            } => {
                 if let Some(m) = r.min_items {
                     *min_len = (*min_len).max(m);
                 }
@@ -758,7 +1050,11 @@ pub fn apply_domain(ty: &mut Ty, rules: &BTreeMap<String, DomainRule>, base: &st
 fn int_bound(s: &str) -> Option<i64> {
     let (u, sc) = parse_decimal(s).ok()?;
     let v = rescale_exact(u, sc, 0)?;
-    if crate::decimal::in_i64(v) { Some(v as i64) } else { None }
+    if crate::decimal::in_i64(v) {
+        Some(v as i64)
+    } else {
+        None
+    }
 }
 
 /// Resolved inputs for compilation.
@@ -781,16 +1077,32 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
         Err(m) => return (None, vec![Diagnostic::error("SCHEMA_ENTITY", "/target", m)]),
     };
     for (p, r) in src.opaque_parts() {
-        diags.push(Diagnostic::warning("SCHEMA_OPAQUE", format!("/source/{p}"), format!("unsupported source construct retained: {r}")));
+        diags.push(Diagnostic::warning(
+            "SCHEMA_OPAQUE",
+            format!("/source/{p}"),
+            format!("unsupported source construct retained: {r}"),
+        ));
     }
     for (p, r) in tgt.opaque_parts() {
-        diags.push(Diagnostic::warning("SCHEMA_OPAQUE", format!("/target/{p}"), format!("unsupported target construct retained: {r}")));
+        diags.push(Diagnostic::warning(
+            "SCHEMA_OPAQUE",
+            format!("/target/{p}"),
+            format!("unsupported target construct retained: {r}"),
+        ));
     }
     let mut assumptions = apply_domain(&mut src, &spec.domain, "/domain", &mut diags);
     let tas = apply_domain(&mut tgt, &spec.target_domain, "/targetDomain", &mut diags);
     assumptions.extend(tas.into_iter().map(|a| format!("target {a}")));
-    for u in inp.source.unsupported.iter().chain(inp.target.unsupported.iter()) {
-        assumptions.push(format!("unmodeled constraint '{}' at {} ({}) is over-approximated in proofs", u.keyword, u.path, u.reason));
+    for u in inp
+        .source
+        .unsupported
+        .iter()
+        .chain(inp.target.unsupported.iter())
+    {
+        assumptions.push(format!(
+            "unmodeled constraint '{}' at {} ({}) is over-approximated in proofs",
+            u.keyword, u.path, u.reason
+        ));
     }
 
     // Complement / lens policy (deny by default).
@@ -804,18 +1116,30 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
             ));
         }
         match &spec.complement {
-            None => diags.push(Diagnostic::error("DSL_COMPLEMENT_REQUIRED", "/complement", "lens mode requires an approved complement declaration")),
+            None => diags.push(Diagnostic::error(
+                "DSL_COMPLEMENT_REQUIRED",
+                "/complement",
+                "lens mode requires an approved complement declaration",
+            )),
             Some(c) => {
                 let mut fs = vec![];
                 let mut paths = vec![];
                 for p in &c.fields {
                     let pp = path_of(p);
                     if pp.len() != 1 {
-                        diags.push(Diagnostic::error("DSL_COMPLEMENT_PATH", "/complement/fields", "complement fields must be top-level source fields"));
+                        diags.push(Diagnostic::error(
+                            "DSL_COMPLEMENT_PATH",
+                            "/complement/fields",
+                            "complement fields must be top-level source fields",
+                        ));
                         continue;
                     }
                     match src.field_at(&pp) {
-                        None => diags.push(Diagnostic::error("TYPE_UNKNOWN_FIELD", "/complement/fields", format!("unknown complement field '{p}'"))),
+                        None => diags.push(Diagnostic::error(
+                            "TYPE_UNKNOWN_FIELD",
+                            "/complement/fields",
+                            format!("unknown complement field '{p}'"),
+                        )),
                         Some(f) => {
                             if f.annotations.pii && !c.allow_sensitive {
                                 diags.push(Diagnostic::error(
@@ -830,12 +1154,24 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
                     }
                 }
                 let key = c.key.as_ref().map(|k| path_of(k));
-                if let Some(k) = &key {
-                    if src.field_at(k).is_none() {
-                        diags.push(Diagnostic::error("TYPE_UNKNOWN_FIELD", "/complement/key", "unknown complement key"));
-                    }
+                if let Some(k) = &key
+                    && src.field_at(k).is_none()
+                {
+                    diags.push(Diagnostic::error(
+                        "TYPE_UNKNOWN_FIELD",
+                        "/complement/key",
+                        "unknown complement key",
+                    ));
                 }
-                complement_ir = Some(ComplementIr { fields: paths, key, ttl_seconds: c.ttl_seconds, ty: Ty::Record { fields: fs, closed: true } });
+                complement_ir = Some(ComplementIr {
+                    fields: paths,
+                    key,
+                    ttl_seconds: c.ttl_seconds,
+                    ty: Ty::Record {
+                        fields: fs,
+                        closed: true,
+                    },
+                });
             }
         }
     }
@@ -845,12 +1181,23 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
     diags.append(&mut ck.diags);
 
     // Preserved projection by mode.
-    let Ty::Record { fields: sfields, .. } = &src else {
-        diags.push(Diagnostic::error("TYPE_SOURCE", "/source", "source entity must be a record"));
+    let Ty::Record {
+        fields: sfields, ..
+    } = &src
+    else {
+        diags.push(Diagnostic::error(
+            "TYPE_SOURCE",
+            "/source",
+            "source entity must be a record",
+        ));
         return (None, diags);
     };
     let mut preserve: BTreeMap<String, PreserveIr> = BTreeMap::new();
-    let exact = |name: &str| PreserveIr { path: vec![name.to_string()], equiv: None, tolerance: None };
+    let exact = |name: &str| PreserveIr {
+        path: vec![name.to_string()],
+        equiv: None,
+        tolerance: None,
+    };
     match spec.mode {
         Mode::Bijective => {
             for f in sfields {
@@ -868,10 +1215,18 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
     }
     for a in &spec.loss_policy.allow {
         if src.field_at(&path_of(a)).is_none() {
-            diags.push(Diagnostic::error("TYPE_UNKNOWN_FIELD", "/lossPolicy/allow", format!("unknown field '{a}'")));
+            diags.push(Diagnostic::error(
+                "TYPE_UNKNOWN_FIELD",
+                "/lossPolicy/allow",
+                format!("unknown field '{a}'"),
+            ));
         }
         if spec.loss_policy.prohibited.contains(a) {
-            diags.push(Diagnostic::error("POLICY_CONFLICT", "/lossPolicy", format!("'{a}' is both allowed and prohibited to lose")));
+            diags.push(Diagnostic::error(
+                "POLICY_CONFLICT",
+                "/lossPolicy",
+                format!("'{a}' is both allowed and prohibited to lose"),
+            ));
         }
     }
     for (i, item) in spec.preserve.iter().enumerate() {
@@ -879,14 +1234,22 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
         let at = format!("/preserve/{i}");
         let pp = path_of(&p.path);
         let Some(f) = src.field_at(&pp) else {
-            diags.push(Diagnostic::error("TYPE_UNKNOWN_FIELD", at, format!("unknown preserved field '{}'", p.path)));
+            diags.push(Diagnostic::error(
+                "TYPE_UNKNOWN_FIELD",
+                at,
+                format!("unknown preserved field '{}'", p.path),
+            ));
             continue;
         };
         let mut tol = None;
         if let Some(t) = &p.tolerance {
             match (parse_decimal(t), f.ty.is_numeric()) {
                 (Ok((u, s)), true) if u >= 0 => tol = Some((u, s)),
-                _ => diags.push(Diagnostic::error("DSL_TOLERANCE", &at, "tolerance must be a non-negative decimal on a numeric field")),
+                _ => diags.push(Diagnostic::error(
+                    "DSL_TOLERANCE",
+                    &at,
+                    "tolerance must be a non-negative decimal on a numeric field",
+                )),
             }
         }
         if let Some(classes) = &p.equiv {
@@ -896,29 +1259,62 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
                     for c in classes {
                         for v in c {
                             if !values.contains(v) {
-                                diags.push(Diagnostic::error("DSL_EQUIV", &at, format!("'{v}' is not a value of the enum")));
+                                diags.push(Diagnostic::error(
+                                    "DSL_EQUIV",
+                                    &at,
+                                    format!("'{v}' is not a value of the enum"),
+                                ));
                             }
                             if !seen.insert(v.clone()) {
-                                diags.push(Diagnostic::error("DSL_EQUIV", &at, format!("'{v}' appears in two classes")));
+                                diags.push(Diagnostic::error(
+                                    "DSL_EQUIV",
+                                    &at,
+                                    format!("'{v}' appears in two classes"),
+                                ));
                             }
                         }
                     }
                 }
-                _ => diags.push(Diagnostic::error("DSL_EQUIV", &at, "equivalence classes apply to enum fields")),
+                _ => diags.push(Diagnostic::error(
+                    "DSL_EQUIV",
+                    &at,
+                    "equivalence classes apply to enum fields",
+                )),
             }
         }
-        if spec.loss_policy.prohibited.contains(&p.path) && (p.equiv.is_some() || p.tolerance.is_some()) {
-            diags.push(Diagnostic::error("POLICY_CONFLICT", &at, "a prohibited loss cannot be weakened by an equivalence or tolerance"));
+        if spec.loss_policy.prohibited.contains(&p.path)
+            && (p.equiv.is_some() || p.tolerance.is_some())
+        {
+            diags.push(Diagnostic::error(
+                "POLICY_CONFLICT",
+                &at,
+                "a prohibited loss cannot be weakened by an equivalence or tolerance",
+            ));
         }
-        preserve.insert(p.path.clone(), PreserveIr { path: pp, equiv: p.equiv.clone(), tolerance: tol });
+        preserve.insert(
+            p.path.clone(),
+            PreserveIr {
+                path: pp,
+                equiv: p.equiv.clone(),
+                tolerance: tol,
+            },
+        );
     }
     for p in &spec.loss_policy.prohibited {
         let pp = path_of(p);
         if src.field_at(&pp).is_none() {
-            diags.push(Diagnostic::error("TYPE_UNKNOWN_FIELD", "/lossPolicy/prohibited", format!("unknown field '{p}'")));
+            diags.push(Diagnostic::error(
+                "TYPE_UNKNOWN_FIELD",
+                "/lossPolicy/prohibited",
+                format!("unknown field '{p}'"),
+            ));
             continue;
         }
-        preserve.entry(p.clone()).or_insert(PreserveIr { path: pp, equiv: None, tolerance: None });
+        preserve.entry(p.clone()).or_insert(PreserveIr {
+            path: pp,
+            equiv: None,
+            tolerance: None,
+        });
     }
     if spec.mode == Mode::PreserveSelected && preserve.is_empty() {
         diags.push(Diagnostic::warning(
@@ -936,8 +1332,10 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
     let inv_spec: Option<(BTreeMap<String, Expr>, &str)> = match &spec.inverse {
         Some(i) => Some((i.clone(), "provided")),
         None if matches!(spec.mode, Mode::Bijective | Mode::Lens) => {
-            let comp_fields: Vec<String> =
-                complement_ir.as_ref().map(|c| c.fields.iter().map(|p| p.join(".")).collect()).unwrap_or_default();
+            let comp_fields: Vec<String> = complement_ir
+                .as_ref()
+                .map(|c| c.fields.iter().map(|p| p.join(".")).collect())
+                .unwrap_or_default();
             let (m, missing) = crate::inverse::synthesize(&spec.mapping, &src, &comp_fields);
             inverse_unavailable = missing;
             if inverse_unavailable.is_empty() {

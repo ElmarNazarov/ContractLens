@@ -8,7 +8,7 @@
 //! * `cl_forward(ptr, len)`  input JSON -> `{"ok": target}` | `{"error": {...}}`
 //! * `cl_backward(ptr, len)` `{"target": ..., "complement": ...}` -> same envelope
 //! * `cl_info()` -> `{"irDigest", "semantics", "mode", "irBytes"}`
-use contractlens_core::interp::{backward_json, forward_json, RtError};
+use contractlens_core::interp::{RtError, backward_json, forward_json};
 use contractlens_core::ir::TransformIr;
 
 pub const MAGIC: &[u8; 32] = b"CONTRACTLENS::IR-BLOB::v1\0\0\0\0\0\0\0";
@@ -24,7 +24,11 @@ pub struct IrBlob {
 /// Filled with non-zero bytes so the whole blob is materialized in the data segment.
 #[used]
 #[unsafe(no_mangle)]
-pub static IR_BLOB: IrBlob = IrBlob { magic: *MAGIC, len: [0xff; 4], data: [b' '; CAPACITY] };
+pub static IR_BLOB: IrBlob = IrBlob {
+    magic: *MAGIC,
+    len: [0xff; 4],
+    data: [b' '; CAPACITY],
+};
 
 /// Copy of the patched IR. Volatile reads keep the optimizer from constant-folding the
 /// placeholder contents of the immutable static.
@@ -36,7 +40,9 @@ fn ir_bytes() -> Vec<u8> {
         return vec![];
     }
     let base = unsafe { (&raw const (*p).data) as *const u8 };
-    (0..n).map(|i| unsafe { core::ptr::read_volatile(base.add(i)) }).collect()
+    (0..n)
+        .map(|i| unsafe { core::ptr::read_volatile(base.add(i)) })
+        .collect()
 }
 
 fn load_ir() -> Result<TransformIr, String> {
@@ -62,7 +68,7 @@ fn rt_env(e: RtError) -> String {
     serde_json::json!({"error": {"code": e.code, "at": e.at, "message": e.message}}).to_string()
 }
 
-fn input<'a>(ptr: *const u8, len: usize) -> Result<serde_json::Value, String> {
+fn input(ptr: *const u8, len: usize) -> Result<serde_json::Value, String> {
     let bytes = unsafe { core::slice::from_raw_parts(ptr, len) };
     serde_json::from_slice(bytes).map_err(|e| e.to_string())
 }
@@ -89,7 +95,9 @@ pub extern "C" fn cl_forward(ptr: *const u8, len: usize) -> u64 {
     let out = (|| {
         let ir = load_ir().map_err(|e| err_env("E_RUNTIME", &e))?;
         let x = input(ptr, len).map_err(|e| err_env("E_INPUT", &e))?;
-        forward_json(&ir, &x).map(|y| serde_json::json!({"ok": y}).to_string()).map_err(rt_env)
+        forward_json(&ir, &x)
+            .map(|y| serde_json::json!({"ok": y}).to_string())
+            .map_err(rt_env)
     })();
     pack(out.unwrap_or_else(|e| e))
 }
@@ -101,7 +109,9 @@ pub extern "C" fn cl_backward(ptr: *const u8, len: usize) -> u64 {
         let x = input(ptr, len).map_err(|e| err_env("E_INPUT", &e))?;
         let t = x.get("target").cloned().unwrap_or(serde_json::Value::Null);
         let c = x.get("complement").filter(|c| !c.is_null());
-        backward_json(&ir, &t, c).map(|y| serde_json::json!({"ok": y}).to_string()).map_err(rt_env)
+        backward_json(&ir, &t, c)
+            .map(|y| serde_json::json!({"ok": y}).to_string())
+            .map_err(rt_env)
     })();
     pack(out.unwrap_or_else(|e| e))
 }

@@ -12,3 +12,5 @@ dist/
 .next/
 *.tsbuildinfo
 sdk/typescript/dist/
+deploy/compose/.env
+deploy/compose/.pg_password

@@ -11,7 +11,7 @@
 //! * every expression yields an `err` condition; lazy operators guard their branches.
 //! Operations outside the fragment (`concat`, `parse_int`, `to_string`, `ts_date`,
 //! non-linear `mul`, regex patterns on targets, opaque types) make the obligation UNKNOWN.
-use contractlens_core::decimal::{pow10, Rounding, I64_MAX, I64_MIN};
+use contractlens_core::decimal::{I64_MAX, I64_MIN, Rounding, pow10};
 use contractlens_core::ir::{Node, Op};
 use contractlens_core::schema::Ty;
 use std::collections::BTreeMap;
@@ -25,7 +25,10 @@ pub struct Unsupported {
 pub type R<T> = Result<T, Unsupported>;
 
 fn unsup<T>(at: &str, reason: impl Into<String>) -> R<T> {
-    Err(Unsupported { at: at.into(), reason: reason.into() })
+    Err(Unsupported {
+        at: at.into(),
+        reason: reason.into(),
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -58,7 +61,10 @@ pub fn and(v: &[String]) -> String {
     match v.len() {
         0 => "true".into(),
         1 => v[0].clone(),
-        _ => format!("(and {})", v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ")),
+        _ => format!(
+            "(and {})",
+            v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ")
+        ),
     }
 }
 pub fn or(v: &[String]) -> String {
@@ -69,7 +75,10 @@ pub fn or(v: &[String]) -> String {
     match v.len() {
         0 => "false".into(),
         1 => v[0].clone(),
-        _ => format!("(or {})", v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ")),
+        _ => format!(
+            "(or {})",
+            v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ")
+        ),
     }
 }
 pub fn not(a: &str) -> String {
@@ -88,7 +97,11 @@ pub fn ite(c: &str, a: &str, b: &str) -> String {
     }
 }
 pub fn eq(a: &str, b: &str) -> String {
-    if a == b { "true".into() } else { format!("(= {a} {b})") }
+    if a == b {
+        "true".into()
+    } else {
+        format!("(= {a} {b})")
+    }
 }
 pub fn imp(a: &str, b: &str) -> String {
     match (a, b) {
@@ -98,10 +111,18 @@ pub fn imp(a: &str, b: &str) -> String {
     }
 }
 pub fn int(v: i128) -> String {
-    if v < 0 { format!("(- {})", v.unsigned_abs()) } else { v.to_string() }
+    if v < 0 {
+        format!("(- {})", v.unsigned_abs())
+    } else {
+        v.to_string()
+    }
 }
 fn mulc(t: &str, k: i128) -> String {
-    if k == 1 { t.into() } else { format!("(* {t} {})", int(k)) }
+    if k == 1 {
+        t.into()
+    } else {
+        format!("(* {t} {})", int(k))
+    }
 }
 fn in_range(t: &str, lo: i128, hi: i128) -> String {
     format!("(and (<= {} {t}) (<= {t} {}))", int(lo), int(hi))
@@ -127,9 +148,17 @@ fn div_round(n: &str, d: i128, mode: Rounding) -> (String, String) {
         Rounding::Up => ite(&nonneg, &ite(&inexact, &up1, &q), &q),
         Rounding::HalfUp => ite(&gt, &up1, &ite(&lt, &q, &ite(&nonneg, &up1, &q))),
         Rounding::HalfDown => ite(&gt, &up1, &ite(&lt, &q, &ite(&nonneg, &q, &up1))),
-        Rounding::HalfEven => ite(&gt, &up1, &ite(&lt, &q, &ite(&format!("(= (mod {q} 2) 0)"), &q, &up1))),
+        Rounding::HalfEven => ite(
+            &gt,
+            &up1,
+            &ite(&lt, &q, &ite(&format!("(= (mod {q} 2) 0)"), &q, &up1)),
+        ),
     };
-    let err = if mode == Rounding::Exact { inexact } else { "false".into() };
+    let err = if mode == Rounding::Exact {
+        inexact
+    } else {
+        "false".into()
+    };
     (val, err)
 }
 
@@ -161,7 +190,9 @@ impl StrTable {
     }
     pub fn collect_node(&mut self, n: &Node) {
         n.walk(&mut |x| match &x.op {
-            Op::Lit { value: serde_json::Value::String(s) } => self.add(s),
+            Op::Lit {
+                value: serde_json::Value::String(s),
+            } => self.add(s),
             Op::MapEnum { cases, default } => {
                 for (a, b) in cases {
                     self.add(a);
@@ -205,7 +236,13 @@ pub struct Profile {
 
 impl Default for Profile {
     fn default() -> Self {
-        Profile { max_vector_items: 8, timeout_ms: 60_000, memory_mb: 1024, max_obligations: 100, total_budget_ms: 30 * 60 * 1000 }
+        Profile {
+            max_vector_items: 8,
+            timeout_ms: 60_000,
+            memory_mb: 1024,
+            max_obligations: 100,
+            total_budget_ms: 30 * 60 * 1000,
+        }
     }
 }
 
@@ -230,7 +267,16 @@ pub struct Env<'a> {
 
 impl Smt {
     pub fn new(strings: StrTable, profile: Profile) -> Self {
-        Smt { decls: vec![], asserts: vec![], n: 0, inputs: vec![], strings, profile, narrowed: vec![], over_approx: vec![] }
+        Smt {
+            decls: vec![],
+            asserts: vec![],
+            n: 0,
+            inputs: vec![],
+            strings,
+            profile,
+            narrowed: vec![],
+            over_approx: vec![],
+        }
     }
 
     pub fn assert(&mut self, t: String) {
@@ -265,7 +311,10 @@ impl Smt {
         self.n += 1;
         self.decls.push(format!("(declare-const {name} {sort})"));
         if input {
-            self.inputs.push(VarInfo { name: name.clone(), bool_sort: sort == "Bool" });
+            self.inputs.push(VarInfo {
+                name: name.clone(),
+                bool_sort: sort == "Bool",
+            });
         }
         name
     }
@@ -289,15 +338,32 @@ impl Smt {
 
     fn lit_str(&self, s: &str) -> Sv {
         let id = self.strings.id(s).expect("literal collected");
-        Sv::S { id: id.to_string(), len: s.chars().count().to_string() }
+        Sv::S {
+            id: id.to_string(),
+            len: s.chars().count().to_string(),
+        }
     }
 
     // ----- declarations with domain constraints -----
 
     /// Declare a symbolic value of type `ty`; returns the slot and its domain condition.
-    pub fn declare(&mut self, ty: &Ty, required: bool, nullable: bool, at: &str) -> R<(Slot, String)> {
-        let pres = if required { "true".to_string() } else { self.fresh("Bool", true) };
-        let null = if nullable { self.fresh("Bool", true) } else { "false".to_string() };
+    pub fn declare(
+        &mut self,
+        ty: &Ty,
+        required: bool,
+        nullable: bool,
+        at: &str,
+    ) -> R<(Slot, String)> {
+        let pres = if required {
+            "true".to_string()
+        } else {
+            self.fresh("Bool", true)
+        };
+        let null = if nullable {
+            self.fresh("Bool", true)
+        } else {
+            "false".to_string()
+        };
         let (v, dom) = self.declare_value(ty, at)?;
         let ok = and(&[pres.clone(), not(&null)]);
         let mut d = vec![imp(&ok, &dom)];
@@ -317,21 +383,42 @@ impl Smt {
                 let d = in_range(&v, lo, hi);
                 (Sv::N { t: v, scale: 0 }, d)
             }
-            t @ Ty::Decimal { scale, max_fraction_digits, .. } => {
+            t @ Ty::Decimal {
+                scale,
+                max_fraction_digits,
+                ..
+            } => {
                 let v = self.fresh("Int", true);
                 let (lo, hi) = t.decimal_unit_bounds().unwrap_or((I64_MIN, I64_MAX));
                 let mut d = vec![in_range(&v, lo, hi)];
-                if let Some(fd) = max_fraction_digits {
-                    if fd < scale {
-                        d.push(format!("(= (mod {v} {}) 0)", int(pow10(scale - fd).unwrap_or(1))));
-                    }
+                if let Some(fd) = max_fraction_digits
+                    && fd < scale
+                {
+                    d.push(format!(
+                        "(= (mod {v} {}) 0)",
+                        int(pow10(scale - fd).unwrap_or(1))
+                    ));
                 }
-                (Sv::N { t: v, scale: *scale }, and(&d))
+                (
+                    Sv::N {
+                        t: v,
+                        scale: *scale,
+                    },
+                    and(&d),
+                )
             }
             Ty::Enum { values } => {
                 let id = self.fresh("Int", true);
                 let len = format!("(slen {id})");
-                let alts: Vec<String> = values.iter().map(|x| eq(&id, &self.strings.id(x).expect("enum collected").to_string())).collect();
+                let alts: Vec<String> = values
+                    .iter()
+                    .map(|x| {
+                        eq(
+                            &id,
+                            &self.strings.id(x).expect("enum collected").to_string(),
+                        )
+                    })
+                    .collect();
                 (Sv::S { id, len }, or(&alts))
             }
             t @ (Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp | Ty::Date) => {
@@ -345,9 +432,15 @@ impl Smt {
                 }
                 let k = self.strings.k() as i128;
                 let free = match t {
-                    Ty::String { min_len, max_len, pattern, format } => {
+                    Ty::String {
+                        min_len,
+                        max_len,
+                        pattern,
+                        format,
+                    } => {
                         if pattern.is_some() || format.is_some() {
-                            self.over_approx.push(format!("{at}: string pattern/format is over-approximated"));
+                            self.over_approx
+                                .push(format!("{at}: string pattern/format is over-approximated"));
                         }
                         let lo = (*min_len as i128).max(1);
                         let mut c = vec![format!("(>= {id} {k})"), format!("(>= {len} {lo})")];
@@ -356,9 +449,12 @@ impl Smt {
                         }
                         and(&c)
                     }
-                    Ty::Identifier { max_len, pattern, .. } => {
+                    Ty::Identifier {
+                        max_len, pattern, ..
+                    } => {
                         if pattern.is_some() {
-                            self.over_approx.push(format!("{at}: identifier pattern is over-approximated"));
+                            self.over_approx
+                                .push(format!("{at}: identifier pattern is over-approximated"));
                         }
                         let mut c = vec![format!("(>= {id} {k})"), format!("(>= {len} 1)")];
                         if let Some(m) = max_len {
@@ -367,7 +463,9 @@ impl Smt {
                         and(&c)
                     }
                     Ty::Timestamp => {
-                        self.narrowed.push(format!("{at}: timestamps are represented in canonical UTC form (length 20)"));
+                        self.narrowed.push(format!(
+                            "{at}: timestamps are represented in canonical UTC form (length 20)"
+                        ));
                         and(&[format!("(>= {id} {k})"), format!("(= {len} {})", TS_LEN)])
                     }
                     _ => and(&[format!("(>= {id} {k})"), format!("(= {len} 10)")]),
@@ -382,18 +480,26 @@ impl Smt {
                     if let Ty::Opaque { .. } = f.ty {
                         continue; // never materialized at runtime
                     }
-                    let (s, fd) = self.declare(&f.ty, f.required, f.nullable, &format!("{at}.{}", f.name))?;
+                    let (s, fd) =
+                        self.declare(&f.ty, f.required, f.nullable, &format!("{at}.{}", f.name))?;
                     m.insert(f.name.clone(), s);
                     d.push(fd);
                 }
                 (Sv::Rec(m), and(&d))
             }
-            Ty::Vector { item, min_len, max_len, unique } => {
+            Ty::Vector {
+                item,
+                min_len,
+                max_len,
+                unique,
+            } => {
                 let bound = self.profile.max_vector_items;
                 let cap = match max_len {
                     Some(m) if *m <= bound => *m,
                     _ => {
-                        self.narrowed.push(format!("{at}: vector length bounded to {bound} items by the proof profile"));
+                        self.narrowed.push(format!(
+                            "{at}: vector length bounded to {bound} items by the proof profile"
+                        ));
                         bound
                     }
                 };
@@ -406,7 +512,11 @@ impl Smt {
                 for i in 0..cap {
                     let (v, vd) = self.declare_value(item, &format!("{at}[{i}]"))?;
                     d.push(imp(&format!("(< {i} {len})"), &vd));
-                    items.push(Slot { pres: "true".into(), null: "false".into(), v });
+                    items.push(Slot {
+                        pres: "true".into(),
+                        null: "false".into(),
+                        v,
+                    });
                 }
                 if *unique {
                     for i in 0..items.len() {
@@ -419,7 +529,9 @@ impl Smt {
                 (Sv::Vec { len, items }, and(&d))
             }
             Ty::Null => return unsup(at, "null-typed value"),
-            Ty::Ref { .. } | Ty::Opaque { .. } => return unsup(at, format!("unsupported type {}", ty.kind_name())),
+            Ty::Ref { .. } | Ty::Opaque { .. } => {
+                return unsup(at, format!("unsupported type {}", ty.kind_name()));
+            }
         })
     }
 
@@ -430,14 +542,21 @@ impl Smt {
             (Sv::B(x), Sv::B(y)) => eq(x, y),
             (Sv::N { t: x, scale: sx }, Sv::N { t: y, scale: sy }) => {
                 let s = (*sx).max(*sy);
-                eq(&mulc(x, pow10(s - sx).unwrap_or(1)), &mulc(y, pow10(s - sy).unwrap_or(1)))
+                eq(
+                    &mulc(x, pow10(s - sx).unwrap_or(1)),
+                    &mulc(y, pow10(s - sy).unwrap_or(1)),
+                )
             }
             (Sv::S { id: x, .. }, Sv::S { id: y, .. }) => eq(x, y),
             (Sv::Rec(x), Sv::Rec(y)) => {
                 let mut keys: Vec<&String> = x.keys().chain(y.keys()).collect();
                 keys.sort();
                 keys.dedup();
-                let missing = Slot { pres: "false".into(), null: "false".into(), v: Sv::B("false".into()) };
+                let missing = Slot {
+                    pres: "false".into(),
+                    null: "false".into(),
+                    v: Sv::B("false".into()),
+                };
                 let mut c = vec![];
                 for k in keys {
                     let p = x.get(k).unwrap_or(&missing).clone();
@@ -473,7 +592,14 @@ impl Smt {
 
     // ----- validity of a computed value against a declared type (target validity) -----
 
-    pub fn valid(&mut self, s: &Slot, required: bool, nullable: bool, ty: &Ty, at: &str) -> R<String> {
+    pub fn valid(
+        &mut self,
+        s: &Slot,
+        required: bool,
+        nullable: bool,
+        ty: &Ty,
+        at: &str,
+    ) -> R<String> {
         let mut c = vec![];
         if required {
             c.push(s.pres.clone());
@@ -490,30 +616,57 @@ impl Smt {
     fn valid_v(&mut self, v: &Sv, ty: &Ty, at: &str) -> R<String> {
         Ok(match (ty, v) {
             (Ty::Bool, Sv::B(_)) => "true".into(),
-            (Ty::Int { min, max }, Sv::N { t, scale: 0 }) => {
-                in_range(t, min.map(|x| x as i128).unwrap_or(I64_MIN), max.map(|x| x as i128).unwrap_or(I64_MAX))
-            }
-            (td @ Ty::Decimal { scale, max_fraction_digits, .. }, Sv::N { t, scale: s }) => {
+            (Ty::Int { min, max }, Sv::N { t, scale: 0 }) => in_range(
+                t,
+                min.map(|x| x as i128).unwrap_or(I64_MIN),
+                max.map(|x| x as i128).unwrap_or(I64_MAX),
+            ),
+            (
+                td @ Ty::Decimal {
+                    scale,
+                    max_fraction_digits,
+                    ..
+                },
+                Sv::N { t, scale: s },
+            ) => {
                 if s > scale {
                     return unsup(at, "decimal scale exceeds target scale");
                 }
                 let u = mulc(t, pow10(scale - s).unwrap_or(1));
                 let (lo, hi) = td.decimal_unit_bounds().unwrap_or((I64_MIN, I64_MAX));
                 let mut c = vec![in_range(&u, lo, hi)];
-                if let Some(fd) = max_fraction_digits {
-                    if fd < scale {
-                        c.push(format!("(= (mod {u} {}) 0)", int(pow10(scale - fd).unwrap_or(1))));
-                    }
+                if let Some(fd) = max_fraction_digits
+                    && fd < scale
+                {
+                    c.push(format!(
+                        "(= (mod {u} {}) 0)",
+                        int(pow10(scale - fd).unwrap_or(1))
+                    ));
                 }
                 and(&c)
             }
             (Ty::Enum { values }, Sv::S { id, .. }) => {
-                let alts: Vec<String> = values.iter().filter_map(|x| self.strings.id(x)).map(|i| eq(id, &i.to_string())).collect();
+                let alts: Vec<String> = values
+                    .iter()
+                    .filter_map(|x| self.strings.id(x))
+                    .map(|i| eq(id, &i.to_string()))
+                    .collect();
                 or(&alts)
             }
-            (Ty::String { min_len, max_len, pattern, format }, Sv::S { len, .. }) => {
+            (
+                Ty::String {
+                    min_len,
+                    max_len,
+                    pattern,
+                    format,
+                },
+                Sv::S { len, .. },
+            ) => {
                 if pattern.is_some() || format.is_some() {
-                    return unsup(at, "target string pattern/format is outside the certified fragment");
+                    return unsup(
+                        at,
+                        "target string pattern/format is outside the certified fragment",
+                    );
                 }
                 let mut c = vec![format!("(>= {len} {min_len})")];
                 if let Some(m) = max_len {
@@ -521,9 +674,17 @@ impl Smt {
                 }
                 and(&c)
             }
-            (Ty::Identifier { max_len, pattern, .. }, Sv::S { len, .. }) => {
+            (
+                Ty::Identifier {
+                    max_len, pattern, ..
+                },
+                Sv::S { len, .. },
+            ) => {
                 if pattern.is_some() {
-                    return unsup(at, "target identifier pattern is outside the certified fragment");
+                    return unsup(
+                        at,
+                        "target identifier pattern is outside the certified fragment",
+                    );
                 }
                 let mut c = vec![format!("(>= {len} 1)")];
                 if let Some(m) = max_len {
@@ -551,7 +712,15 @@ impl Smt {
                 }
                 and(&c)
             }
-            (Ty::Vector { item, min_len, max_len, unique }, Sv::Vec { len, items }) => {
+            (
+                Ty::Vector {
+                    item,
+                    min_len,
+                    max_len,
+                    unique,
+                },
+                Sv::Vec { len, items },
+            ) => {
                 let mut c = vec![format!("(>= {len} {min_len})")];
                 if let Some(m) = max_len {
                     c.push(format!("(<= {len} {m})"));
@@ -572,7 +741,12 @@ impl Smt {
                 and(&c)
             }
             (Ty::Opaque { .. }, _) => return unsup(at, "opaque target type"),
-            (t, _) => return unsup(at, format!("value shape does not match type {}", t.kind_name())),
+            (t, _) => {
+                return unsup(
+                    at,
+                    format!("value shape does not match type {}", t.kind_name()),
+                );
+            }
         })
     }
 
@@ -580,13 +754,25 @@ impl Smt {
 
     pub fn nav(&mut self, mut s: Slot, path: &[String], at: &str) -> R<Slot> {
         for p in path {
-            let Sv::Rec(m) = &s.v else { return unsup(at, "path through non-record") };
+            let Sv::Rec(m) = &s.v else {
+                return unsup(at, "path through non-record");
+            };
             let c = match m.get(p) {
                 Some(c) => c.clone(),
-                None => Slot { pres: "false".into(), null: "false".into(), v: Sv::B("false".into()) },
+                None => Slot {
+                    pres: "false".into(),
+                    null: "false".into(),
+                    v: Sv::B("false".into()),
+                },
             };
-            let pres = self.sb(and(&[s.pres.clone(), or(&[s.null.clone(), c.pres.clone()])]));
-            let null = self.sb(and(&[s.pres.clone(), or(&[s.null.clone(), and(&[c.pres.clone(), c.null.clone()])])]));
+            let pres = self.sb(and(&[
+                s.pres.clone(),
+                or(&[s.null.clone(), c.pres.clone()]),
+            ]));
+            let null = self.sb(and(&[
+                s.pres.clone(),
+                or(&[s.null.clone(), and(&[c.pres.clone(), c.null.clone()])]),
+            ]));
             s = Slot { pres, null, v: c.v };
         }
         Ok(s)
@@ -597,7 +783,11 @@ impl Smt {
     }
 
     fn present(v: Sv) -> Slot {
-        Slot { pres: "true".into(), null: "false".into(), v }
+        Slot {
+            pres: "true".into(),
+            null: "false".into(),
+            v,
+        }
     }
 
     /// Align a numeric payload to `to` scale (used for decimal node conformance).
@@ -619,20 +809,44 @@ impl Smt {
                 let s = (*sx).max(*sy);
                 let x = mulc(x, pow10(s - sx).unwrap_or(1));
                 let y = mulc(y, pow10(s - sy).unwrap_or(1));
-                Sv::N { t: self.si(ite(c, &x, &y)), scale: s }
+                Sv::N {
+                    t: self.si(ite(c, &x, &y)),
+                    scale: s,
+                }
             }
-            (Sv::S { id: i1, len: l1 }, Sv::S { id: i2, len: l2 }) => Sv::S { id: self.si(ite(c, i1, i2)), len: self.si(ite(c, l1, l2)) },
+            (Sv::S { id: i1, len: l1 }, Sv::S { id: i2, len: l2 }) => Sv::S {
+                id: self.si(ite(c, i1, i2)),
+                len: self.si(ite(c, l1, l2)),
+            },
             (Sv::Rec(x), Sv::Rec(y)) => {
                 let mut keys: Vec<String> = x.keys().chain(y.keys()).cloned().collect();
                 keys.sort();
                 keys.dedup();
-                let missing = Slot { pres: "false".into(), null: "false".into(), v: Sv::B("false".into()) };
+                let missing = Slot {
+                    pres: "false".into(),
+                    null: "false".into(),
+                    v: Sv::B("false".into()),
+                };
                 let mut m = BTreeMap::new();
                 for k in keys {
                     let p = x.get(&k).cloned().unwrap_or(missing.clone());
                     let q = y.get(&k).cloned().unwrap_or(missing.clone());
-                    let p = if matches!(p.v, Sv::B(ref f) if f == "false") && p.pres == "false" { Slot { v: q.v.clone(), ..p } } else { p };
-                    let q = if matches!(q.v, Sv::B(ref f) if f == "false") && q.pres == "false" { Slot { v: p.v.clone(), ..q } } else { q };
+                    let p = if matches!(p.v, Sv::B(ref f) if f == "false") && p.pres == "false" {
+                        Slot {
+                            v: q.v.clone(),
+                            ..p
+                        }
+                    } else {
+                        p
+                    };
+                    let q = if matches!(q.v, Sv::B(ref f) if f == "false") && q.pres == "false" {
+                        Slot {
+                            v: p.v.clone(),
+                            ..q
+                        }
+                    } else {
+                        q
+                    };
                     m.insert(k, self.merge_slot(c, &p, &q, at)?);
                 }
                 Sv::Rec(m)
@@ -645,7 +859,10 @@ impl Smt {
                     let q = i2.get(i).or(i1.get(i)).cloned().expect("item");
                     items.push(self.merge_slot(c, &p, &q, at)?);
                 }
-                Sv::Vec { len: self.si(ite(c, l1, l2)), items }
+                Sv::Vec {
+                    len: self.si(ite(c, l1, l2)),
+                    items,
+                }
             }
             // A null literal branch carries no payload: reuse the other side's.
             (x, Sv::B(f)) if f == "false" => x.clone(),
@@ -655,18 +872,22 @@ impl Smt {
     }
 
     fn merge_slot(&mut self, c: &str, a: &Slot, b: &Slot, at: &str) -> R<Slot> {
-        Ok(Slot { pres: self.sb(ite(c, &a.pres, &b.pres)), null: self.sb(ite(c, &a.null, &b.null)), v: self.merge_v(c, &a.v, &b.v, at)? })
+        Ok(Slot {
+            pres: self.sb(ite(c, &a.pres, &b.pres)),
+            null: self.sb(ite(c, &a.null, &b.null)),
+            v: self.merge_v(c, &a.v, &b.v, at)?,
+        })
     }
 
     pub fn encode(&mut self, n: &Node, env: &mut Env) -> R<Res> {
         let mut r = self.encode_raw(n, env)?;
-        if let Ty::Decimal { scale, .. } = &n.ty {
-            if let Sv::N { .. } = r.slot.v {
-                let (v, e) = self.align(&r.slot.v, *scale);
-                let ok = and(&[r.slot.pres.clone(), not(&r.slot.null)]);
-                r.err = self.sb(or(&[r.err.clone(), and(&[ok, e])]));
-                r.slot.v = v;
-            }
+        if let Ty::Decimal { scale, .. } = &n.ty
+            && let Sv::N { .. } = r.slot.v
+        {
+            let (v, e) = self.align(&r.slot.v, *scale);
+            let ok = and(&[r.slot.pres.clone(), not(&r.slot.null)]);
+            r.err = self.sb(or(&[r.err.clone(), and(&[ok, e])]));
+            r.slot.v = v;
         }
         Ok(r)
     }
@@ -674,7 +895,14 @@ impl Smt {
     fn lifted(&mut self, a: &Res, v: Sv, extra_err: String) -> Res {
         let ok = and(&[a.slot.pres.clone(), not(&a.slot.null)]);
         let err = self.sb(or(&[a.err.clone(), and(&[ok, extra_err])]));
-        Res { slot: Slot { pres: a.slot.pres.clone(), null: a.slot.null.clone(), v }, err }
+        Res {
+            slot: Slot {
+                pres: a.slot.pres.clone(),
+                null: a.slot.null.clone(),
+                v,
+            },
+            err,
+        }
     }
 
     fn num(v: &Sv, at: &str) -> R<(String, u32)> {
@@ -688,25 +916,52 @@ impl Smt {
         let at = n.at.as_str();
         let f = "false".to_string();
         Ok(match &n.op {
-            Op::Field { path } => Res { slot: self.nav(env.input.clone(), path, at)?, err: f },
+            Op::Field { path } => Res {
+                slot: self.nav(env.input.clone(), path, at)?,
+                err: f,
+            },
             Op::Complement { path } => match env.complement {
-                Some(c) => Res { slot: self.nav(c.clone(), path, at)?, err: f },
+                Some(c) => Res {
+                    slot: self.nav(c.clone(), path, at)?,
+                    err: f,
+                },
                 None => return unsup(at, "complement not available in this obligation"),
             },
-            Op::Item { depth } => Res { slot: env.items.get(*depth as usize).cloned().ok_or(Unsupported { at: at.into(), reason: "item scope".into() })?, err: f },
+            Op::Item { depth } => Res {
+                slot: env.items.get(*depth as usize).cloned().ok_or(Unsupported {
+                    at: at.into(),
+                    reason: "item scope".into(),
+                })?,
+                err: f,
+            },
             Op::Get { path } => {
                 let a = self.encode(&n.args[0], env)?;
                 let s = self.nav(a.slot.clone(), path, at)?;
-                Res { slot: s, err: a.err }
+                Res {
+                    slot: s,
+                    err: a.err,
+                }
             }
             Op::Lit { value } => {
                 use serde_json::Value as J;
                 let slot = match value {
-                    J::Null => Slot { pres: "true".into(), null: "true".into(), v: Sv::B("false".into()) },
+                    J::Null => Slot {
+                        pres: "true".into(),
+                        null: "true".into(),
+                        v: Sv::B("false".into()),
+                    },
                     J::Bool(b) => Self::present(Sv::B(b.to_string())),
                     J::Number(_) => match contractlens_core::interp::lit_value(value, &n.ty) {
-                        contractlens_core::value::Value::Int(i) => Self::present(Sv::N { t: int(i), scale: 0 }),
-                        contractlens_core::value::Value::Dec { units, scale } => Self::present(Sv::N { t: int(units), scale }),
+                        contractlens_core::value::Value::Int(i) => Self::present(Sv::N {
+                            t: int(i),
+                            scale: 0,
+                        }),
+                        contractlens_core::value::Value::Dec { units, scale } => {
+                            Self::present(Sv::N {
+                                t: int(units),
+                                scale,
+                            })
+                        }
                         _ => return unsup(at, "numeric literal"),
                     },
                     J::String(s) => Self::present(self.lit_str(s)),
@@ -722,7 +977,10 @@ impl Smt {
                     errs.push(c.err.clone());
                     m.insert(k.clone(), c.slot);
                 }
-                Res { slot: Self::present(Sv::Rec(m)), err: self.sb(or(&errs)) }
+                Res {
+                    slot: Self::present(Sv::Rec(m)),
+                    err: self.sb(or(&errs)),
+                }
             }
             Op::Vector => {
                 let mut items = vec![];
@@ -730,41 +988,65 @@ impl Smt {
                 for a in &n.args {
                     let c = self.encode(a, env)?;
                     errs.push(Self::bad(&c));
-                    items.push(Slot { pres: "true".into(), null: "false".into(), v: c.slot.v });
+                    items.push(Slot {
+                        pres: "true".into(),
+                        null: "false".into(),
+                        v: c.slot.v,
+                    });
                 }
-                Res { slot: Self::present(Sv::Vec { len: items.len().to_string(), items }), err: self.sb(or(&errs)) }
+                Res {
+                    slot: Self::present(Sv::Vec {
+                        len: items.len().to_string(),
+                        items,
+                    }),
+                    err: self.sb(or(&errs)),
+                }
             }
             Op::MapEnum { cases, default } => {
                 let a = self.encode(&n.args[0], env)?;
-                let Sv::S { id, .. } = &a.slot.v else { return unsup(at, "map_enum on non-string") };
+                let Sv::S { id, .. } = &a.slot.v else {
+                    return unsup(at, "map_enum on non-string");
+                };
                 let id = id.clone();
                 let (mut oid, mut olen, mut uncovered) = match default {
                     Some(d) => {
-                        let Sv::S { id, len } = self.lit_str(d) else { unreachable!() };
+                        let Sv::S { id, len } = self.lit_str(d) else {
+                            unreachable!()
+                        };
                         (id, len, "false".to_string())
                     }
                     None => ("0".to_string(), "0".to_string(), "true".to_string()),
                 };
                 for (k, o) in cases.iter().rev() {
                     let kid = self.strings.id(k).expect("case").to_string();
-                    let Sv::S { id: vid, len: vlen } = self.lit_str(o) else { unreachable!() };
+                    let Sv::S { id: vid, len: vlen } = self.lit_str(o) else {
+                        unreachable!()
+                    };
                     let c = eq(&id, &kid);
                     oid = ite(&c, &vid, &oid);
                     olen = ite(&c, &vlen, &olen);
                     uncovered = ite(&c, "false", &uncovered);
                 }
-                let v = Sv::S { id: self.si(oid), len: self.si(olen) };
+                let v = Sv::S {
+                    id: self.si(oid),
+                    len: self.si(olen),
+                };
                 let unc = self.sb(uncovered);
                 self.lifted(&a, v, unc)
             }
             Op::If => {
                 let c = self.encode(&n.args[0], env)?;
-                let Sv::B(cv) = &c.slot.v else { return unsup(at, "non-boolean condition") };
+                let Sv::B(cv) = &c.slot.v else {
+                    return unsup(at, "non-boolean condition");
+                };
                 let cv = cv.clone();
                 let t = self.encode(&n.args[1], env)?;
                 let o = self.encode(&n.args[2], env)?;
                 let cbad = Self::bad(&c);
-                let err = self.sb(or(&[cbad.clone(), and(&[not(&cbad), ite(&cv, &t.err, &o.err)])]));
+                let err = self.sb(or(&[
+                    cbad.clone(),
+                    and(&[not(&cbad), ite(&cv, &t.err, &o.err)]),
+                ]));
                 let slot = self.merge_slot(&cv, &t.slot, &o.slot, at)?;
                 Res { slot, err }
             }
@@ -773,7 +1055,10 @@ impl Smt {
                 let b = self.encode(&n.args[1], env)?;
                 let e = self.eq_slot(&a.slot, &b.slot);
                 let v = if matches!(n.op, Op::Eq) { e } else { not(&e) };
-                Res { slot: Self::present(Sv::B(v)), err: self.sb(or(&[a.err, b.err])) }
+                Res {
+                    slot: Self::present(Sv::B(v)),
+                    err: self.sb(or(&[a.err, b.err])),
+                }
             }
             Op::Lt | Op::Le | Op::Gt | Op::Ge => {
                 let a = self.encode(&n.args[0], env)?;
@@ -790,14 +1075,19 @@ impl Smt {
                     _ => ">=",
                 };
                 let err = self.sb(or(&[Self::bad(&a), Self::bad(&b)]));
-                Res { slot: Self::present(Sv::B(self.sb(format!("({op} {x} {y})")))), err }
+                Res {
+                    slot: Self::present(Sv::B(self.sb(format!("({op} {x} {y})")))),
+                    err,
+                }
             }
             Op::And | Op::Or => {
                 let is_and = matches!(n.op, Op::And);
                 let mut parts = vec![];
                 for a in &n.args {
                     let r = self.encode(a, env)?;
-                    let Sv::B(v) = &r.slot.v else { return unsup(at, "non-boolean operand") };
+                    let Sv::B(v) = &r.slot.v else {
+                        return unsup(at, "non-boolean operand");
+                    };
                     parts.push((Self::bad(&r), v.clone()));
                 }
                 // err = bad1 ∨ (cont1 ∧ (bad2 ∨ (cont2 ∧ ...)))
@@ -808,12 +1098,20 @@ impl Smt {
                 }
                 let vals: Vec<String> = parts.iter().map(|p| p.1.clone()).collect();
                 let v = if is_and { and(&vals) } else { or(&vals) };
-                Res { slot: Self::present(Sv::B(self.sb(v))), err: self.sb(err) }
+                Res {
+                    slot: Self::present(Sv::B(self.sb(v))),
+                    err: self.sb(err),
+                }
             }
             Op::Not => {
                 let a = self.encode(&n.args[0], env)?;
-                let Sv::B(v) = &a.slot.v else { return unsup(at, "non-boolean operand") };
-                Res { slot: Self::present(Sv::B(not(v))), err: Self::bad(&a) }
+                let Sv::B(v) = &a.slot.v else {
+                    return unsup(at, "non-boolean operand");
+                };
+                Res {
+                    slot: Self::present(Sv::B(not(v))),
+                    err: Self::bad(&a),
+                }
             }
             Op::IsMissing | Op::IsNull | Op::IsPresent => {
                 let a = self.encode(&n.args[0], env)?;
@@ -822,9 +1120,15 @@ impl Smt {
                     Op::IsNull => and(&[a.slot.pres.clone(), a.slot.null.clone()]),
                     _ => and(&[a.slot.pres.clone(), not(&a.slot.null)]),
                 };
-                Res { slot: Self::present(Sv::B(self.sb(v))), err: a.err }
+                Res {
+                    slot: Self::present(Sv::B(self.sb(v))),
+                    err: a.err,
+                }
             }
-            Op::Coalesce { has_missing, has_null } => {
+            Op::Coalesce {
+                has_missing,
+                has_null,
+            } => {
                 let v = self.encode(&n.args[0], env)?;
                 let mut slot = v.slot.clone();
                 let mut errs = vec![v.err.clone()];
@@ -846,7 +1150,10 @@ impl Smt {
                 if let Some(m) = m_alt {
                     slot = self.merge_slot(&is_missing, &m, &slot, at)?;
                 }
-                Res { slot, err: self.sb(or(&errs)) }
+                Res {
+                    slot,
+                    err: self.sb(or(&errs)),
+                }
             }
             Op::Add | Op::Sub | Op::Mul => {
                 let a = self.encode(&n.args[0], env)?;
@@ -873,7 +1180,10 @@ impl Smt {
                 };
                 e.push(out_i64(&r));
                 let err = self.sb(or(&[pre.clone(), and(&[not(&pre), or(&e)])]));
-                Res { slot: Self::present(Sv::N { t: r, scale: s }), err }
+                Res {
+                    slot: Self::present(Sv::N { t: r, scale: s }),
+                    err,
+                }
             }
             Op::Neg => {
                 let a = self.encode(&n.args[0], env)?;
@@ -891,14 +1201,24 @@ impl Smt {
                     (r, e)
                 } else {
                     let d = pow10(s - t).unwrap_or(1);
-                    (self.si(format!("(div {x} {})", int(d))), format!("(not (= (mod {x} {}) 0))", int(d)))
+                    (
+                        self.si(format!("(div {x} {})", int(d))),
+                        format!("(not (= (mod {x} {}) 0))", int(d)),
+                    )
                 };
                 self.lifted(&a, Sv::N { t: r, scale: 0 }, e)
             }
             Op::FromMinorUnits { scale } => {
                 let a = self.encode(&n.args[0], env)?;
                 let (x, _) = Self::num(&a.slot.v, at)?;
-                self.lifted(&a, Sv::N { t: x, scale: *scale }, "false".into())
+                self.lifted(
+                    &a,
+                    Sv::N {
+                        t: x,
+                        scale: *scale,
+                    },
+                    "false".into(),
+                )
             }
             Op::Rescale { scale: t, rounding } => {
                 let a = self.encode(&n.args[0], env)?;
@@ -914,12 +1234,19 @@ impl Smt {
                 };
                 self.lifted(&a, Sv::N { t: r, scale: *t }, e)
             }
-            Op::ScaleRatio { numer, denom, scale: t, rounding } => {
+            Op::ScaleRatio {
+                numer,
+                denom,
+                scale: t,
+                rounding,
+            } => {
                 let a = self.encode(&n.args[0], env)?;
                 let (x, s) = Self::num(&a.slot.v, at)?;
                 let k = (*numer as i128).checked_mul(pow10(*t).unwrap_or(1));
                 let d = (*denom as i128).checked_mul(pow10(s).unwrap_or(1));
-                let (Some(k), Some(d)) = (k, d) else { return unsup(at, "ratio constants overflow i128") };
+                let (Some(k), Some(d)) = (k, d) else {
+                    return unsup(at, "ratio constants overflow i128");
+                };
                 if d <= 0 {
                     return unsup(at, "non-positive ratio denominator");
                 }
@@ -938,21 +1265,39 @@ impl Smt {
                         let r = self.si(format!("(div {t} {})", int(d)));
                         let lo = min.map(|x| x as i128).unwrap_or(I64_MIN);
                         let hi = max.map(|x| x as i128).unwrap_or(I64_MAX);
-                        (Sv::N { t: r.clone(), scale: 0 }, or(&[format!("(not (= (mod {t} {}) 0))", int(d)), not(&in_range(&r, lo, hi))]))
+                        (
+                            Sv::N {
+                                t: r.clone(),
+                                scale: 0,
+                            },
+                            or(&[
+                                format!("(not (= (mod {t} {}) 0))", int(d)),
+                                not(&in_range(&r, lo, hi)),
+                            ]),
+                        )
                     }
                     (td @ Ty::Decimal { scale: ts, .. }, Sv::N { t, scale }) => {
                         let (r, e0) = if ts >= scale {
-                            (self.si(mulc(t, pow10(ts - scale).unwrap_or(1))), "false".to_string())
+                            (
+                                self.si(mulc(t, pow10(ts - scale).unwrap_or(1))),
+                                "false".to_string(),
+                            )
                         } else {
                             let d = pow10(scale - ts).unwrap_or(1);
-                            (self.si(format!("(div {t} {})", int(d))), format!("(not (= (mod {t} {}) 0))", int(d)))
+                            (
+                                self.si(format!("(div {t} {})", int(d))),
+                                format!("(not (= (mod {t} {}) 0))", int(d)),
+                            )
                         };
                         let nv = Sv::N { t: r, scale: *ts };
                         let ok = self.valid_v(&nv, td, at)?;
                         (nv, or(&[e0, not(&ok)]))
                     }
                     (Ty::Bool, Sv::B(_)) => (a.slot.v.clone(), "false".into()),
-                    (ty @ (Ty::Enum { .. } | Ty::String { .. } | Ty::Identifier { .. }), Sv::S { .. }) => {
+                    (
+                        ty @ (Ty::Enum { .. } | Ty::String { .. } | Ty::Identifier { .. }),
+                        Sv::S { .. },
+                    ) => {
                         let ok = self.valid_v(&a.slot.v, ty, at)?;
                         (a.slot.v.clone(), not(&ok))
                     }
@@ -961,17 +1306,30 @@ impl Smt {
                 self.lifted(&a, v, e)
             }
             Op::Concat | Op::ParseInt | Op::ToString | Op::TsDate => {
-                return unsup(at, format!("operation '{}' is runtime-only (outside the proof fragment)", op_name(&n.op)));
+                return unsup(
+                    at,
+                    format!(
+                        "operation '{}' is runtime-only (outside the proof fragment)",
+                        op_name(&n.op)
+                    ),
+                );
             }
             Op::Len => {
                 let a = self.encode(&n.args[0], env)?;
-                let Sv::Vec { len, .. } = &a.slot.v else { return unsup(at, "len on non-vector") };
-                let v = Sv::N { t: len.clone(), scale: 0 };
+                let Sv::Vec { len, .. } = &a.slot.v else {
+                    return unsup(at, "len on non-vector");
+                };
+                let v = Sv::N {
+                    t: len.clone(),
+                    scale: 0,
+                };
                 self.lifted(&a, v, "false".into())
             }
             Op::Index { index } => {
                 let a = self.encode(&n.args[0], env)?;
-                let Sv::Vec { len, items } = &a.slot.v else { return unsup(at, "index on non-vector") };
+                let Sv::Vec { len, items } = &a.slot.v else {
+                    return unsup(at, "index on non-vector");
+                };
                 let oob = format!("(<= {len} {index})");
                 let v = match items.get(*index as usize) {
                     Some(it) => it.v.clone(),
@@ -986,7 +1344,9 @@ impl Smt {
             }
             Op::Vmap => {
                 let a = self.encode(&n.args[0], env)?;
-                let Sv::Vec { len, items } = a.slot.v.clone() else { return unsup(at, "vmap on non-vector") };
+                let Sv::Vec { len, items } = a.slot.v.clone() else {
+                    return unsup(at, "vmap on non-vector");
+                };
                 let mut out = vec![];
                 let mut errs = vec![];
                 for (i, it) in items.iter().enumerate() {
@@ -995,7 +1355,11 @@ impl Smt {
                     env.items.pop();
                     let r = r?;
                     errs.push(and(&[format!("(< {i} {len})"), Self::bad(&r)]));
-                    out.push(Slot { pres: "true".into(), null: "false".into(), v: r.slot.v });
+                    out.push(Slot {
+                        pres: "true".into(),
+                        null: "false".into(),
+                        v: r.slot.v,
+                    });
                 }
                 let e = or(&errs);
                 self.lifted(&a, Sv::Vec { len, items: out }, e)
@@ -1012,10 +1376,16 @@ impl Smt {
             errs.push(r.err);
             m.insert(o.name.clone(), r.slot);
         }
-        Ok(Res { slot: Self::present(Sv::Rec(m)), err: self.sb(or(&errs)) })
+        Ok(Res {
+            slot: Self::present(Sv::Rec(m)),
+            err: self.sb(or(&errs)),
+        })
     }
 }
 
 fn op_name(o: &Op) -> String {
-    serde_json::to_value(o).ok().and_then(|v| v.get("op").and_then(|x| x.as_str().map(String::from))).unwrap_or_default()
+    serde_json::to_value(o)
+        .ok()
+        .and_then(|v| v.get("op").and_then(|x| x.as_str().map(String::from)))
+        .unwrap_or_default()
 }

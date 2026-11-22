@@ -85,7 +85,11 @@ fn lex(text: &str, max: usize) -> Result<Vec<(T, usize)>, Diagnostic> {
             i += 1;
         }
         if out.len() > max {
-            return Err(Diagnostic::error("LIMIT_NODES", "", "DDL exceeds token limit"));
+            return Err(Diagnostic::error(
+                "LIMIT_NODES",
+                "",
+                "DDL exceeds token limit",
+            ));
         }
     }
     Ok(out)
@@ -144,16 +148,41 @@ fn group(toks: &[(T, usize)], i: usize) -> Option<(Vec<(T, usize)>, usize)> {
 }
 
 fn nums(inner: &[(T, usize)]) -> Vec<u32> {
-    inner.iter().filter_map(|t| if let T::Num(n) = &t.0 { n.parse().ok() } else { None }).collect()
+    inner
+        .iter()
+        .filter_map(|t| {
+            if let T::Num(n) = &t.0 {
+                n.parse().ok()
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 fn strs(inner: &[(T, usize)]) -> Vec<String> {
-    inner.iter().filter_map(|t| if let T::Str(n) = &t.0 { Some(n.clone()) } else { None }).collect()
+    inner
+        .iter()
+        .filter_map(|t| {
+            if let T::Str(n) = &t.0 {
+                Some(n.clone())
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 /// Parse a column type starting at token index i; returns (type, next index).
 fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, usize) {
-    let Some(name) = toks.get(i).and_then(|t| ident(&t.0)) else { return (Ty::Opaque { reason: "missing type".into() }, i) };
+    let Some(name) = toks.get(i).and_then(|t| ident(&t.0)) else {
+        return (
+            Ty::Opaque {
+                reason: "missing type".into(),
+            },
+            i,
+        );
+    };
     let lname = name.to_ascii_lowercase();
     i += 1;
     let mut args: Option<Vec<(T, usize)>> = None;
@@ -161,24 +190,60 @@ fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, us
         args = Some(g);
         i = j;
     }
-    let follows = |i: usize, words: &[&str]| words.iter().enumerate().all(|(k, w)| toks.get(i + k).is_some_and(|t| kw(&t.0, w)));
+    let follows = |i: usize, words: &[&str]| {
+        words
+            .iter()
+            .enumerate()
+            .all(|(k, w)| toks.get(i + k).is_some_and(|t| kw(&t.0, w)))
+    };
     let ty = match lname.as_str() {
-        "smallint" | "int2" => Ty::Int { min: Some(i16::MIN as i64), max: Some(i16::MAX as i64) },
-        "tinyint" => Ty::Int { min: Some(-128), max: Some(127) },
-        "int" | "integer" | "int4" | "mediumint" => Ty::Int { min: Some(i32::MIN as i64), max: Some(i32::MAX as i64) },
+        "smallint" | "int2" => Ty::Int {
+            min: Some(i16::MIN as i64),
+            max: Some(i16::MAX as i64),
+        },
+        "tinyint" => Ty::Int {
+            min: Some(-128),
+            max: Some(127),
+        },
+        "int" | "integer" | "int4" | "mediumint" => Ty::Int {
+            min: Some(i32::MIN as i64),
+            max: Some(i32::MAX as i64),
+        },
         "bigint" | "int8" => Ty::int(),
-        "serial" => Ty::Int { min: Some(1), max: Some(i32::MAX as i64) },
-        "bigserial" => Ty::Int { min: Some(1), max: None },
+        "serial" => Ty::Int {
+            min: Some(1),
+            max: Some(i32::MAX as i64),
+        },
+        "bigserial" => Ty::Int {
+            min: Some(1),
+            max: None,
+        },
         "numeric" | "decimal" | "dec" => match args.as_ref().map(|a| nums(a)) {
-            Some(n) if n.len() == 2 && n[0] <= 18 => Ty::Decimal { precision: n[0], scale: n[1], min: None, max: None, max_fraction_digits: None },
-            Some(n) if n.len() == 1 && n[0] <= 18 => Ty::Decimal { precision: n[0], scale: 0, min: None, max: None, max_fraction_digits: None },
-            _ => Ty::Opaque { reason: "numeric without precision/scale ≤ 18".into() },
+            Some(n) if n.len() == 2 && n[0] <= 18 => Ty::Decimal {
+                precision: n[0],
+                scale: n[1],
+                min: None,
+                max: None,
+                max_fraction_digits: None,
+            },
+            Some(n) if n.len() == 1 && n[0] <= 18 => Ty::Decimal {
+                precision: n[0],
+                scale: 0,
+                min: None,
+                max: None,
+                max_fraction_digits: None,
+            },
+            _ => Ty::Opaque {
+                reason: "numeric without precision/scale ≤ 18".into(),
+            },
         },
         "real" | "float" | "float4" | "float8" | "double" => {
             if follows(i, &["precision"]) {
                 i += 1;
             }
-            Ty::Opaque { reason: "binary floating point column".into() }
+            Ty::Opaque {
+                reason: "binary floating point column".into(),
+            }
         }
         "varchar" | "nvarchar" | "char" | "nchar" | "character" | "text" | "citext" | "string" => {
             if follows(i, &["varying"]) {
@@ -188,7 +253,12 @@ fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, us
                     i = j;
                 }
             }
-            Ty::String { min_len: 0, max_len: args.as_ref().and_then(|a| nums(a).first().copied()), pattern: None, format: None }
+            Ty::String {
+                min_len: 0,
+                max_len: args.as_ref().and_then(|a| nums(a).first().copied()),
+                pattern: None,
+                format: None,
+            }
         }
         "boolean" | "bool" => Ty::Bool,
         "date" => Ty::Date,
@@ -201,24 +271,46 @@ fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, us
                 if follows(i, &["without", "time", "zone"]) {
                     i += 3;
                 }
-                Ty::Opaque { reason: "timestamp without time zone (local time is ambiguous)".into() }
+                Ty::Opaque {
+                    reason: "timestamp without time zone (local time is ambiguous)".into(),
+                }
             }
         }
-        "uuid" => Ty::Identifier { namespace: "uuid".into(), max_len: Some(36), pattern: None },
+        "uuid" => Ty::Identifier {
+            namespace: "uuid".into(),
+            max_len: Some(36),
+            pattern: None,
+        },
         "enum" => {
             let mut v = args.as_ref().map(|a| strs(a)).unwrap_or_default();
             v.sort();
             v.dedup();
             Ty::Enum { values: v }
         }
-        other if enum_types.iter().any(|e| e.eq_ignore_ascii_case(other)) => {
-            Ty::Ref { name: enum_types.iter().find(|e| e.eq_ignore_ascii_case(other)).cloned().unwrap_or_default() }
-        }
-        other => Ty::Opaque { reason: format!("SQL type {other} not modeled") },
+        other if enum_types.iter().any(|e| e.eq_ignore_ascii_case(other)) => Ty::Ref {
+            name: enum_types
+                .iter()
+                .find(|e| e.eq_ignore_ascii_case(other))
+                .cloned()
+                .unwrap_or_default(),
+        },
+        other => Ty::Opaque {
+            reason: format!("SQL type {other} not modeled"),
+        },
     };
     // Postgres arrays: type[]
-    if toks.get(i).map(|t| &t.0) == Some(&T::P('[')) && toks.get(i + 1).map(|t| &t.0) == Some(&T::P(']')) {
-        return (Ty::Vector { item: Box::new(ty), min_len: 0, max_len: None, unique: false }, i + 2);
+    if toks.get(i).map(|t| &t.0) == Some(&T::P('['))
+        && toks.get(i + 1).map(|t| &t.0) == Some(&T::P(']'))
+    {
+        return (
+            Ty::Vector {
+                item: Box::new(ty),
+                min_len: 0,
+                max_len: None,
+                unique: false,
+            },
+            i + 2,
+        );
     }
     (ty, i)
 }
@@ -227,42 +319,56 @@ fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, us
 fn apply_check(expr: &[(T, usize)], fields: &mut [Field]) -> bool {
     let col = expr.first().and_then(|t| ident(&t.0));
     let Some(col) = col else { return false };
-    let Some(f) = fields.iter_mut().find(|f| f.name.eq_ignore_ascii_case(&col)) else { return false };
+    let Some(f) = fields
+        .iter_mut()
+        .find(|f| f.name.eq_ignore_ascii_case(&col))
+    else {
+        return false;
+    };
     let rest = &expr[1..];
     // col IN ('a', 'b')
     if rest.first().is_some_and(|t| kw(&t.0, "in")) {
-        if let Some((g, j)) = group(rest, 1) {
-            if j == rest.len() {
-                let vs = strs(&g);
-                if !vs.is_empty() && f.ty.is_stringy() {
-                    let mut vs = vs;
-                    vs.sort();
-                    vs.dedup();
-                    f.ty = Ty::Enum { values: vs };
-                    return true;
-                }
+        if let Some((g, j)) = group(rest, 1)
+            && j == rest.len()
+        {
+            let vs = strs(&g);
+            if !vs.is_empty() && f.ty.is_stringy() {
+                let mut vs = vs;
+                vs.sort();
+                vs.dedup();
+                f.ty = Ty::Enum { values: vs };
+                return true;
             }
         }
         return false;
     }
     // col BETWEEN a AND b
-    if rest.len() == 4 && kw(&rest[0].0, "between") && kw(&rest[2].0, "and") {
-        if let (T::Num(a), T::Num(b)) = (&rest[1].0, &rest[3].0) {
-            return set_bound(f, a, ">=") && set_bound(f, b, "<=");
-        }
+    if rest.len() == 4
+        && kw(&rest[0].0, "between")
+        && kw(&rest[2].0, "and")
+        && let (T::Num(a), T::Num(b)) = (&rest[1].0, &rest[3].0)
+    {
+        return set_bound(f, a, ">=") && set_bound(f, b, "<=");
     }
     // col OP n
-    let op: String = rest.iter().take_while(|t| matches!(t.0, T::P('<' | '>' | '='))).map(|t| if let T::P(c) = t.0 { c } else { ' ' }).collect();
-    if !op.is_empty() && rest.len() == op.len() + 1 {
-        if let T::Num(n) = &rest[op.len()].0 {
-            return set_bound(f, n, &op);
-        }
+    let op: String = rest
+        .iter()
+        .take_while(|t| matches!(t.0, T::P('<' | '>' | '=')))
+        .map(|t| if let T::P(c) = t.0 { c } else { ' ' })
+        .collect();
+    if !op.is_empty()
+        && rest.len() == op.len() + 1
+        && let T::Num(n) = &rest[op.len()].0
+    {
+        return set_bound(f, n, &op);
     }
     false
 }
 
 fn set_bound(f: &mut Field, n: &str, op: &str) -> bool {
-    let Ok((u, s)) = parse_decimal(n) else { return false };
+    let Ok((u, s)) = parse_decimal(n) else {
+        return false;
+    };
     match &mut f.ty {
         Ty::Int { min, max } => {
             if s != 0 {
@@ -293,30 +399,53 @@ fn set_bound(f: &mut Field, n: &str, op: &str) -> bool {
     }
 }
 
-pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Result<SchemaIr, Vec<Diagnostic>> {
+pub fn import(
+    name: &str,
+    text: &str,
+    digest: &str,
+    opts: &ImportOptions,
+) -> Result<SchemaIr, Vec<Diagnostic>> {
     let toks = lex(text, opts.limits.max_nodes * 20).map_err(|d| vec![d])?;
-    let mut s = SchemaIr::new(name, "sql-ddl", "postgresql/mysql subset", digest.to_string());
-    let stmts: Vec<Vec<(T, usize)>> = toks.split(|t| t.0 == T::P(';')).map(|x| x.to_vec()).filter(|x| !x.is_empty()).collect();
+    let mut s = SchemaIr::new(
+        name,
+        "sql-ddl",
+        "postgresql/mysql subset",
+        digest.to_string(),
+    );
+    let stmts: Vec<Vec<(T, usize)>> = toks
+        .split(|t| t.0 == T::P(';'))
+        .map(|x| x.to_vec())
+        .filter(|x| !x.is_empty())
+        .collect();
     let mut enum_types: Vec<String> = vec![];
     // First pass: enum types.
     for st in &stmts {
-        if st.len() > 5 && kw(&st[0].0, "create") && kw(&st[1].0, "type") && kw(&st[3].0, "as") && kw(&st[4].0, "enum") {
-            if let (Some(n), Some((g, _))) = (ident(&st[2].0), group(st, 5)) {
-                let mut v = strs(&g);
-                v.sort();
-                v.dedup();
-                enum_types.push(n.clone());
-                s.entities.insert(n, Ty::Enum { values: v });
-            }
+        if st.len() > 5
+            && kw(&st[0].0, "create")
+            && kw(&st[1].0, "type")
+            && kw(&st[3].0, "as")
+            && kw(&st[4].0, "enum")
+            && let (Some(n), Some((g, _))) = (ident(&st[2].0), group(st, 5))
+        {
+            let mut v = strs(&g);
+            v.sort();
+            v.dedup();
+            enum_types.push(n.clone());
+            s.entities.insert(n, Ty::Enum { values: v });
         }
     }
     for st in &stmts {
         let line = st[0].1;
-        let is_create_table = kw(&st[0].0, "create") && st.iter().take(4).any(|t| kw(&t.0, "table"));
+        let is_create_table =
+            kw(&st[0].0, "create") && st.iter().take(4).any(|t| kw(&t.0, "table"));
         if !is_create_table {
             if !(kw(&st[0].0, "create") && st.get(1).is_some_and(|t| kw(&t.0, "type"))) {
                 let first = ident(&st[0].0).unwrap_or_default().to_uppercase();
-                let mut d = Diagnostic::warning("SQL_STATEMENT_IGNORED", "", format!("{first} statement ignored; DDL is parsed, never executed"));
+                let mut d = Diagnostic::warning(
+                    "SQL_STATEMENT_IGNORED",
+                    "",
+                    format!("{first} statement ignored; DDL is parsed, never executed"),
+                );
                 d.span = Some(Span { line, col: 1 });
                 s.diagnostics.push(d);
             }
@@ -327,7 +456,11 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
             i += 3;
         }
         let Some(mut tname) = st.get(i).and_then(|t| ident(&t.0)) else {
-            return Err(vec![Diagnostic::error("SQL_SYNTAX", "", "CREATE TABLE without a name")]);
+            return Err(vec![Diagnostic::error(
+                "SQL_SYNTAX",
+                "",
+                "CREATE TABLE without a name",
+            )]);
         };
         i += 1;
         while st.get(i).map(|t| &t.0) == Some(&T::P('.')) {
@@ -335,30 +468,46 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
             i += 2;
         }
         let Some((body, _)) = group(st, i) else {
-            return Err(vec![Diagnostic::error("SQL_SYNTAX", "", format!("CREATE TABLE {tname} without column list"))]);
+            return Err(vec![Diagnostic::error(
+                "SQL_SYNTAX",
+                "",
+                format!("CREATE TABLE {tname} without column list"),
+            )]);
         };
         let mut fields: Vec<Field> = vec![];
         let mut checks: Vec<(Vec<(T, usize)>, String)> = vec![];
         let mut pk: Vec<String> = vec![];
         for item in split_top(&body) {
             let head = &item[0].0;
-            if kw(head, "constraint") || kw(head, "primary") || kw(head, "unique") || kw(head, "check") || kw(head, "foreign") || kw(head, "key") || kw(head, "index") {
+            if kw(head, "constraint")
+                || kw(head, "primary")
+                || kw(head, "unique")
+                || kw(head, "check")
+                || kw(head, "foreign")
+                || kw(head, "key")
+                || kw(head, "index")
+            {
                 let start = if kw(head, "constraint") { 2 } else { 0 };
                 if item.get(start).is_some_and(|t| kw(&t.0, "primary")) {
-                    if let Some(pos) = item.iter().position(|t| t.0 == T::P('(')) {
-                        if let Some((g, _)) = group(&item, pos) {
-                            pk.extend(g.iter().filter_map(|t| ident(&t.0)));
-                        }
+                    if let Some(pos) = item.iter().position(|t| t.0 == T::P('('))
+                        && let Some((g, _)) = group(&item, pos)
+                    {
+                        pk.extend(g.iter().filter_map(|t| ident(&t.0)));
                     }
                 } else if item.get(start).is_some_and(|t| kw(&t.0, "check")) {
                     if let Some((g, _)) = group(&item, start + 1) {
-                        checks.push((g, format!("{tname}")));
+                        checks.push((g, tname.to_string()));
                     }
                 } else {
                     s.unsupported.push(OpaqueConstraint {
                         path: tname.clone(),
                         keyword: "table constraint".into(),
-                        value: serde_json::Value::String(item.iter().filter_map(|t| ident(&t.0)).collect::<Vec<_>>().join(" ")),
+                        value: serde_json::Value::String(
+                            item.iter()
+                                .filter_map(|t| ident(&t.0))
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        ),
                         reason: "table constraint not modeled".into(),
                     });
                 }
@@ -368,7 +517,10 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
             let (ty, mut j) = col_type(&item, 1, &enum_types);
             let mut nullable = true;
             let mut f = Field::new(&cname, ty, true, true);
-            f.source = Some(SourceLoc { pointer: format!("{tname}.{cname}"), line: Some(item[0].1) });
+            f.source = Some(SourceLoc {
+                pointer: format!("{tname}.{cname}"),
+                line: Some(item[0].1),
+            });
             while j < item.len() {
                 let t = &item[j].0;
                 if kw(t, "not") && item.get(j + 1).is_some_and(|t| kw(&t.0, "null")) {
@@ -392,9 +544,19 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
                     } else {
                         j += 1;
                     }
-                    s.unsupported.push(OpaqueConstraint { path: format!("{tname}.{cname}"), keyword: "DEFAULT".into(), value: serde_json::Value::Null, reason: "database defaults are never applied implicitly".into() });
+                    s.unsupported.push(OpaqueConstraint {
+                        path: format!("{tname}.{cname}"),
+                        keyword: "DEFAULT".into(),
+                        value: serde_json::Value::Null,
+                        reason: "database defaults are never applied implicitly".into(),
+                    });
                 } else if kw(t, "references") {
-                    s.unsupported.push(OpaqueConstraint { path: format!("{tname}.{cname}"), keyword: "REFERENCES".into(), value: serde_json::Value::Null, reason: "foreign keys are not modeled".into() });
+                    s.unsupported.push(OpaqueConstraint {
+                        path: format!("{tname}.{cname}"),
+                        keyword: "REFERENCES".into(),
+                        value: serde_json::Value::Null,
+                        reason: "foreign keys are not modeled".into(),
+                    });
                     j += 2;
                     if let Some((_, k)) = group(&item, j) {
                         j = k;
@@ -422,10 +584,20 @@ pub fn import(name: &str, text: &str, digest: &str, opts: &ImportOptions) -> Res
                 });
             }
         }
-        s.entities.insert(tname, Ty::Record { fields, closed: true });
+        s.entities.insert(
+            tname,
+            Ty::Record {
+                fields,
+                closed: true,
+            },
+        );
     }
     if s.entities.is_empty() {
-        return Err(vec![Diagnostic::error("SCHEMA_EMPTY", "", "no CREATE TABLE statements found")]);
+        return Err(vec![Diagnostic::error(
+            "SCHEMA_EMPTY",
+            "",
+            "no CREATE TABLE statements found",
+        )]);
     }
     Ok(crate::finish(s))
 }

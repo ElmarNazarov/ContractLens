@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-worker
+  labels: {{- include "cl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: worker}}
+  template:
+    metadata:
+      labels: {{- include "cl.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 10001, fsGroup: 10001}
+      containers:
+        - name: worker
+          image: {{ .Values.image.server }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["--role", "worker"]
+          env:
+            {{- include "cl.serverEnv" . | nindent 12 }}
+            {{- if eq "worker" "worker" }}
+            - name: CONTRACTLENS_WORKERS
+              value: {{ .Values.worker.threads | quote }}
+            {{- end }}
+          {{- include "cl.security" . | nindent 10 }}
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          {{- if eq "worker" "api" }}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 15}
+          {{- end }}
+          volumeMounts:
+            - {name: cas, mountPath: /var/lib/contractlens}
+            - {name: tmp, mountPath: /tmp}
+            {{- if .Values.signingKeySecret }}
+            - {name: signing, mountPath: /secrets/signing, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: cas, persistentVolumeClaim: {claimName: {{ .Release.Name }}-cas}}
+        - {name: tmp, emptyDir: {}}
+        {{- if .Values.signingKeySecret }}
+        - {name: signing, secret: {secretName: {{ .Values.signingKeySecret }}}}
+        {{- end }}
