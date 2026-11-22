@@ -1,0 +1,17 @@
+{
+ "id": "A1-rename-8",
+ "category": "valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "roundtrip_left": "PROVED",
+   "roundtrip_right": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "bijective field rename",
+ "holdout": false
+}

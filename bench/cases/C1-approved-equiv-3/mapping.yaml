@@ -1,0 +1,12 @@
+apiVersion: contractlens.io/v1
+name: approved
+source: src#S
+target: tgt#T
+mode: preserve_selected
+preserve:
+  - id
+  - {path: st, equiv: [[v0, v1]]}
+lossPolicy: {reviewer: domain-owner}
+mapping:
+  id: {op: field, path: id}
+  st: {op: map_enum, value: {op: field, path: st}, cases: {v0: w0, v1: w0, v2: w2}}

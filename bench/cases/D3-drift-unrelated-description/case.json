@@ -1,0 +1,17 @@
+{
+ "id": "D3-drift-unrelated-description",
+ "category": "drift_multihop",
+ "kind": "drift",
+ "expect": {
+  "exit": 0
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "drift": {
+  "old": "old.json",
+  "new": "new.json"
+ },
+ "note": "no semantic change",
+ "holdout": true
+}

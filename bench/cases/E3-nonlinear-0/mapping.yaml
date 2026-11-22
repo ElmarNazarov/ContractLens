@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: mul
+source: src#S
+target: tgt#T
+mode: preserve_selected
+preserve: []
+mapping:
+  p: {op: mul, a: {op: field, path: a}, b: {op: field, path: b}}

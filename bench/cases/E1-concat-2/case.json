@@ -1,0 +1,16 @@
+{
+ "id": "E1-concat-2",
+ "category": "unsupported_empty",
+ "kind": "verify",
+ "expect": {
+  "verdict": "inconclusive",
+  "obligations": {
+   "collision:id": "UNKNOWN"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "concat is outside the proof fragment",
+ "holdout": true
+}

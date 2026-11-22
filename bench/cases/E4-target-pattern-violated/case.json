@@ -1,0 +1,16 @@
+{
+ "id": "E4-target-pattern-violated",
+ "category": "unsupported_empty",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "target_validity": "UNKNOWN"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "no proof either way, but sampled inputs violate the target pattern",
+ "holdout": false
+}

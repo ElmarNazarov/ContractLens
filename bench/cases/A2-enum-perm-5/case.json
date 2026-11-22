@@ -1,0 +1,16 @@
+{
+ "id": "A2-enum-perm-5",
+ "category": "valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "roundtrip_left": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "enum permutation is invertible",
+ "holdout": true
+}

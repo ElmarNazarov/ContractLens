@@ -1,0 +1,17 @@
+{
+ "id": "A3-int-widen-5",
+ "category": "valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "target_validity": "PROVED",
+   "collision:n": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "target range contains source range",
+ "holdout": false
+}

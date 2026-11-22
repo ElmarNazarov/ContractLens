@@ -1,0 +1,17 @@
+{
+ "id": "D3-drift-source-range-widened",
+ "category": "drift_multihop",
+ "kind": "drift",
+ "expect": {
+  "exit": 3
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "drift": {
+  "old": "old.json",
+  "new": "new.json"
+ },
+ "note": "values above 100 no longer fit",
+ "holdout": false
+}

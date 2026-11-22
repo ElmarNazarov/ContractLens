@@ -1,0 +1,25 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "S",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "id",
+  "email",
+  "note"
+ ],
+ "properties": {
+  "id": {
+   "type": "string",
+   "maxLength": 20
+  },
+  "email": {
+   "type": "string",
+   "maxLength": 20
+  },
+  "note": {
+   "type": "string",
+   "maxLength": 20
+  }
+ }
+}

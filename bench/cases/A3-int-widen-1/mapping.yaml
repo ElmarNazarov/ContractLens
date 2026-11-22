@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: widen
+source: src#S
+target: tgt#T
+mode: preserve_selected
+preserve: [n]
+mapping:
+  m: {op: field, path: n}

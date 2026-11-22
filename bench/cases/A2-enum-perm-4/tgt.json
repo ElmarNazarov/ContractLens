@@ -1,0 +1,25 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "T",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "id",
+  "st"
+ ],
+ "properties": {
+  "id": {
+   "type": "string",
+   "maxLength": 20
+  },
+  "st": {
+   "type": "string",
+   "enum": [
+    "w0",
+    "w1",
+    "w2",
+    "w3"
+   ]
+  }
+ }
+}

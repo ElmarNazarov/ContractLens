@@ -1,0 +1,17 @@
+{
+ "id": "D1-chain-ok-1",
+ "category": "drift_multihop",
+ "kind": "compose",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "collision:st": "PROVED"
+  }
+ },
+ "mappings": [
+  "hop1.yaml",
+  "hop2.yaml"
+ ],
+ "note": "",
+ "holdout": false
+}

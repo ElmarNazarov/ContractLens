@@ -1,0 +1,32 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "S",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "id",
+  "st",
+  "wh"
+ ],
+ "properties": {
+  "id": {
+   "type": "string",
+   "maxLength": 20
+  },
+  "st": {
+   "type": "string",
+   "enum": [
+    "s0",
+    "s1",
+    "s2",
+    "s3",
+    "s4",
+    "s5"
+   ]
+  },
+  "wh": {
+   "type": "string",
+   "maxLength": 8
+  }
+ }
+}

@@ -1,0 +1,11 @@
+apiVersion: contractlens.io/v1
+name: rename
+source: src#S
+target: tgt#T
+mode: bijective
+mapping:
+  g0: {op: field, path: f0}
+  g1: {op: field, path: f1}
+  g2: {op: field, path: f2}
+  g3: {op: field, path: f3}
+  g4: {op: field, path: f4}

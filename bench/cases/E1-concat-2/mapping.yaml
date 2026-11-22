@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: concat
+source: src#S
+target: tgt#T
+mode: preserve_selected
+preserve: [id]
+mapping:
+  ref: {op: concat, parts: [{op: lit, value: 'P2-'}, {op: field, path: id}]}

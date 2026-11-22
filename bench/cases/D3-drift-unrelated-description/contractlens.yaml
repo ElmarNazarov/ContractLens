@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "D3-drift-unrelated-description",
+ "schemas": {
+  "old": {
+   "file": "old.json"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

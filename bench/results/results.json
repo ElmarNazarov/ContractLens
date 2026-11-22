@@ -1,0 +1,2872 @@
+{
+  "cases": [
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A1-rename-1",
+      "observed": {
+        "obligations": {
+          "collision:f0": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A1-rename-2",
+      "observed": {
+        "obligations": {
+          "collision:f0": "PROVED",
+          "collision:f1": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "A1-rename-3",
+      "observed": {
+        "obligations": {
+          "collision:f0": "PROVED",
+          "collision:f1": "PROVED",
+          "collision:f2": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A1-rename-4",
+      "observed": {
+        "obligations": {
+          "collision:f0": "PROVED",
+          "collision:f1": "PROVED",
+          "collision:f2": "PROVED",
+          "collision:f3": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A1-rename-5",
+      "observed": {
+        "obligations": {
+          "collision:f0": "PROVED",
+          "collision:f1": "PROVED",
+          "collision:f2": "PROVED",
+          "collision:f3": "PROVED",
+          "collision:f4": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "A1-rename-6",
+      "observed": {
+        "obligations": {
+          "collision:f0": "PROVED",
+          "collision:f1": "PROVED",
+          "collision:f2": "PROVED",
+          "collision:f3": "PROVED",
+          "collision:f4": "PROVED",
+          "collision:f5": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A1-rename-7",
+      "observed": {
+        "obligations": {
+          "collision:f0": "PROVED",
+          "collision:f1": "PROVED",
+          "collision:f2": "PROVED",
+          "collision:f3": "PROVED",
+          "collision:f4": "PROVED",
+          "collision:f5": "PROVED",
+          "collision:f6": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A1-rename-8",
+      "observed": {
+        "obligations": {
+          "collision:f0": "PROVED",
+          "collision:f1": "PROVED",
+          "collision:f2": "PROVED",
+          "collision:f3": "PROVED",
+          "collision:f4": "PROVED",
+          "collision:f5": "PROVED",
+          "collision:f6": "PROVED",
+          "collision:f7": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "A2-enum-perm-2",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A2-enum-perm-3",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A2-enum-perm-4",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "A2-enum-perm-5",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A2-enum-perm-6",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "roundtrip_left": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A2-enum-perm-7",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "roundtrip_left": "PROVED",
+          "roundtrip_right": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "target_validity": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "A3-int-widen-1",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "target_validity": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A3-int-widen-2",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "target_validity": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A3-int-widen-3",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "target_validity": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "A3-int-widen-4",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "target_validity": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A3-int-widen-5",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "target_validity": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A3-int-widen-6",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "A4-cents-1",
+      "observed": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A4-cents-2",
+      "observed": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A4-cents-3",
+      "observed": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "A4-cents-4",
+      "observed": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A4-cents-5",
+      "observed": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "target_validity": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A5-str-widen-1",
+      "observed": {
+        "obligations": {
+          "collision:s": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "target_validity": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "A5-str-widen-2",
+      "observed": {
+        "obligations": {
+          "collision:s": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "target_validity": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A5-str-widen-3",
+      "observed": {
+        "obligations": {
+          "collision:s": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "target_validity": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "A5-str-widen-4",
+      "observed": {
+        "obligations": {
+          "collision:s": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "valid",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "target_validity": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "A5-str-widen-5",
+      "observed": {
+        "obligations": {
+          "collision:s": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B1-enum-merge-3",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B1-enum-merge-4",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "B1-enum-merge-5",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B1-enum-merge-6",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B1-enum-merge-7",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "B1-enum-merge-8",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B1-enum-merge-9",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B1-enum-merge-10",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "B2-int-overflow-1",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B2-int-overflow-2",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B2-int-overflow-3",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "B2-int-overflow-4",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B2-int-overflow-5",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B2-int-overflow-6",
+      "observed": {
+        "obligations": {
+          "collision:n": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "B3-str-narrow-1",
+      "observed": {
+        "obligations": {
+          "collision:s": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B3-str-narrow-2",
+      "observed": {
+        "obligations": {
+          "collision:s": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B3-str-narrow-3",
+      "observed": {
+        "obligations": {
+          "collision:s": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "B3-str-narrow-4",
+      "observed": {
+        "obligations": {
+          "collision:s": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B3-str-narrow-5",
+      "observed": {
+        "obligations": {
+          "collision:s": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "target_validity": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B3-str-narrow-6",
+      "observed": {
+        "obligations": {
+          "collision:s": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "COUNTEREXAMPLE",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "B4-inexact-1",
+      "observed": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B4-inexact-2",
+      "observed": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B4-inexact-3",
+      "observed": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "B4-inexact-4",
+      "observed": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B4-inexact-5",
+      "observed": {
+        "obligations": {
+          "collision:amount": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 2,
+      "expect": {
+        "obligations": {
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B5-first-item-0",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:serials": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 2
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 2,
+      "expect": {
+        "obligations": {
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "B5-first-item-1",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:serials": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 2
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 2,
+      "expect": {
+        "obligations": {
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B5-first-item-2",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:serials": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 2
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:serials": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B5-first-item-3",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:serials": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:serials": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "B5-first-item-4",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:serials": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:a": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B6-combine-add",
+      "observed": {
+        "obligations": {
+          "collision:a": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:a": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B6-combine-sub",
+      "observed": {
+        "obligations": {
+          "collision:a": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:a": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "B6-combine-eq",
+      "observed": {
+        "obligations": {
+          "collision:a": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:a": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B6-combine-ne",
+      "observed": {
+        "obligations": {
+          "collision:a": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "counterexample",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:a": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "B6-combine-lt",
+      "observed": {
+        "obligations": {
+          "collision:a": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:st": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "C1-approved-equiv-3",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:st": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "C1-approved-equiv-4",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:st": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "C1-approved-equiv-5",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:st": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "C1-approved-equiv-6",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:st": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "C1-approved-equiv-7",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "C2-wrong-equiv-3",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "C2-wrong-equiv-4",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "C2-wrong-equiv-5",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "lens_get_put": "PROVED",
+          "lens_put_get": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "C3-lens-3",
+      "observed": {
+        "obligations": {
+          "domain_sat": "PROVED",
+          "lens_get_put": "PROVED",
+          "lens_put_get": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "lens_get_put": "PROVED",
+          "lens_put_get": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "C3-lens-4",
+      "observed": {
+        "obligations": {
+          "domain_sat": "PROVED",
+          "lens_get_put": "PROVED",
+          "lens_put_get": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "lens_get_put": "PROVED",
+          "lens_put_get": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "C3-lens-5",
+      "observed": {
+        "obligations": {
+          "domain_sat": "PROVED",
+          "lens_get_put": "PROVED",
+          "lens_put_get": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "lens_get_put": "PROVED",
+          "lens_put_get": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "C3-lens-6",
+      "observed": {
+        "obligations": {
+          "domain_sat": "PROVED",
+          "lens_get_put": "PROVED",
+          "lens_put_get": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "lens_or_approved_loss",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "lens_get_put": "PROVED",
+          "lens_put_get": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "C3-lens-7",
+      "observed": {
+        "obligations": {
+          "domain_sat": "PROVED",
+          "lens_get_put": "PROVED",
+          "lens_put_get": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "category": "lens_or_approved_loss",
+      "expect": {
+        "check": "error"
+      },
+      "holdout": false,
+      "id": "C4-invalid-complement-0",
+      "observed": {
+        "check": "error"
+      },
+      "pass": true,
+      "resolved": true
+    },
+    {
+      "category": "lens_or_approved_loss",
+      "expect": {
+        "check": "error"
+      },
+      "holdout": false,
+      "id": "C4-invalid-complement-1",
+      "observed": {
+        "check": "error"
+      },
+      "pass": true,
+      "resolved": true
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "drift_multihop",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:st": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "D1-chain-ok-0",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "drift_multihop",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:st": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "D1-chain-ok-1",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "drift_multihop",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:st": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "D1-chain-ok-2",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "PROVED",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "verified"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "drift_multihop",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "D2-chain-loss-0",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "drift_multihop",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "D2-chain-loss-1",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "drift_multihop",
+      "counterexamples": 1,
+      "expect": {
+        "obligations": {
+          "collision:st": "COUNTEREXAMPLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "D2-chain-loss-2",
+      "observed": {
+        "obligations": {
+          "collision:id": "PROVED",
+          "collision:st": "COUNTEREXAMPLE",
+          "domain_sat": "PROVED",
+          "target_validity": "PROVED",
+          "totality": "PROVED"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": true,
+      "validatedCounterexamples": 1
+    },
+    {
+      "category": "drift_multihop",
+      "expect": {
+        "exit": 3
+      },
+      "holdout": true,
+      "id": "D3-drift-source-enum-widened",
+      "observed": {
+        "affected": [
+          "S:st (enum_values_added, Widening as source, breaking)"
+        ],
+        "exit": 3
+      },
+      "pass": true,
+      "resolved": true
+    },
+    {
+      "category": "drift_multihop",
+      "expect": {
+        "exit": 3
+      },
+      "holdout": false,
+      "id": "D3-drift-source-range-widened",
+      "observed": {
+        "affected": [
+          "S:n (range_changed, Widening as source, breaking)"
+        ],
+        "exit": 3
+      },
+      "pass": true,
+      "resolved": true
+    },
+    {
+      "category": "drift_multihop",
+      "expect": {
+        "exit": 4
+      },
+      "holdout": false,
+      "id": "D3-drift-source-range-narrowed",
+      "observed": {
+        "affected": [
+          "S:n (range_changed, Narrowing as source)"
+        ],
+        "exit": 4
+      },
+      "pass": true,
+      "resolved": true
+    },
+    {
+      "category": "drift_multihop",
+      "expect": {
+        "exit": 0
+      },
+      "holdout": true,
+      "id": "D3-drift-unrelated-description",
+      "observed": {
+        "affected": [],
+        "exit": 0
+      },
+      "pass": true,
+      "resolved": true
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "unsupported_empty",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:id": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "E1-concat-0",
+      "observed": {
+        "obligations": {
+          "collision:id": "UNKNOWN",
+          "domain_sat": "PROVED",
+          "target_validity": "UNKNOWN",
+          "totality": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "pass": true,
+      "resolved": false,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "unsupported_empty",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:id": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "E1-concat-1",
+      "observed": {
+        "obligations": {
+          "collision:id": "UNKNOWN",
+          "domain_sat": "PROVED",
+          "target_validity": "UNKNOWN",
+          "totality": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "pass": true,
+      "resolved": false,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "unsupported_empty",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "collision:id": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "E1-concat-2",
+      "observed": {
+        "obligations": {
+          "collision:id": "UNKNOWN",
+          "domain_sat": "PROVED",
+          "target_validity": "UNKNOWN",
+          "totality": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "pass": true,
+      "resolved": false,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "unsupported_empty",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "domain_sat": "INVALID_DOMAIN",
+          "totality": "NOT_APPLICABLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "E2-empty-domain-0",
+      "observed": {
+        "obligations": {
+          "collision:n": "NOT_APPLICABLE",
+          "domain_sat": "INVALID_DOMAIN",
+          "target_validity": "NOT_APPLICABLE",
+          "totality": "NOT_APPLICABLE"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": false,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "unsupported_empty",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "domain_sat": "INVALID_DOMAIN",
+          "totality": "NOT_APPLICABLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "E2-empty-domain-1",
+      "observed": {
+        "obligations": {
+          "collision:n": "NOT_APPLICABLE",
+          "domain_sat": "INVALID_DOMAIN",
+          "target_validity": "NOT_APPLICABLE",
+          "totality": "NOT_APPLICABLE"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": false,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "unsupported_empty",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "domain_sat": "INVALID_DOMAIN",
+          "totality": "NOT_APPLICABLE"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "E2-empty-domain-2",
+      "observed": {
+        "obligations": {
+          "collision:n": "NOT_APPLICABLE",
+          "domain_sat": "INVALID_DOMAIN",
+          "target_validity": "NOT_APPLICABLE",
+          "totality": "NOT_APPLICABLE"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": false,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "unsupported_empty",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "target_validity": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "E3-nonlinear-0",
+      "observed": {
+        "obligations": {
+          "domain_sat": "PROVED",
+          "target_validity": "UNKNOWN",
+          "totality": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "pass": true,
+      "resolved": false,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "unsupported_empty",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "target_validity": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "E3-nonlinear-1",
+      "observed": {
+        "obligations": {
+          "domain_sat": "PROVED",
+          "target_validity": "UNKNOWN",
+          "totality": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "pass": true,
+      "resolved": false,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": false
+      },
+      "category": "unsupported_empty",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "target_validity": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "falseProved": false,
+      "holdout": true,
+      "id": "E4-target-pattern-same",
+      "observed": {
+        "obligations": {
+          "collision:code": "UNKNOWN",
+          "domain_sat": "PROVED",
+          "target_validity": "UNKNOWN",
+          "totality": "UNKNOWN"
+        },
+        "verdict": "inconclusive"
+      },
+      "pass": true,
+      "resolved": false,
+      "validatedCounterexamples": 0
+    },
+    {
+      "baseline": {
+        "found": true
+      },
+      "category": "unsupported_empty",
+      "counterexamples": 0,
+      "expect": {
+        "obligations": {
+          "target_validity": "UNKNOWN"
+        },
+        "verdict": "rejected"
+      },
+      "falseProved": false,
+      "holdout": false,
+      "id": "E4-target-pattern-violated",
+      "observed": {
+        "obligations": {
+          "collision:code": "UNKNOWN",
+          "domain_sat": "PROVED",
+          "target_validity": "UNKNOWN",
+          "totality": "UNKNOWN"
+        },
+        "verdict": "rejected"
+      },
+      "pass": true,
+      "resolved": false,
+      "validatedCounterexamples": 0
+    }
+  ],
+  "summary": {
+    "aiSuggestions": "not run: the model provider is off by default and the benchmark is offline",
+    "baselinePropertyTestsOnly": {
+      "counterexampleCasesFound": 35,
+      "of": 35
+    },
+    "cases": 100,
+    "counterexamples": 44,
+    "falseProved": 0,
+    "holdoutEligible": 30,
+    "holdoutResolved": 30,
+    "holdoutResolvedRate": 1.0,
+    "inconclusiveCases": 6,
+    "labelAgreement": 100,
+    "profile": {
+      "maxObligations": 100,
+      "maxVectorItems": 8,
+      "memoryMb": 1024,
+      "timeoutMs": 60000,
+      "totalBudgetMs": 1800000
+    },
+    "solver": {
+      "mode": "binary",
+      "name": "z3",
+      "version": "4.13.3"
+    },
+    "validatedCounterexamples": 44,
+    "wallSeconds": 9.10758125
+  }
+}

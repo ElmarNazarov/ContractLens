@@ -1,0 +1,15 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "S",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "f0"
+ ],
+ "properties": {
+  "f0": {
+   "type": "string",
+   "maxLength": 20
+  }
+ }
+}

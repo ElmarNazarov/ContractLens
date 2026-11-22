@@ -1,0 +1,16 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "D2-chain-loss-0",
+ "schemas": {
+  "a": {
+   "file": "a.json"
+  },
+  "b": {
+   "file": "b.json"
+  },
+  "c": {
+   "file": "c.json"
+  }
+ }
+}

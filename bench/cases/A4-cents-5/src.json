@@ -1,0 +1,17 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "S",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "amount"
+ ],
+ "properties": {
+  "amount": {
+   "type": "number",
+   "multipleOf": 0.01,
+   "minimum": 0,
+   "maximum": 10000000
+  }
+ }
+}

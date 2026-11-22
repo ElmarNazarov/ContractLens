@@ -1,0 +1,16 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "T",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "x"
+ ],
+ "properties": {
+  "x": {
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 2000
+  }
+ }
+}

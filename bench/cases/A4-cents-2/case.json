@@ -1,0 +1,17 @@
+{
+ "id": "A4-cents-2",
+ "category": "valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "totality": "PROVED",
+   "collision:amount": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "scale-2 decimal to cents is exact",
+ "holdout": false
+}

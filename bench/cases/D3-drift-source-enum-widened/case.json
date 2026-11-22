@@ -1,0 +1,17 @@
+{
+ "id": "D3-drift-source-enum-widened",
+ "category": "drift_multihop",
+ "kind": "drift",
+ "expect": {
+  "exit": 3
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "drift": {
+  "old": "old.json",
+  "new": "new.json"
+ },
+ "note": "new source value has no case",
+ "holdout": true
+}

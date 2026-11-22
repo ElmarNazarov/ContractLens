@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "D3-drift-source-range-narrowed",
+ "schemas": {
+  "old": {
+   "file": "old.json"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

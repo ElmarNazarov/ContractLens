@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: combine
+source: src#S
+target: tgt#T
+mode: preserve_selected
+preserve: [a]
+mapping:
+  x: {op: eq, a: {op: field, path: a}, b: {op: field, path: b}}

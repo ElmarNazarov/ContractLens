@@ -1,0 +1,16 @@
+{
+ "id": "B2-int-overflow-5",
+ "category": "counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "target_validity": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "source values above the target maximum",
+ "holdout": false
+}

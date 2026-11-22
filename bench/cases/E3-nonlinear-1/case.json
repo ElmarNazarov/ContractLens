@@ -1,0 +1,16 @@
+{
+ "id": "E3-nonlinear-1",
+ "category": "unsupported_empty",
+ "kind": "verify",
+ "expect": {
+  "verdict": "inconclusive",
+  "obligations": {
+   "target_validity": "UNKNOWN"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "non-linear arithmetic is outside the fragment",
+ "holdout": false
+}

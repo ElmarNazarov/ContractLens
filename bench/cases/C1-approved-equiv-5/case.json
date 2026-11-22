@@ -1,0 +1,16 @@
+{
+ "id": "C1-approved-equiv-5",
+ "category": "lens_or_approved_loss",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "collision:st": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "merge is the approved equivalence",
+ "holdout": false
+}
