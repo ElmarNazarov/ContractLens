@@ -1,0 +1,25 @@
+# GitLab CI template: contract drift and regression gate for a repository that uses ContractLens.
+# Include it from your .gitlab-ci.yml. The job never publishes anything; it only fails the pipeline.
+#
+#   include: {local: deploy/ci/gitlab-ci.yml}
+#
+# Requires an image with the contractlens CLI and z3 (for example one built from
+# deploy/docker/server.Dockerfile plus the CLI binary).
+contractlens:gate:
+  image: ${CONTRACTLENS_IMAGE}
+  stage: test
+  variables:
+    CONTRACTLENS_SOLVER: z3
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    # Re-verify every mapping; exit 3 (violation) or 4 (inconclusive) fails the job.
+    - for m in mappings/*.yaml; do contractlens verify "$m" || exit $?; done
+    # Compare each changed schema with the default branch and report affected mappings.
+    - git fetch --depth=1 origin "$CI_DEFAULT_BRANCH"
+    - |
+      for s in $(git diff --name-only "origin/$CI_DEFAULT_BRANCH" -- schemas/); do
+        git show "origin/$CI_DEFAULT_BRANCH:$s" > /tmp/old-schema 2>/dev/null || continue
+        for m in mappings/*.yaml; do contractlens drift /tmp/old-schema "$s" --mapping "$m" || exit $?; done
+      done

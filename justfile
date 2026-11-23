@@ -6,7 +6,7 @@ image:
 
 build:
     cargo build --workspace --release
-    cargo build -p contractlens-wasm-runtime --profile wasm --target wasm32-unknown-unknown
+    cargo build -p contractlens-wasm-runtime -p contractlens-plugin-avro --profile wasm --target wasm32-unknown-unknown
 
 test: build
     cargo test --workspace --release
@@ -33,3 +33,15 @@ openapi:
 compose-up:
     sh deploy/compose/init.sh || true
     docker compose -f deploy/compose/docker-compose.yml up -d --build
+
+spec-check:
+    python scripts/spec/check.py
+
+spec-trace:
+    python scripts/spec/check.py --report
+
+spec-contract-check:
+    python scripts/gen-openapi.py
+    git diff --exit-code schemas/openapi.json
+
+spec-release-check: spec-check spec-contract-check bench

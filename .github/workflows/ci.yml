@@ -22,9 +22,10 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown && rustup component add clippy rustfmt
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo build --locked -p contractlens-wasm-runtime --profile wasm --target wasm32-unknown-unknown
+      - run: cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro --profile wasm --target wasm32-unknown-unknown
       - run: cargo test --workspace --locked --release
       - run: cargo test -p contractlens-server --locked --release --test api postgres_backend_lifecycle
+      - run: CONTRACTLENS_SOLVER=z3 cargo run --locked --release -p contractlens-cli --bin contractlens-bench -- bench/cases --baseline --out bench/results
       - run: python3 -m venv /opt/venv && /opt/venv/bin/pip install wasmtime==51.0.0 && PATH=/opt/venv/bin:$PATH bash scripts/e2e.sh
       - uses: actions/upload-artifact@v5
         with: {name: server-bin, path: "target/release/contractlens-server\ntarget/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm"}
@@ -40,7 +41,8 @@ jobs:
         with: {name: server-bin, path: bin}
       - run: chmod +x bin/release/contractlens-server && cp bin/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm bin/release/contractlens_runtime.wasm
       - run: pip install -e "integrations/mcp[test]" -e "services/ai-worker[test]" -e "sdk/python[test]" ruff
-      - run: ruff check integrations services sdk/python
+      - run: ruff check integrations services sdk/python bench scripts
+      - run: pip install pyyaml==6.0.3 && python scripts/spec/check.py --report
       - run: CONTRACTLENS_SERVER_BIN=$PWD/bin/release/contractlens-server pytest -q integrations/mcp services/ai-worker sdk/python
 
   node:
