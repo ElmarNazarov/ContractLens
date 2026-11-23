@@ -69,3 +69,51 @@ def test_draft_screening_rejects_foreign_ops() -> None:
     for bad in ["mapping:\n  a: {op: shell, cmd: rm}\n", "- 1\n", "mapping: 3\n"]:
         with pytest.raises(ValueError):
             validate_draft(bad)
+
+
+def test_redaction_follows_rust_ty_serialization() -> None:
+    # Shapes as serialized by crates/core/src/schema.rs (serde tag "kind", snake_case).
+    ty: dict[str, Any] = {
+        "kind": "record",
+        "closed": True,
+        "fields": [
+            {
+                "name": "lines",
+                "required": True,
+                "type": {
+                    "kind": "vector",
+                    "minLen": 1,
+                    "maxLen": 50,
+                    "unique": True,
+                    "item": {"kind": "record", "fields": [{"name": "sku", "type": {"kind": "string", "maxLen": 12}, "required": True}]},
+                },
+            },
+            {"name": "crm_id", "type": {"kind": "identifier", "namespace": "john.doe@example.com-crm", "maxLen": 10}},
+            {"name": "contact", "type": {"kind": "string", "format": "mail to alice@example.com", "pattern": "^bob@example\\.com$"}},
+            {"name": "price", "type": {"kind": "decimal", "precision": 9, "scale": 2, "maxFractionDigits": 2, "min": "0"}},
+            {"name": "addr", "type": {"kind": "ref", "name": "Address"}},
+            {"name": "blob", "type": {"kind": "opaque", "reason": "token=abc123 not modelled"}},
+        ],
+    }
+    red = Redactor()
+    out = red.ty(ty)
+    text = str(out)
+    assert "example.com" not in text and "abc123" not in text
+    assert out["closed"] is True
+    f = {x["name"]: x["type"] for x in out["fields"]}
+    assert f["lines"] == {
+        "kind": "vector",
+        "minLen": 1,
+        "maxLen": 50,
+        "unique": True,
+        "item": {
+            "kind": "record",
+            "fields": [{"name": "sku", "required": True, "nullable": False, "type": {"kind": "string", "maxLen": 12}}],
+        },
+    }
+    assert f["crm_id"] == {"kind": "identifier", "maxLen": 10, "namespace": "[REDACTED]-crm"}
+    assert f["contact"] == {"kind": "string", "format": "mail to [REDACTED]"}
+    assert f["price"] == {"kind": "decimal", "precision": 9, "scale": 2, "maxFractionDigits": 2, "min": "0"}
+    assert f["addr"] == {"kind": "ref", "name": "Address"}
+    assert f["blob"]["kind"] == "opaque" and "abc123" not in f["blob"]["reason"]
+    assert red.count >= 4
