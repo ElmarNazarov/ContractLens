@@ -275,7 +275,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         ]
         for ob in o.get("obligations") or []:
             emp = (ob.get("empirical") or {}).get("status", "")
-            lines.append(f"| {ob['id']} | {ob['status']} | {emp} | {(ob.get('detail') or '').replace('|', '/')[:200]} |")
+            lines.append(f"| {ob['id']} | {ob['status']} | {emp} | {(ob.get('reason') or '').replace('|', '/')[:200]} |")
         if o.get("assumptions"):
             lines += ["", "Assumptions:"] + [f"- {a}" for a in o["assumptions"]]
         return "\n".join(lines) + "\n"

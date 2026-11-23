@@ -74,14 +74,14 @@ export default function Job() {
             <tbody>
               {results.map((r) => (
                 <tr key={r.id} id={`ob-${r.id}`}>
-                  <td><code>{r.id}</code>{r.detail && <div className="muted" style={{ fontSize: 13 }}>{r.detail}</div>}
+                  <td><code>{r.id}</code>{r.reason && <div className="muted" style={{ fontSize: 13 }}>{r.reason}</div>}
                     {r.witness?.validated && (
-                      <details open={r.status === "COUNTEREXAMPLE"}><summary>{r.status === "COUNTEREXAMPLE" ? `${t("job.witness")}: ${r.witness.violation}` : t("job.example")}</summary>
+                      <details open={r.status === "COUNTEREXAMPLE"}><summary>{r.status === "COUNTEREXAMPLE" ? `${t("job.witness")}: ${r.witness.explanation}` : t("job.example")}</summary>
                         <pre className="witness">{JSON.stringify(r.witness.inputs, null, 2)}</pre></details>
                     )}
                   </td>
                   <td><Status s={r.status} /></td>
-                  <td>{r.empirical ? `${r.empirical.status} (${r.empirical.cases})` : "—"}</td>
+                  <td>{r.empirical ? `${r.empirical.status} (${r.empirical.samples})` : "—"}</td>
                   <td className="mono">{r.elapsedMs}</td>
                 </tr>
               ))}

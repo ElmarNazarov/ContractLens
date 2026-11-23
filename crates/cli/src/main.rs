@@ -269,6 +269,18 @@ fn report_text(id: &str, r: &Report) -> String {
             s.push_str(&format!("      scope: {n}\n"));
         }
     }
+    let repairs = contractlens_verify::repair::suggest(r);
+    if !repairs.is_empty() {
+        s.push_str("suggested repairs (review required, then verify again):\n");
+        for x in &repairs {
+            let tag = if x.weakens_contract {
+                " [weakens contract: domain reviewer]"
+            } else {
+                ""
+            };
+            s.push_str(&format!("  - {}: {}{tag}\n", x.obligation, x.summary));
+        }
+    }
     if !r.assumptions.is_empty() {
         s.push_str("assumptions (approved domain rules):\n");
         for a in &r.assumptions {
@@ -520,7 +532,7 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
                 solver.as_ref(),
             )?;
             out.emit(
-                serde_json::json!({"resultId": s.meta.id, "report": s.report}),
+                serde_json::json!({"resultId": s.meta.id, "report": s.report, "repairs": contractlens_verify::repair::suggest(&s.report)}),
                 || report_text(&s.meta.id, &s.report),
             );
             Ok(contractlens_engine::verdict_exit(&s.report.verdict))

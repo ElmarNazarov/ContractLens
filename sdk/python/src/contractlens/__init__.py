@@ -76,7 +76,7 @@ ERRORS: dict[str, type[ContractLensError]] = {
 class Obligation:
     id: str
     status: Status
-    detail: str | None
+    reason: str | None
     empirical: str | None
     witness: dict[str, Any] | None
 
@@ -103,7 +103,7 @@ class JobResult:
 def _job(j: dict[str, Any]) -> JobResult:
     r = j.get("result") or {}
     obs = [
-        Obligation(o["id"], o["status"], o.get("detail"), (o.get("empirical") or {}).get("status"), o.get("witness"))
+        Obligation(o["id"], o["status"], o.get("reason"), (o.get("empirical") or {}).get("status"), o.get("witness"))
         for o in (r.get("report") or {}).get("results", [])
     ]
     return JobResult(j["id"], j["kind"], j["state"], r.get("verdict"), r.get("summary"), obs, j)
@@ -183,6 +183,17 @@ class Client:
     def approve(self, mapping_id: str, revision_id: str, note: str | None = None) -> dict[str, Any]:
         """Freeze a revision as an immutable mapping version (needs an approver role)."""
         return dict(self.request("POST", f"/v1/mappings/{mapping_id}/approve", {"revisionId": revision_id, "note": note}))
+
+    def revoke(self, version_id: str, reason: str) -> dict[str, Any]:
+        """Revoke an approval: no new verification, compilation or bundle from this version."""
+        return dict(self.request("POST", f"/v1/mapping-versions/{version_id}/revoke", {"reason": reason}))
+
+    def audit_export(self, project_id: str) -> list[dict[str, Any]]:
+        """The project's full audit trail, oldest first."""
+        import json as _json
+
+        text = bytes(self.request("GET", f"/v1/projects/{project_id}/audit/export", raw=True)).decode()
+        return [_json.loads(line) for line in text.splitlines() if line]
 
     def obligations(self, version_id: str) -> dict[str, Any]:
         return dict(self.request("GET", f"/v1/mapping-versions/{version_id}/obligations"))

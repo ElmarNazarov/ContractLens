@@ -30,6 +30,7 @@ pub fn router(st: St) -> Router {
         .route("/projects/{id}", get(get_project))
         .route("/projects/{id}/members", post(set_member))
         .route("/projects/{id}/audit", get(list_audit))
+        .route("/projects/{id}/audit/export", get(export_audit))
         .route(
             "/projects/{id}/schemas",
             post(create_schema).get(list_schemas),
@@ -64,6 +65,7 @@ pub fn router(st: St) -> Router {
             post(create_verification_job),
         )
         .route("/mapping-versions/{id}/obligations", get(plan_obligations))
+        .route("/mapping-versions/{id}/revoke", post(revoke_version))
         .route("/mapping-versions/{id}/jobs", get(list_version_jobs))
         .route("/mapping-versions/{id}/compile", post(create_compile_job))
         .route("/mapping-versions/{id}/test", post(test_version))
@@ -425,6 +427,39 @@ async fn list_audit(
     let p = who(&st, &h)?;
     project_with(&st, &p, &id, Perm::Manage).await?;
     page(&st, "audit", Some(&id), &q, |_| true, |v| v.clone()).await
+}
+
+/// Full audit trail of a project as NDJSON, oldest first (CL-FR-37 audit export).
+async fn export_audit(
+    State(st): State<St>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    project_with(&st, &p, &id, Perm::Manage).await?;
+    let mut all = st
+        .db
+        .list("audit", Some(&id), None, 1_000_000)
+        .await
+        .map_err(Problem::internal)?;
+    all.sort_by(|a, b| {
+        a["at"]
+            .as_i64()
+            .cmp(&b["at"].as_i64())
+            .then(a["id"].as_str().cmp(&b["id"].as_str()))
+    });
+    let mut out = String::new();
+    for e in &all {
+        out.push_str(&serde_json::to_string(e).map_err(Problem::internal)?);
+        out.push('\n');
+    }
+    st.audit(&id, &p, "audit.export", &id, json!({"events": all.len()}))
+        .await?;
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/x-ndjson")],
+        out,
+    )
+        .into_response())
 }
 
 // ------------------------------------------------------------------ schemas
@@ -1025,6 +1060,53 @@ async fn approve_mapping(
     Ok(created(doc))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RevokeReq {
+    reason: String,
+}
+
+/// Revoke the approval of a mapping version (CL-NFR-17): its proofs stay readable as history,
+/// but no new verification, compilation or bundle can be produced from it.
+async fn revoke_version(
+    State(st): State<St>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    raw: Bytes,
+) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    let (mut v, _) = scoped(&st, &p, "mapping_version", &id, Perm::Approve).await?;
+    let b: RevokeReq = body(&raw)?;
+    if b.reason.trim().is_empty() {
+        return Err(Problem::invalid("a revocation needs a reason"));
+    }
+    if v.get("revokedAt").is_some_and(|x| !x.is_null()) {
+        return Ok(Json(ver_view(&v)));
+    }
+    v["revokedBy"] = json!(p.id);
+    v["revokedAt"] = json!(now_ms());
+    v["revokeReason"] = json!(b.reason);
+    save(&st, "mapping_version", &v).await?;
+    st.audit(
+        v["projectId"].as_str().unwrap_or(""),
+        &p,
+        "mapping.revoke",
+        &id,
+        json!({"reason": b.reason}),
+    )
+    .await?;
+    Ok(Json(ver_view(&v)))
+}
+
+fn not_revoked(v: &Value) -> ApiResult<()> {
+    if v.get("revokedAt").is_some_and(|x| !x.is_null()) {
+        return Err(Problem::approval(
+            "the approval of this mapping version was revoked; approve a new revision",
+        ));
+    }
+    Ok(())
+}
+
 fn ver_view(v: &Value) -> Value {
     let mut s = v.clone();
     if let Some(o) = s.as_object_mut() {
@@ -1151,6 +1233,7 @@ async fn create_verification_job(
 ) -> ApiResult<Response> {
     let p = who(&st, &h)?;
     let (v, _) = scoped(&st, &p, "mapping_version", &id, Perm::Write).await?;
+    not_revoked(&v)?;
     let b: VerifyReq = if raw.is_empty() {
         VerifyReq::default()
     } else {
@@ -1205,6 +1288,7 @@ async fn create_compile_job(
 ) -> ApiResult<Response> {
     let p = who(&st, &h)?;
     let (v, proj) = scoped(&st, &p, "mapping_version", &id, Perm::Write).await?;
+    not_revoked(&v)?;
     let b: CompileReq = if raw.is_empty() {
         serde_json::from_value(json!({})).expect("default")
     } else {
@@ -1470,6 +1554,7 @@ async fn test_version(
 ) -> ApiResult<Json<Value>> {
     let p = who(&st, &h)?;
     let (v, _) = scoped(&st, &p, "mapping_version", &id, Perm::Write).await?;
+    not_revoked(&v)?;
     let b: TestReq = body(&raw)?;
     let ir = version_ir(&v)?;
     let samples = b.samples.unwrap_or(300).min(2000);
@@ -1666,6 +1751,7 @@ async fn create_bundle(
 ) -> ApiResult<Response> {
     let p = who(&st, &h)?;
     let (v, proj) = scoped(&st, &p, "mapping_version", &id, Perm::Write).await?;
+    not_revoked(&v)?;
     let b: BundleReq = if raw.is_empty() {
         BundleReq::default()
     } else {
