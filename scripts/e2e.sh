@@ -32,6 +32,13 @@ expect 2 "compile blocked by policy" "$CL" compile mappings/order-to-invoice.yam
 expect 0 "approved equivalence verifies" "$CL" verify mappings/order-to-invoice.explicit-loss.yaml
 expect 0 "gate passes" "$CL" gate latest
 expect 0 "fixtures + differential test" "$CL" test mappings/order-to-invoice.explicit-loss.yaml --fixtures fixtures.yaml
+REJ=$("$CL" --json results | python3 -c 'import json,sys; print(next(r["id"] for r in json.load(sys.stdin) if r["verdict"] == "rejected"))')
+expect 2 "witness fixtures refuse to pin a rejected mapping" "$CL" fixtures export "$REJ" --out witness-fixtures.yaml
+grep_last "APPROVAL_REQUIRED"
+expect 0 "witness -> versioned regression fixtures" "$CL" fixtures export "$REJ" --mapping mappings/order-to-invoice.explicit-loss.yaml --out witness-fixtures.yaml
+grep -q "contractlens.io/v1 WitnessFixtures" witness-fixtures.yaml || { echo "FAIL witness fixtures lack the format version"; FAIL=1; }
+expect 0 "witness regression fixtures run" "$CL" test mappings/order-to-invoice.explicit-loss.yaml --fixtures witness-fixtures.yaml
+grep_last "0 failed"
 expect 0 "keygen" "$CL" bundle keygen keys/team
 expect 0 "bundle export (signed)" "$CL" bundle export latest --key keys/team.key --out bundle.zip
 expect 0 "bundle verify" "$CL" bundle verify bundle.zip --trusted keys/team.pub
