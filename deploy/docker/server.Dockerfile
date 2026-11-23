@@ -4,6 +4,7 @@ RUN rustup target add wasm32-unknown-unknown
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
+COPY plugins plugins
 COPY schemas schemas
 RUN cargo build --locked --release -p contractlens-server -p contractlens-cli \
  && cargo build --locked -p contractlens-wasm-runtime --profile wasm --target wasm32-unknown-unknown
