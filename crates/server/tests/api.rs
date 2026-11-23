@@ -374,6 +374,94 @@ async fn lifecycle_verify_compile_bundle() {
         actions.contains(&"mapping.approve") && actions.contains(&"bundle.export"),
         "{actions:?}"
     );
+
+    // The rejected job carries reviewable repair suggestions, never applied automatically.
+    let jobs = t
+        .ok("GET", &format!("/v1/mapping-versions/{vid}/jobs"), None)
+        .await;
+    let rejected = jobs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["verdict"] == "rejected")
+        .expect("rejected job")
+        .clone();
+    let job = t
+        .ok(
+            "GET",
+            &format!("/v1/verification-jobs/{}", rejected["id"].as_str().unwrap()),
+            None,
+        )
+        .await;
+    let reps = job["result"]["repairs"].as_array().unwrap();
+    assert!(
+        reps.iter()
+            .any(|r| r["kind"] == "approve_equivalence" && r["weakensContract"] == json!(true)),
+        "{reps:?}"
+    );
+
+    // Revoking the approval blocks new compile and bundle runs; the audit export records it.
+    let (s, _, _) = t
+        .req(
+            "POST",
+            &format!("/v1/mapping-versions/{vid2}/revoke"),
+            Some(json!({"reason": ""})),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let rv = t
+        .ok(
+            "POST",
+            &format!("/v1/mapping-versions/{vid2}/revoke"),
+            Some(json!({"reason": "target contract changed"})),
+        )
+        .await;
+    assert!(rv["revokedAt"].is_number(), "{rv}");
+    let (s, e, _) = t
+        .req(
+            "POST",
+            &format!("/v1/mapping-versions/{vid2}/bundle"),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(
+        (s, e["code"].as_str()),
+        (StatusCode::CONFLICT, Some("APPROVAL_REQUIRED")),
+        "{e}"
+    );
+    let (s, e, _) = t
+        .req(
+            "POST",
+            &format!("/v1/mapping-versions/{vid2}/compile"),
+            Some(json!({"targets": ["wasm"]})),
+            &[],
+        )
+        .await;
+    assert_eq!(e["code"], "APPROVAL_REQUIRED", "{s} {e}");
+    let (s, raw, h) = t
+        .req(
+            "GET",
+            &format!("/v1/projects/{pid}/audit/export"),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h["content-type"], "application/x-ndjson");
+    let lines: Vec<Value> = raw["raw"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(lines.iter().any(|l| l["action"] == "mapping.revoke"));
+    assert!(
+        lines
+            .windows(2)
+            .all(|w| w[0]["at"].as_i64() <= w[1]["at"].as_i64())
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

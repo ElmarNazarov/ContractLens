@@ -190,7 +190,7 @@ async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Resu
         }
     }
     Ok(
-        json!({"verdict": report.verdict, "summary": report.summary, "report": rv,
+        json!({"verdict": report.verdict, "summary": report.summary, "report": rv, "repairs": contractlens_verify::repair::suggest(&report),
               "mappingVersions": irs.iter().map(|(_, v)| json!({"id": v["id"], "irDigest": v["irDigest"]})).collect::<Vec<_>>()}),
     )
 }

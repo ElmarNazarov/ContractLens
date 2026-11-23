@@ -547,3 +547,32 @@ fn encoder_conforms_to_interpreter_exhaustively() {
         assert_eq!(n, 70);
     }
 }
+
+#[test]
+fn repairs_are_explicit_and_never_applied() {
+    let s = solver();
+    let ir = build(&order_mapping(STATUS_COLLIDES, ""), &erp(), &acc());
+    let r = Verifier::new(Some(&s)).verify(&ir);
+    let reps = contractlens_verify::repair::suggest(&r);
+    let eq = reps
+        .iter()
+        .find(|x| x.obligation == "collision:status" && x.kind == "approve_equivalence")
+        .expect("equivalence suggestion");
+    assert!(eq.weakens_contract && eq.requires_review && eq.requires_rerun);
+    assert!(eq.patch.contains("equiv: [["), "{}", eq.patch);
+    assert!(
+        reps.iter()
+            .any(|x| x.kind == "carry_distinction" && !x.weakens_contract)
+    );
+    // The report itself is untouched: suggestions never change a verdict.
+    assert_eq!(r.verdict, "rejected");
+    let ok = Verifier::new(Some(&s)).verify(&build(
+        &order_mapping(
+            STATUS_OK,
+            "domain:\n  amount: {maxFractionDigits: 2, min: '0'}\n",
+        ),
+        &erp(),
+        &acc(),
+    ));
+    assert!(contractlens_verify::repair::suggest(&ok).is_empty());
+}

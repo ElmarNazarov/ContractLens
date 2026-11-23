@@ -14,9 +14,9 @@ export type ErrorCode =
 export interface Obligation {
   id: string;
   status: Status;
-  detail?: string | null;
-  empirical?: { status: "TESTED_PASS" | "TESTED_FAIL"; cases: number } | null;
-  witness?: { validated: boolean; inputs: unknown[]; violation: string } | null;
+  reason?: string | null;
+  empirical?: { status: "TESTED_PASS" | "TESTED_FAIL"; samples: number; seed: number } | null;
+  witness?: { validated: boolean; inputs: unknown[]; observed: unknown; explanation: string } | null;
 }
 
 export interface Job {
@@ -106,6 +106,11 @@ export class Client {
   addMappingRevision(mappingId: string, text: string) { return this.request<{ id: string; ok: boolean }>("POST", `/v1/mappings/${mappingId}/revisions`, { text }); }
   validateMapping(mappingId: string, text: string) { return this.request<{ ok: boolean; diagnostics: unknown[] }>("POST", `/v1/mappings/${mappingId}/validate`, { text }); }
   approve(mappingId: string, revisionId: string, note?: string) { return this.request<{ id: string; irDigest: string }>("POST", `/v1/mappings/${mappingId}/approve`, { revisionId, note }); }
+  revoke(versionId: string, reason: string) { return this.request<{ id: string; revokedAt: number }>("POST", `/v1/mapping-versions/${versionId}/revoke`, { reason }); }
+  async auditExport(projectId: string): Promise<Record<string, unknown>[]> {
+    const r = await this.raw("GET", `/v1/projects/${projectId}/audit/export`);
+    return (await r.text()).split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+  }
   obligations(versionId: string) { return this.request<{ obligations: string[]; assumptions: string[] }>("GET", `/v1/mapping-versions/${versionId}/obligations`); }
   verify(versionId: string, opts: { samples?: number; idempotencyKey?: string } = {}) {
     return this.request<Job>("POST", `/v1/mapping-versions/${versionId}/verification-jobs`, opts.samples === undefined ? {} : { samples: opts.samples }, opts.idempotencyKey ?? uuid());

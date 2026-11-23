@@ -51,6 +51,10 @@ def test_sdk_lifecycle(api_url: str) -> None:
         assert c.download_bundle(b["id"])[:2] == b"PK"
         assert c.verify_bundle(b["id"], replay=True)["valid"] is True
         assert len(list(c.paginate(f"/v1/projects/{p['id']}/audit", limit=2))) >= 3
+        assert c.revoke(v2["id"], "contract changed")["revokedAt"]
+        with pytest.raises(cl.ApprovalRequired):
+            c.bundle(v2["id"])
+        assert any(e["action"] == "mapping.revoke" for e in c.audit_export(p["id"]))
         with pytest.raises(cl.NotFound):
             c.job("job_00000000000000000000")
         with pytest.raises(cl.InvalidInput):

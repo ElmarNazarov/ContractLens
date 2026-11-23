@@ -2,6 +2,7 @@
 //! supervision, witness validation, minimization, empirical fallback and composition.
 pub mod conformance;
 pub mod obligations;
+pub mod repair;
 pub mod sample;
 pub mod smt;
 pub mod solver;
