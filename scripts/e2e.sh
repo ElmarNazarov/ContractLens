@@ -118,6 +118,35 @@ expect 3 "composition loses channel" "$CL" compose chain.yaml
 grep_last "COUNTEREXAMPLE   collision:channel"
 grep_last "PROVED           collision:amount"
 
+# CI gate template (deploy/ci/gitlab-ci.yml): run its script on a downstream repository whose
+# merge request changes a schema, exactly as the GitLab job would.
+GATE="$WORK/gate"
+mkdir -p "$GATE" && cp -r "$ROOT/examples/odata-mock/." "$GATE/" && rm -rf "$GATE/.contractlens" "$GATE/out"
+git -C "$GATE" init -q -b main && git -C "$GATE" add -A && git -C "$GATE" -c user.email=e2e@localhost -c user.name=e2e commit -qm base
+git clone -q --bare "$GATE" "$WORK/gate-origin.git" && git -C "$GATE" remote add origin "$WORK/gate-origin.git"
+python3 - "$ROOT/deploy/ci/gitlab-ci.yml" > "$WORK/gate.sh" <<'PY'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+i, out = lines.index("  script:") + 1, []
+while i < len(lines) and (lines[i].startswith("    ") or not lines[i].strip()):
+    if lines[i].startswith("    - |"):
+        i, block = i + 1, []
+        while i < len(lines) and (lines[i].startswith("      ") or not lines[i].strip()):
+            block.append(lines[i][6:])
+            i += 1
+        out.append("\n".join(block))
+        continue
+    if lines[i].startswith("    - "):
+        out.append(lines[i][6:])
+    i += 1
+print("\n".join(out))
+PY
+cd "$GATE"
+sed -i 's/"format": "date"}/"format": "date", "description": "posting date"}/' schemas/portal.schema.json
+expect 0 "gitlab gate: changed schema without semantic impact passes" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
+sed -i 's/"maxLength": 11}/"maxLength": 8}/' schemas/portal.schema.json
+expect 3 "gitlab gate: narrowed target field fails the pipeline" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
+
 cd "$WORK" && mkdir fresh && cd fresh
 expect 0 "init" "$CL" init . --name fresh
 expect 2 "init twice conflicts" "$CL" init .
