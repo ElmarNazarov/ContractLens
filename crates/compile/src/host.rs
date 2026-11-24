@@ -27,6 +27,7 @@ pub struct Artifact {
     backward: TypedFunc<(u32, u32), u64>,
     info: TypedFunc<(), u64>,
     fuel: u64,
+    memory_bytes: usize,
 }
 
 fn e(x: impl std::fmt::Display) -> String {
@@ -69,6 +70,7 @@ impl Artifact {
             store,
             memory,
             fuel: limits.fuel,
+            memory_bytes: limits.memory_bytes,
         })
     }
 
@@ -93,6 +95,18 @@ impl Artifact {
 
     fn take(&mut self, packed: u64) -> Result<J, String> {
         let (p, n) = ((packed >> 32) as u32, (packed & 0xffff_ffff) as u32);
+        // The packed pointer and length come from the guest: bound them by the memory limit
+        // and the guest's actual memory before allocating a host buffer of that size.
+        let size = self.memory.data(&self.store).len();
+        if n as usize > self.memory_bytes
+            || (p as usize)
+                .checked_add(n as usize)
+                .is_none_or(|end| end > size)
+        {
+            return Err(format!(
+                "artifact result ({n} bytes at {p}) lies outside its memory or exceeds the memory limit"
+            ));
+        }
         let mut buf = vec![0u8; n as usize];
         self.memory
             .read(&self.store, p as usize, &mut buf)
