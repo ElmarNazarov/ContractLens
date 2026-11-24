@@ -172,6 +172,65 @@ fn sandbox_limits_and_blob_checks() {
     assert!(runtime::patch(b"not wasm", &ir).is_err());
 }
 
+/// Hand-assembled import-free module with the artifact ABI whose results claim lengths far
+/// beyond its memory: `cl_forward`/`cl_backward` return `u64::MAX`, `cl_info` `0:4GiB-1`.
+fn lying_module() -> Vec<u8> {
+    fn sec(out: &mut Vec<u8>, id: u8, body: &[u8]) {
+        out.push(id);
+        out.push(body.len() as u8);
+        out.extend_from_slice(body);
+    }
+    fn export(out: &mut Vec<u8>, name: &str, kind: u8, idx: u8) {
+        out.push(name.len() as u8);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&[kind, idx]);
+    }
+    let mut m = b"\0asm\x01\0\0\0".to_vec();
+    #[rustfmt::skip]
+    sec(&mut m, 1, &[4,
+        0x60, 1, 0x7f, 1, 0x7f,
+        0x60, 2, 0x7f, 0x7f, 0,
+        0x60, 2, 0x7f, 0x7f, 1, 0x7e,
+        0x60, 0, 1, 0x7e]);
+    sec(&mut m, 3, &[5, 0, 1, 2, 2, 3]);
+    sec(&mut m, 5, &[1, 0, 1]);
+    let mut ex = vec![6];
+    export(&mut ex, "memory", 2, 0);
+    for (i, n) in [
+        "cl_alloc",
+        "cl_free",
+        "cl_forward",
+        "cl_backward",
+        "cl_info",
+    ]
+    .iter()
+    .enumerate()
+    {
+        export(&mut ex, n, 0, i as u8);
+    }
+    sec(&mut m, 7, &ex);
+    #[rustfmt::skip]
+    sec(&mut m, 10, &[5,
+        4, 0, 0x41, 0, 0x0b,
+        2, 0, 0x0b,
+        4, 0, 0x42, 0x7f, 0x0b,
+        4, 0, 0x42, 0x7f, 0x0b,
+        8, 0, 0x42, 0xff, 0xff, 0xff, 0xff, 0x0f, 0x0b]);
+    m
+}
+
+#[test]
+fn oversized_results_are_rejected_before_allocation() {
+    let mut a = host::Artifact::load(&lying_module(), &host::Limits::default()).unwrap();
+    for e in [
+        a.forward(&json!({})).unwrap_err(),
+        a.backward(&json!({}), None).unwrap_err(),
+        a.info().unwrap_err(),
+    ] {
+        assert!(e.contains("result"), "{e}");
+    }
+}
+
 fn files() -> Vec<(String, Vec<u8>)> {
     vec![
         ("ir.json".into(), b"{}".to_vec()),
