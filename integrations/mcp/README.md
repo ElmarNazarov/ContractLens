@@ -6,7 +6,7 @@ Typed MCP tools over the ContractLens REST API, built on the official MCP Python
 |---|---|---|
 | `list_projects`, `list_project_contents` | read | projects, schemas and mappings the caller can read |
 | `inspect_schema` | read | latest revision, or a dry-run import of candidate text |
-| `suggest_mapping` | read | deterministic draft; model drafts only with server provider + project consent |
+| `suggest_mapping` | effect, open-world | deterministic draft; with `use_model` the redacted structure goes to the external model provider (server provider + project consent) and is audited |
 | `validate_mapping` | read | parse + type-check, nothing stored |
 | `generate_obligations` | read | obligations a verification will check |
 | `verify_mapping` | job | starts a verification job, returns a handle |
@@ -16,7 +16,8 @@ Typed MCP tools over the ContractLens REST API, built on the official MCP Python
 | `export_contract_bundle` | job | signed evidence bundle, returned as id + digest |
 | `cancel_job` | effect | idempotent cancellation |
 
-Resources: `contractlens://project/{id}/mapping/{rev}/summary` and `.../evidence` (UNKNOWN shown verbatim).
+Resources: `contractlens://project/{id}/mapping/{rev}/summary` and `.../evidence` (latest verification job, never a compile job;
+UNKNOWN shown verbatim; a revoked approval is shown with its reason).
 
 Policy lives in the API: project scopes, roles, approval-before-compile and model opt-in apply whatever the
 tool hints say. Tools never call external applications or write to repositories; ids are opaque (no paths/URLs).
