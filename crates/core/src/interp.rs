@@ -63,12 +63,33 @@ fn chk(v: i128, at: &str) -> Result<i128, RtError> {
     if in_i64(v) { Ok(v) } else { Err(ovf(at)) }
 }
 
-/// Numeric equality by value (scale-normalized).
-fn num_cmp(a: (i128, u32), b: (i128, u32)) -> std::cmp::Ordering {
-    let s = a.1.max(b.1);
-    let x = rescale_exact(a.0, a.1, s).expect("rescale within i128");
-    let y = rescale_exact(b.0, b.1, s).expect("rescale within i128");
-    x.cmp(&y)
+/// `(floor(u / 10^k), u is a multiple of 10^k)` for any `k`, without overflow.
+fn floor_div_pow10(mut u: i128, mut k: u32) -> (i128, bool) {
+    let mut exact = true;
+    while k > 0 {
+        let step = k.min(36);
+        let d = pow10(step).expect("10^36 fits i128");
+        exact &= u.rem_euclid(d) == 0;
+        u = u.div_euclid(d);
+        k -= step;
+    }
+    (u, exact)
+}
+
+/// Exact numeric ordering of `a.0 * 10^-a.1` and `b.0 * 10^-b.1`. Total: never rescales
+/// into a common scale (which can overflow i128 for mixed scales).
+pub fn num_cmp(a: (i128, u32), b: (i128, u32)) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if a.1 > b.1 {
+        return num_cmp(b, a).reverse();
+    }
+    // a.1 <= b.1: compare a.0 * 10^d with b.0, i.e. a.0 with b.0 / 10^d.
+    let (q, exact) = floor_div_pow10(b.0, b.1 - a.1);
+    match a.0.cmp(&q) {
+        Ordering::Equal if exact => Ordering::Equal,
+        Ordering::Equal => Ordering::Less,
+        o => o,
+    }
 }
 
 /// Structural equality used by `eq`, collision checks and round-trip comparison.
@@ -815,6 +836,22 @@ mod tests {
             }
         ));
         assert!(!val_eq(&Value::Missing, &Value::Null));
+        // Mixed scales whose common scale overflows i128 must not panic.
+        let big = Value::Int(1_000_000_000_000);
+        let tiny = Value::Dec {
+            units: 1,
+            scale: 30,
+        };
+        assert!(!val_eq(&big, &tiny));
+        use std::cmp::Ordering::*;
+        assert_eq!(num_cmp((i64::MAX as i128, 0), (1, 36)), Greater);
+        assert_eq!(num_cmp((i64::MIN as i128, 0), (1, 36)), Less);
+        assert_eq!(num_cmp((0, 0), (1, 36)), Less);
+        assert_eq!(num_cmp((-1, 36), (0, 0)), Less);
+        assert_eq!(num_cmp((5, 1), (50, 2)), Equal);
+        assert_eq!(num_cmp((-5, 1), (-49, 2)), Less);
+        assert_eq!(num_cmp((-5, 1), (-51, 2)), Greater);
+        assert_eq!(num_cmp((7, 0), (7_000_000_000_000_000_000, 18)), Equal);
         assert!(!val_eq(&Value::Str("007".into()), &Value::Str("7".into())));
     }
 }

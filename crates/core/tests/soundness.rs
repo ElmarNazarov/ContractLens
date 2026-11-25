@@ -1,0 +1,512 @@
+//! Regression tests for soundness defects: rules that were reported but not enforced,
+//! silently dropped outputs, runtime panics behind PROVED obligations, unmodelled fields in
+//! preserved projections and unit/namespace confusion.
+use contractlens_core::diag::{Diagnostic, Severity};
+use contractlens_core::dsl::parse_mapping;
+use contractlens_core::interp::forward_json;
+use contractlens_core::ir::TransformIr;
+use contractlens_core::limits::Limits;
+use contractlens_core::schema::{Annotations, Field, SchemaIr, Ty};
+use contractlens_core::typecheck::{CompileInput, compile};
+use serde_json::json;
+
+fn schema(name: &str, fields: Vec<Field>) -> SchemaIr {
+    let mut s = SchemaIr::new(name, "test", "1", format!("sha256:{name}"));
+    s.entities.insert(
+        "E".into(),
+        Ty::Record {
+            fields,
+            closed: true,
+        },
+    );
+    s
+}
+
+fn build(yaml: &str, s: &SchemaIr, t: &SchemaIr) -> (Option<TransformIr>, Vec<Diagnostic>) {
+    let (spec, _) = parse_mapping(yaml, &Limits::for_mappings()).expect("parse");
+    compile(&CompileInput {
+        spec: &spec,
+        source: s,
+        target: t,
+    })
+}
+
+fn head(mode: &str) -> String {
+    format!("apiVersion: contractlens.io/v1\nsource: s#E\ntarget: t#E\nmode: {mode}\n")
+}
+
+fn errors(d: &[Diagnostic]) -> Vec<String> {
+    d.iter()
+        .filter(|x| x.severity == Severity::Error)
+        .map(|x| x.code.clone())
+        .collect()
+}
+
+fn ok(ir: Option<TransformIr>, d: &[Diagnostic]) -> TransformIr {
+    ir.unwrap_or_else(|| panic!("{d:?}"))
+}
+
+fn en(vs: &[&str]) -> Ty {
+    Ty::Enum {
+        values: vs.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+fn dec(scale: u32) -> Ty {
+    Ty::Decimal {
+        precision: 18,
+        scale,
+        min: None,
+        max: None,
+        max_fraction_digits: None,
+    }
+}
+
+fn ident(ns: &str) -> Ty {
+    Ty::Identifier {
+        namespace: ns.into(),
+        max_len: None,
+        pattern: None,
+    }
+}
+
+fn annotated(name: &str, ty: Ty, a: Annotations) -> Field {
+    let mut f = Field::new(name, ty, true, false);
+    f.annotations = a;
+    f
+}
+
+fn unit(u: Option<&str>, d: Option<&str>) -> Annotations {
+    Annotations {
+        unit: u.map(String::from),
+        dimension: d.map(String::from),
+        ..Default::default()
+    }
+}
+
+// --- domain rules -------------------------------------------------------------------------
+
+#[test]
+fn domain_rules_that_do_not_apply_to_the_field_type_are_rejected() {
+    let s = schema(
+        "s",
+        vec![
+            Field::new("qty", Ty::int(), true, false),
+            Field::new("name", Ty::string(), true, false),
+            Field::new("st", en(&["a", "b"]), true, false),
+            Field::new("ok", Ty::Bool, true, false),
+            Field::new("amt", dec(2), true, false),
+        ],
+    );
+    let t = schema("t", vec![Field::new("qty", Ty::int(), true, false)]);
+    let m = "mapping:\n  qty: {op: field, path: qty}\n";
+    for rule in [
+        "qty: {values: ['1', '2']}",
+        "qty: {maxLen: 3}",
+        "qty: {minItems: 1}",
+        "name: {min: '1'}",
+        "name: {maxItems: 2}",
+        "st: {max: '3'}",
+        "st: {maxLen: 1}",
+        "ok: {min: '0'}",
+        "amt: {values: ['1.00']}",
+    ] {
+        let y = format!("{}domain:\n  {rule}\n{m}", head("preserve_selected"));
+        let (ir, d) = build(&y, &s, &t);
+        assert!(ir.is_none(), "{rule} was accepted");
+        assert!(
+            errors(&d).contains(&"DOMAIN_INVALID".to_string()),
+            "{rule}: {d:?}"
+        );
+    }
+    // Applicable rules and presence flags on any type are still accepted.
+    let y = format!(
+        "{}domain:\n  qty: {{min: '1', max: '5'}}\n  name: {{maxLen: 4, values: [ab]}}\n  st: {{values: [a]}}\n  ok: {{notNull: true}}\n  amt: {{maxFractionDigits: 1}}\n{m}",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&y, &s, &t);
+    ok(ir, &d);
+}
+
+// --- identifier namespaces ---------------------------------------------------------------
+
+#[test]
+fn identifiers_do_not_cross_namespaces_implicitly() {
+    let s = schema(
+        "s",
+        vec![Field::new("customer_id", ident("crm"), true, false)],
+    );
+    let t = schema(
+        "t",
+        vec![Field::new("account_id", ident("billing"), true, false)],
+    );
+    let y = format!(
+        "{}mapping:\n  account_id: {{op: field, path: customer_id}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&y, &s, &t);
+    assert!(ir.is_none());
+    assert!(
+        errors(&d).contains(&"TYPE_INCOMPATIBLE".to_string()),
+        "{d:?}"
+    );
+    // An explicit, reviewed cast is allowed.
+    let y = format!(
+        "{}mapping:\n  account_id: {{op: cast_exact, value: {{op: field, path: customer_id}}, to: {{kind: identifier, namespace: billing}}}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&y, &s, &t);
+    ok(ir, &d);
+    // Same namespace, or an unnamespaced side, stays assignable.
+    let t2 = schema(
+        "t",
+        vec![Field::new("account_id", ident("crm"), true, false)],
+    );
+    let y = format!(
+        "{}mapping:\n  account_id: {{op: field, path: customer_id}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&y, &s, &t2);
+    ok(ir, &d);
+    let t3 = schema("t", vec![Field::new("account_id", ident(""), true, false)]);
+    let (ir, d) = build(&y, &s, &t3);
+    ok(ir, &d);
+}
+
+// --- literals -----------------------------------------------------------------------------
+
+#[test]
+fn decimal_string_literals_are_never_dropped() {
+    let s = schema("s", vec![Field::new("x", Ty::int(), true, false)]);
+    let t = schema(
+        "t",
+        vec![
+            Field::new("x", Ty::int(), true, false),
+            Field::new("fee", dec(2), false, false),
+        ],
+    );
+    for (lit, want) in [
+        ("'1.'", "1.00"),
+        ("'+1.5'", "1.50"),
+        ("'.5'", "0.50"),
+        ("' 2.5'", "2.50"),
+    ] {
+        let y = format!(
+            "{}mapping:\n  x: {{op: field, path: x}}\n  fee: {{op: lit, value: {lit}, type: decimal}}\n",
+            head("preserve_selected")
+        );
+        let (ir, d) = build(&y, &s, &t);
+        let ir = ok(ir, &d);
+        assert_eq!(ir.outputs.len(), 2, "{lit}: output dropped");
+        let out = forward_json(&ir, &json!({"x": 5})).unwrap();
+        assert_eq!(out["fee"].to_string(), want, "{lit}");
+    }
+}
+
+#[test]
+fn literals_beyond_the_supported_scale_or_range_are_rejected() {
+    let s = schema("s", vec![Field::new("a", Ty::int(), true, false)]);
+    let t = schema("t", vec![Field::new("f", Ty::Bool, true, false)]);
+    for lit in [
+        "{op: lit, value: '0.000000000000000000000000000001', type: decimal}",
+        "{op: lit, value: 0.000000000000000000000000000001}",
+        "{op: lit, value: '99999999999999999999', type: decimal}",
+    ] {
+        let y = format!(
+            "{}mapping:\n  f: {{op: eq, a: {{op: field, path: a}}, b: {lit}}}\n",
+            head("preserve_selected")
+        );
+        let (ir, d) = build(&y, &s, &t);
+        assert!(ir.is_none(), "{lit} accepted");
+        assert!(errors(&d).contains(&"TYPE_LITERAL".to_string()), "{d:?}");
+    }
+}
+
+#[test]
+fn comparisons_with_mixed_scales_do_not_panic() {
+    // Scale-18 literal against a large integer: rescaling to a common scale overflows i128
+    // for some inputs; comparison must still be exact and total.
+    let s = schema(
+        "s",
+        vec![Field::new(
+            "a",
+            Ty::Int {
+                min: None,
+                max: None,
+            },
+            true,
+            false,
+        )],
+    );
+    let t = schema(
+        "t",
+        vec![
+            Field::new("eq", Ty::Bool, true, false),
+            Field::new("lt", Ty::Bool, true, false),
+        ],
+    );
+    let y = format!(
+        "{}mapping:\n  eq: {{op: eq, a: {{op: field, path: a}}, b: {{op: lit, value: '0.000000000000000001', type: decimal}}}}\n  lt: {{op: lt, a: {{op: lit, value: '0.000000000000000001', type: decimal}}, b: {{op: field, path: a}}}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&y, &s, &t);
+    let ir = ok(ir, &d);
+    for (a, eq, lt) in [
+        (json!(i64::MAX), false, true),
+        (json!(i64::MIN), false, false),
+        (json!(0), false, false),
+        (json!(1), false, true),
+    ] {
+        let out = forward_json(&ir, &json!({ "a": a })).unwrap();
+        assert_eq!(out, json!({"eq": eq, "lt": lt}), "a = {a}");
+    }
+}
+
+// --- opaque fields ------------------------------------------------------------------------
+
+fn opaque_src() -> SchemaIr {
+    schema(
+        "s",
+        vec![
+            Field::new("w", Ty::int(), true, false),
+            Field::new(
+                "q",
+                Ty::Opaque {
+                    reason: "oneOf".into(),
+                },
+                true,
+                false,
+            ),
+        ],
+    )
+}
+
+#[test]
+fn opaque_fields_cannot_be_preserved_or_prohibited() {
+    let s = opaque_src();
+    let t = schema("t", vec![Field::new("w", Ty::int(), true, false)]);
+    let m = "mapping:\n  w: {op: field, path: w}\n";
+    for extra in [
+        "preserve: [w, q]\n",
+        "preserve: [w]\nlossPolicy: {prohibited: [q]}\n",
+    ] {
+        let y = format!("{}{extra}{m}", head("preserve_selected"));
+        let (ir, d) = build(&y, &s, &t);
+        assert!(ir.is_none(), "{extra}");
+        assert!(
+            errors(&d).contains(&"POLICY_OPAQUE_FIELD".to_string()),
+            "{d:?}"
+        );
+    }
+    // Bijective / explicit-loss modes preserve every source field, including q.
+    for mode in ["bijective", "explicit_loss"] {
+        let y = format!("{}{m}", head(mode));
+        let (ir, d) = build(&y, &s, &t);
+        assert!(ir.is_none(), "{mode}");
+        assert!(
+            errors(&d).contains(&"POLICY_OPAQUE_FIELD".to_string()),
+            "{mode}: {d:?}"
+        );
+    }
+    // Declaring the loss of q is honest and accepted.
+    let y = format!("{}lossPolicy: {{allow: [q]}}\n{m}", head("explicit_loss"));
+    let (ir, d) = build(&y, &s, &t);
+    ok(ir, &d);
+    // Not preserving q in preserve_selected is fine too.
+    let y = format!("{}preserve: [w]\n{m}", head("preserve_selected"));
+    let (ir, d) = build(&y, &s, &t);
+    ok(ir, &d);
+}
+
+#[test]
+fn nested_opaque_parts_count_as_opaque() {
+    let s = schema(
+        "s",
+        vec![Field::new(
+            "addr",
+            Ty::Record {
+                fields: vec![
+                    Field::new("city", Ty::string(), true, false),
+                    Field::new(
+                        "geo",
+                        Ty::Opaque {
+                            reason: "float".into(),
+                        },
+                        false,
+                        false,
+                    ),
+                ],
+                closed: true,
+            },
+            true,
+            false,
+        )],
+    );
+    let t = schema("t", vec![Field::new("city", Ty::string(), true, false)]);
+    let y = format!(
+        "{}preserve: [addr]\nmapping:\n  city: {{op: field, path: addr.city}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&y, &s, &t);
+    assert!(ir.is_none());
+    assert!(
+        errors(&d).contains(&"POLICY_OPAQUE_FIELD".to_string()),
+        "{d:?}"
+    );
+}
+
+// --- units, dimensions, currency ----------------------------------------------------------
+
+#[test]
+fn unit_and_dimension_mismatches_are_rejected() {
+    let s = schema(
+        "s",
+        vec![annotated("w", dec(3), unit(Some("kg"), Some("mass")))],
+    );
+    let y = format!(
+        "{}preserve: [w]\nmapping:\n  w: {{op: field, path: w}}\n",
+        head("preserve_selected")
+    );
+    let t_g = schema(
+        "t",
+        vec![annotated("w", dec(3), unit(Some("g"), Some("mass")))],
+    );
+    let (ir, d) = build(&y, &s, &t_g);
+    assert!(ir.is_none());
+    assert!(
+        errors(&d).contains(&"TYPE_UNIT_MISMATCH".to_string()),
+        "{d:?}"
+    );
+
+    let t_m = schema(
+        "t",
+        vec![annotated("w", dec(3), unit(Some("m"), Some("length")))],
+    );
+    let (ir, d) = build(&y, &s, &t_m);
+    assert!(ir.is_none());
+    assert!(
+        errors(&d).contains(&"TYPE_DIMENSION_MISMATCH".to_string()),
+        "{d:?}"
+    );
+
+    // Units hidden behind arithmetic, branches and coalesce are tracked as well.
+    let y2 = format!(
+        "{}mapping:\n  w: {{op: neg, value: {{op: rescale, value: {{op: field, path: w}}, scale: 3, rounding: exact}}}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&y2, &s, &t_g);
+    assert!(ir.is_none());
+    assert!(
+        errors(&d).contains(&"TYPE_UNIT_MISMATCH".to_string()),
+        "{d:?}"
+    );
+
+    // An explicit conversion (scale_ratio) changes the unit, never the dimension.
+    let conv = format!(
+        "{}mapping:\n  w: {{op: scale_ratio, value: {{op: field, path: w}}, numer: 1000, denom: 1, scale: 3, rounding: exact}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&conv, &s, &t_g);
+    ok(ir, &d);
+    let (ir, d) = build(&conv, &s, &t_m);
+    assert!(ir.is_none());
+    assert!(
+        errors(&d).contains(&"TYPE_DIMENSION_MISMATCH".to_string()),
+        "{d:?}"
+    );
+
+    // Same unit, or an unannotated target, type-checks.
+    let t_kg = schema(
+        "t",
+        vec![annotated("w", dec(3), unit(Some("kg"), Some("mass")))],
+    );
+    let (ir, d) = build(&y, &s, &t_kg);
+    ok(ir, &d);
+    let t_plain = schema("t", vec![Field::new("w", dec(3), true, false)]);
+    let (ir, d) = build(&y, &s, &t_plain);
+    ok(ir, &d);
+}
+
+#[test]
+fn mixing_units_inside_an_expression_is_rejected() {
+    let s = schema(
+        "s",
+        vec![
+            annotated("a", dec(3), unit(Some("kg"), Some("mass"))),
+            annotated("b", dec(3), unit(Some("g"), Some("mass"))),
+            Field::new("c", Ty::Bool, true, false),
+        ],
+    );
+    let t = schema("t", vec![Field::new("w", dec(3), true, false)]);
+    for e in [
+        "{op: add, a: {op: field, path: a}, b: {op: field, path: b}}",
+        "{op: if, cond: {op: field, path: c}, then: {op: field, path: a}, else: {op: field, path: b}}",
+    ] {
+        let y = format!("{}mapping:\n  w: {e}\n", head("preserve_selected"));
+        let (ir, d) = build(&y, &s, &t);
+        assert!(ir.is_none(), "{e}");
+        assert!(
+            errors(&d).contains(&"TYPE_UNIT_MISMATCH".to_string()),
+            "{d:?}"
+        );
+    }
+    let t2 = schema("t", vec![Field::new("w", Ty::Bool, true, false)]);
+    let y = format!(
+        "{}mapping:\n  w: {{op: lt, a: {{op: field, path: a}}, b: {{op: field, path: b}}}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&y, &s, &t2);
+    assert!(ir.is_none());
+    assert!(
+        errors(&d).contains(&"TYPE_UNIT_MISMATCH".to_string()),
+        "{d:?}"
+    );
+    // Adding a unitless literal keeps the unit and is fine.
+    let y = format!(
+        "{}mapping:\n  w: {{op: add, a: {{op: field, path: a}}, b: {{op: lit, value: '1.5', type: decimal}}}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&y, &s, &t);
+    ok(ir, &d);
+}
+
+#[test]
+fn currency_of_an_amount_must_come_from_its_currency_field() {
+    let cur = |c: &str| Annotations {
+        currency_field: Some(c.into()),
+        ..Default::default()
+    };
+    let s = schema(
+        "s",
+        vec![
+            annotated("amount", dec(2), cur("currency")),
+            Field::new("currency", en(&["EUR", "USD"]), true, false),
+            Field::new("other", en(&["EUR", "USD"]), true, false),
+        ],
+    );
+    let t = schema(
+        "t",
+        vec![
+            annotated("total", dec(2), cur("cur")),
+            Field::new("cur", en(&["EUR", "USD"]), true, false),
+        ],
+    );
+    let good = format!(
+        "{}mapping:\n  total: {{op: field, path: amount}}\n  cur: {{op: field, path: currency}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&good, &s, &t);
+    ok(ir, &d);
+    for cur_expr in ["{op: field, path: other}", "{op: lit, value: EUR}"] {
+        let y = format!(
+            "{}mapping:\n  total: {{op: field, path: amount}}\n  cur: {cur_expr}\n",
+            head("preserve_selected")
+        );
+        let (ir, d) = build(&y, &s, &t);
+        assert!(ir.is_none(), "{cur_expr}");
+        assert!(
+            errors(&d).contains(&"TYPE_CURRENCY_MISMATCH".to_string()),
+            "{d:?}"
+        );
+    }
+}
