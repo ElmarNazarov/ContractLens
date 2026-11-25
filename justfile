@@ -1,31 +1,36 @@
-# Developer entry points. Rust runs in the pinned toolchain image (scripts/dcargo.ps1 on Windows).
+# Developer entry points. Rust, Z3 and the end-to-end run execute inside the pinned toolchain
+# image (`just image` first), so only Docker is needed for them; build output goes to the
+# `cl-target` volume, as with scripts/dcargo.ps1. `py-test`, `web` and `openapi` run on the host
+# and need Python 3.13 / Node 22 there.
 set windows-shell := ["powershell", "-NoProfile", "-Command"]
+
+dev := 'docker run --rm -v "' + justfile_directory() + ':/src" -v cl-cargo:/usr/local/cargo/registry -v cl-target:/target -e CARGO_TARGET_DIR=/target -e CONTRACTLENS_SOLVER=z3 -w /src contractlens-dev:local'
 
 image:
     docker build -t contractlens-dev:local -f deploy/docker/dev.Dockerfile deploy/docker
 
 build:
-    cargo build --workspace --release
-    cargo build -p contractlens-wasm-runtime -p contractlens-plugin-avro --profile wasm --target wasm32-unknown-unknown
+    {{dev}} cargo build --workspace --release --locked
+    {{dev}} cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro --profile wasm --target wasm32-unknown-unknown
 
 test: build
-    cargo test --workspace --release
+    {{dev}} cargo test --workspace --release --locked
 
 lint:
-    cargo fmt --all --check
-    cargo clippy --workspace --all-targets -- -D warnings
+    {{dev}} cargo fmt --all --check
+    {{dev}} cargo clippy --workspace --all-targets --locked -- -D warnings
 
 e2e:
-    bash scripts/e2e.sh
+    {{dev}} bash scripts/e2e.sh
 
 py-test:
-    CONTRACTLENS_SERVER_BIN=target/release/contractlens-server pytest -q integrations/mcp services/ai-worker sdk/python
+    CONTRACTLENS_SERVER_BIN=${CONTRACTLENS_SERVER_BIN:-target/release/contractlens-server} pytest -q integrations/mcp services/ai-worker sdk/python
 
 web:
     cd web && npm ci && npm test && npx next build
 
 bench:
-    cargo run --release -p contractlens-cli --bin contractlens-bench -- bench/cases
+    {{dev}} cargo run --release --locked -p contractlens-cli --bin contractlens-bench -- bench/cases
 
 openapi:
     python scripts/gen-openapi.py
