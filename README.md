@@ -54,15 +54,19 @@ decimal minor units, list cardinality, OData metadata and multi-hop composition.
 
 ## Quick start
 
-Requirements: Docker. Rust, Z3, Python and Node run inside the pinned toolchain image.
+Requirements: Docker and [`just`](https://github.com/casey/just). The `build`, `test`, `lint`,
+`e2e` and `bench` recipes run cargo, Z3, Python and Node inside the pinned toolchain image (build
+output goes to the `cl-target` Docker volume), so no host Rust toolchain is needed:
 
 ```sh
 just image                 # build contractlens-dev:local (Rust 1.100, Z3 4.13.3, Python, Node)
-just build                 # workspace + wasm runtime + reference plugin
-just e2e                   # every example end to end through the CLI
+just build                 # workspace + wasm runtime + reference plugin, inside the image
+just e2e                   # every example end to end through the CLI, inside the image
 ```
 
 On Windows without `just`: `./scripts/dcargo.ps1 build --release` and `./scripts/de2e.ps1`.
+`just py-test`, `just web` and `just openapi` run on the host and need Python 3.13 and Node 22
+there; `py-test` also needs a Linux `contractlens-server` binary (set `CONTRACTLENS_SERVER_BIN`).
 
 Team stack (API, worker, PostgreSQL, web UI, MCP, AI worker with the provider off):
 
@@ -77,7 +81,7 @@ Kubernetes: [`deploy/helm/contractlens`](deploy/helm/contractlens).
 
 | Surface | Where | Notes |
 |---|---|---|
-| CLI | `crates/cli` (`contractlens`) | `init`, `doctor`, `schema import/inspect`, `mapping suggest/inspect`, `check`, `verify`, `counterexample`, `results`, `test`, `compile`, `generate`, `compose`, `drift`, `gate`, `bundle export/verify/replay`. Exit codes: 0 ok, 2 invalid or policy, 3 violation, 4 inconclusive, 5 infrastructure. |
+| CLI | `crates/cli` (`contractlens`) | `init`, `doctor`, `schema import/inspect`, `mapping suggest/inspect`, `check`, `verify`, `counterexample`, `results`, `test`, `fixtures export` (validated witnesses as versioned regression fixtures), `compile`, `generate`, `compose`, `drift`, `gate`, `bundle export/verify/replay`. Exit codes: 0 ok, 2 invalid or policy, 3 violation, 4 inconclusive, 5 infrastructure. |
 | REST API v1 | `crates/server` | OpenAPI in [`schemas/openapi.json`](schemas/openapi.json); problem+json errors, idempotency keys, cursor pagination, SSE job events. |
 | MCP | `integrations/mcp` | Official MCP SDK, stdio and authenticated Streamable HTTP. |
 | SDKs | `sdk/python`, `sdk/typescript` | Typed errors, job waiting. |
