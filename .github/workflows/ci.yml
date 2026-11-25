@@ -66,7 +66,21 @@ jobs:
         env: {PG_PASSWORD: x, CONTRACTLENS_TOKENS: "a:0000000000000000000000000000000000000000000000000000000000000000"}
       - uses: azure/setup-helm@v4
       - run: helm lint deploy/helm/contractlens --set mcp.enabled=true --set aiWorker.enabled=true
-      - run: helm template ci deploy/helm/contractlens --set mcp.enabled=true --set aiWorker.enabled=true > /dev/null
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - run: pip install pyyaml==6.0.3
+      # Every Deployment has a NetworkPolicy and no egress rule is open to any destination.
+      - run: |
+          helm template ci deploy/helm/contractlens --set mcp.enabled=true --set aiWorker.enabled=true | python -c '
+          import sys, yaml
+          docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+          pols = [d for d in docs if d["kind"] == "NetworkPolicy"]
+          covered = {p["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] for p in pols}
+          deps = {d["spec"]["template"]["metadata"]["labels"]["app.kubernetes.io/component"] for d in docs if d["kind"] == "Deployment"}
+          open_rules = [p["metadata"]["name"] for p in pols for r in p["spec"].get("egress", []) if not r.get("to")]
+          assert deps <= covered, f"deployments without a NetworkPolicy: {sorted(deps - covered)}"
+          assert not open_rules, f"egress rules without a to: selector in {open_rules}"
+          '
       # Build every image, not only render the manifests (a missing workspace member broke the server image).
       - run: docker build -f deploy/docker/server.Dockerfile -t contractlens/server:ci .
       - run: docker run --rm --entrypoint contractlens contractlens/server:ci --version

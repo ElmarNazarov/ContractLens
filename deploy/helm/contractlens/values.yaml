@@ -25,6 +25,23 @@ mcp:
 aiWorker:
   enabled: false
   provider: ""          # off; "heuristic" or "openai-compatible"
+  # NetworkPolicy peers the AI worker may reach (e.g. an ipBlock for an approved model
+  # endpoint, any port). Empty: no egress at all.
+  egressTo: []
+
+networkPolicy:
+  # Every component gets a default-deny NetworkPolicy; egress only to the peers listed here.
+  postgres:
+    port: 5432
+    # NetworkPolicyPeer list selecting the PostgreSQL server(s) behind `database-url`
+    # (pod/namespace selectors or an ipBlock for a managed database). Must not be empty.
+    to:
+      - podSelector: {matchLabels: {app.kubernetes.io/name: postgresql}}
+  dns:
+    # Cluster DNS (kube-dns/CoreDNS) peers.
+    to:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+        podSelector: {matchLabels: {k8s-app: kube-dns}}
 
 storage:
   # Shared content-addressed store for API and workers (ReadWriteMany).

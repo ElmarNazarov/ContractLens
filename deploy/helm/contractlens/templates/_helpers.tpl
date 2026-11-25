@@ -27,3 +27,14 @@ securityContext:
   value: http://{{ .Release.Name }}-ai-worker:8090
 {{- end }}
 {{- end }}
+{{- define "cl.egress.postgres" -}}
+- to: {{- toYaml .Values.networkPolicy.postgres.to | nindent 4 }}
+  ports: [{port: {{ .Values.networkPolicy.postgres.port }}, protocol: TCP}]
+{{- end }}
+{{- define "cl.egress.dns" -}}
+- to: {{- toYaml .Values.networkPolicy.dns.to | nindent 4 }}
+  ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+{{- end }}
+{{- define "cl.peer" -}}
+podSelector: {matchLabels: {app.kubernetes.io/instance: {{ .root.Release.Name }}, app.kubernetes.io/component: {{ .component }}}}
+{{- end }}
