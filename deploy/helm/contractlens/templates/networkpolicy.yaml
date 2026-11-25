@@ -1,0 +1,97 @@
+# Default-deny policies for every component; egress only to the peers in values.yaml.
+{{- if not .Values.networkPolicy.postgres.to }}
+{{- fail "networkPolicy.postgres.to must select the PostgreSQL peers (an empty list would not restrict the destination)" }}
+{{- end }}
+{{- if not .Values.networkPolicy.dns.to }}
+{{- fail "networkPolicy.dns.to must select the cluster DNS peers" }}
+{{- end }}
+# Solver/runtime workers: no ingress; egress only to PostgreSQL and cluster DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-worker-isolation
+  labels: {{- include "cl.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: worker}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    {{- include "cl.egress.postgres" . | nindent 4 }}
+    {{- include "cl.egress.dns" . | nindent 4 }}
+---
+# API: HTTP ingress on 8080; egress to PostgreSQL, DNS and (if enabled) the AI worker.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-api
+  labels: {{- include "cl.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: api}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{port: 8080, protocol: TCP}]
+  egress:
+    {{- include "cl.egress.postgres" . | nindent 4 }}
+    {{- include "cl.egress.dns" . | nindent 4 }}
+    {{- if .Values.aiWorker.enabled }}
+    - to: [{ {{- include "cl.peer" (dict "root" . "component" "ai-worker") }} }]
+      ports: [{port: 8090, protocol: TCP}]
+    {{- end }}
+{{- if .Values.web.enabled }}
+---
+# Web UI: HTTP ingress on 3000; egress only to the API and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-web
+  labels: {{- include "cl.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: web}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{port: 3000, protocol: TCP}]
+  egress:
+    - to: [{ {{- include "cl.peer" (dict "root" . "component" "api") }} }]
+      ports: [{port: 8080, protocol: TCP}]
+    {{- include "cl.egress.dns" . | nindent 4 }}
+{{- end }}
+{{- if .Values.mcp.enabled }}
+---
+# MCP bridge: HTTP ingress on 8765; egress only to the API and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-mcp
+  labels: {{- include "cl.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: mcp}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{port: 8765, protocol: TCP}]
+  egress:
+    - to: [{ {{- include "cl.peer" (dict "root" . "component" "api") }} }]
+      ports: [{port: 8080, protocol: TCP}]
+    {{- include "cl.egress.dns" . | nindent 4 }}
+{{- end }}
+{{- if .Values.aiWorker.enabled }}
+---
+# AI worker: ingress only from the API; egress only to the peers in aiWorker.egressTo (+ DNS).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-ai-worker
+  labels: {{- include "cl.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: ai-worker}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ {{- include "cl.peer" (dict "root" . "component" "api") }} }]
+      ports: [{port: 8090, protocol: TCP}]
+  {{- if .Values.aiWorker.egressTo }}
+  egress:
+    - to: {{- toYaml .Values.aiWorker.egressTo | nindent 8 }}
+    {{- include "cl.egress.dns" . | nindent 4 }}
+  {{- else }}
+  egress: []
+  {{- end }}
+{{- end }}
