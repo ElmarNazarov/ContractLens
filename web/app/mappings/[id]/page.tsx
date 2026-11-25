@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, download } from "@/lib/api";
+import { allItems, latest, revocation } from "@/lib/listing";
 import { useI18n } from "@/lib/i18n";
 import { ErrorBox } from "../../ui";
 
@@ -22,13 +23,15 @@ export default function Mapping() {
     try {
       const mm = await api("GET", `/v1/mappings/${id}`);
       setM(mm);
-      const r = (await api("GET", `/v1/mappings/${id}/revisions?limit=200`)).items;
+      const all = (path: string) => allItems<any>((c) => api("GET", `${path}?limit=200${c ? `&cursor=${encodeURIComponent(c)}` : ""}`));
+      const r = await all(`/v1/mappings/${id}/revisions`);
       setRevs(r);
       setText((cur) => cur || (r.at(-1)?.text ?? ""));
-      const v = (await api("GET", `/v1/mappings/${id}/versions?limit=200`)).items;
+      const v = await all(`/v1/mappings/${id}/versions`);
       setVersions(v);
       const j: Record<string, any[]> = {};
-      for (const x of v) j[x.id] = (await api("GET", `/v1/mapping-versions/${x.id}/jobs?limit=50`)).items;
+      // Job listings are oldest first: read them to the end so the newest jobs are shown.
+      for (const x of v) j[x.id] = await all(`/v1/mapping-versions/${x.id}/jobs`);
       setJobs(j);
     } catch (e) { setError(e); }
   };
@@ -40,7 +43,7 @@ export default function Mapping() {
   const approve = (rid: string) => act(async () => { await api("POST", `/v1/mappings/${id}/approve`, { revisionId: rid }); load(); });
   const verify = (vid: string) => act(async () => { const j = await api("POST", `/v1/mapping-versions/${vid}/verification-jobs`, {}); router.push(`/jobs/${j.id}`); });
   const compile = (vid: string) => act(async () => { const j = await api("POST", `/v1/mapping-versions/${vid}/compile`, {}); router.push(`/jobs/${j.id}`); });
-  const bundle = (vid: string) => act(async () => { const b = await api("POST", `/v1/mapping-versions/${vid}/bundle`); window.location.href = `/api/v1/bundles/${b.id}/download`; });
+  const bundle = (vid: string) => act(async () => { const b = await api("POST", `/v1/mapping-versions/${vid}/bundle`); await download(`/v1/bundles/${b.id}/download`, `${b.id}.clbundle.zip`); });
 
   if (!m) return <><ErrorBox error={error} /><p className="muted">{t("common.loading")}</p></>;
   const errors = (check?.diagnostics ?? []).filter((d: any) => d.severity === "error");
@@ -64,23 +67,26 @@ export default function Mapping() {
         <section>
           <h2 style={{ marginTop: 0 }}>{t("mapping.versions")}</h2>
           {versions.length === 0 && <p className="muted">—</p>}
-          {versions.slice().reverse().map((v) => (
+          {versions.slice().reverse().map((v) => { const rv = revocation(v); return (
             <div key={v.id} style={{ borderBottom: "1px solid var(--rule)", padding: "10px 0" }}>
-              <div><strong>{t("schema.revision")} {v.revision}</strong> <span className="muted">· {t("mapping.approvedBy")} {v.approvedBy}</span></div>
+              <div><strong>{t("schema.revision")} {v.revision}</strong> <span className="muted">· {t("mapping.approvedBy")} {v.approvedBy}</span>
+                {rv && <> <span className="badge t-COUNTEREXAMPLE">{t("mapping.revoked")}</span> <span className="muted">· {rv.by}: {rv.reason}</span></>}</div>
               <div className="mono muted" title={v.irDigest}>{String(v.irDigest).slice(0, 23)}…</div>
               <ul className="list">
-                {(jobs[v.id] ?? []).slice(-3).reverse().map((j) => (
+                {latest(jobs[v.id] ?? [], 3).map((j) => (
                   <li key={j.id}><Link href={`/jobs/${j.id}`}>{j.kind === "compile" ? t("job.compileTitle") : t("job.title")}</Link>
                     <span className={`badge v-${j.verdict ?? ""}`}>{j.verdict ? t(`verdict.${j.verdict}`) : j.state}</span></li>
                 ))}
               </ul>
-              <div className="row" style={{ marginTop: 8 }}>
-                <button onClick={() => verify(v.id)}>{t("mapping.verify")}</button>
-                <button className="quiet" onClick={() => compile(v.id)}>{t("mapping.compile")}</button>
-                <button className="quiet" onClick={() => bundle(v.id)}>{t("mapping.bundle")}</button>
-              </div>
+              {rv ? <p className="muted" role="status">{t("mapping.revokedHint")}</p> : (
+                <div className="row" style={{ marginTop: 8 }}>
+                  <button onClick={() => verify(v.id)}>{t("mapping.verify")}</button>
+                  <button className="quiet" onClick={() => compile(v.id)}>{t("mapping.compile")}</button>
+                  <button className="quiet" onClick={() => bundle(v.id)}>{t("mapping.bundle")}</button>
+                </div>
+              )}
             </div>
-          ))}
+          ); })}
           <h2>{t("mapping.revisions")}</h2>
           <ul className="list">
             {revs.slice().reverse().map((r) => (
