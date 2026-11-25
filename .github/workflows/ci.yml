@@ -28,7 +28,7 @@ jobs:
       - run: CONTRACTLENS_SOLVER=z3 cargo run --locked --release -p contractlens-cli --bin contractlens-bench -- bench/cases --baseline --out bench/results
       - run: python3 -m venv /opt/venv && /opt/venv/bin/pip install wasmtime==51.0.0 && PATH=/opt/venv/bin:$PATH bash scripts/e2e.sh
       - uses: actions/upload-artifact@v5
-        with: {name: server-bin, path: "target/release/contractlens-server\ntarget/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm"}
+        with: {name: server-bin, path: "target/release/contractlens-server\ntarget/release/contractlens\ntarget/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm"}
 
   python:
     needs: rust
@@ -66,6 +66,40 @@ jobs:
         env: {PG_PASSWORD: x, CONTRACTLENS_TOKENS: "a:0000000000000000000000000000000000000000000000000000000000000000"}
       - uses: azure/setup-helm@v4
       - run: helm lint deploy/helm/contractlens --set mcp.enabled=true --set aiWorker.enabled=true
+      - run: helm template ci deploy/helm/contractlens --set mcp.enabled=true --set aiWorker.enabled=true > /dev/null
+      # Build every image, not only render the manifests (a missing workspace member broke the server image).
+      - run: docker build -f deploy/docker/server.Dockerfile -t contractlens/server:ci .
+      - run: docker run --rm --entrypoint contractlens contractlens/server:ci --version
+      - run: docker build -f deploy/docker/web.Dockerfile -t contractlens/web:ci .
+      - run: docker build -f deploy/docker/python.Dockerfile --build-arg PKG=integrations/mcp -t contractlens/mcp:ci .
+      - run: docker build -f deploy/docker/python.Dockerfile --build-arg PKG=services/ai-worker -t contractlens/ai-worker:ci .
 
-  # Contract gate example for downstream repositories: fails on validated violations and,
-  # under strict policy, on stale or unknown required proofs. It never edits thresholds.
+  # Contract gate example for downstream repositories (the same steps as deploy/ci/gitlab-ci.yml),
+  # run on examples/odata-mock: fails on validated violations or inconclusive proofs and, on
+  # pull requests, on schema drift that touches a mapping. It never edits thresholds.
+  contract-gate:
+    needs: rust
+    runs-on: ubuntu-24.04
+    container: {image: "debian:trixie-slim"}
+    env: {CONTRACTLENS_SOLVER: z3}
+    defaults: {run: {shell: bash, working-directory: examples/odata-mock}}
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends z3 git ca-certificates
+        working-directory: /
+      - uses: actions/checkout@v5
+        with: {fetch-depth: 0}
+      - uses: actions/download-artifact@v5
+        with: {name: server-bin, path: /opt/contractlens}
+      - run: |
+          chmod +x /opt/contractlens/release/contractlens && echo /opt/contractlens/release >> "$GITHUB_PATH"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: for m in mappings/*.yaml; do contractlens verify "$m" || exit $?; done
+      - if: github.event_name == 'pull_request'
+        env: {BASE: "origin/${{ github.base_ref }}"}
+        run: |
+          old_dir="$(mktemp -d)"
+          for s in $(git diff --relative --name-only --diff-filter=M "$BASE" -- schemas/); do
+            mkdir -p "$old_dir/$(dirname "$s")"
+            git show "$BASE:./$s" > "$old_dir/$s" || exit 5
+            for m in mappings/*.yaml; do contractlens drift "$old_dir/$s" "$s" --mapping "$m" || exit $?; done
+          done
