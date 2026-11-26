@@ -489,6 +489,18 @@ pub fn drift_check(old: &SchemaIr, new: &SchemaIr, ir: Option<&TransformIr>) -> 
             }
             reads.extend(ir.preserve.iter().map(|p| p.path.join(".")));
             let writes: Vec<String> = ir.outputs.iter().map(|o| o.name.clone()).collect();
+            // Entities of the diffed schema that are the mapping's target type; when none matches
+            // exactly (e.g. narrowed by target domain rules) every entity is considered.
+            let target_entities: Vec<&String> = old
+                .entities
+                .keys()
+                .filter(|n| old.resolve_entity(Some(n)).ok().as_ref() == Some(&ir.target))
+                .collect();
+            let is_target_entity = |e: &str| {
+                target_entities.is_empty()
+                    || e == drift::SCHEMA_WIDE
+                    || target_entities.iter().any(|n| *n == e)
+            };
             for c in &relevant {
                 // The diffed schema's role in this mapping, by digest; unknown provenance means both roles.
                 let (is_src, is_tgt) = match (
@@ -498,7 +510,24 @@ pub fn drift_check(old: &SchemaIr, new: &SchemaIr, ir: Option<&TransformIr>) -> 
                     (false, false) => (true, true),
                     roles => roles,
                 };
-                let as_target = is_tgt && touches(&writes, &c.path);
+                // Record-level target validity: a field every output must now carry (added as
+                // required, or made required) or a record that now rejects extra fields
+                // invalidates outputs whether or not the mapping writes that path, as long as
+                // the enclosing record is produced.
+                let record_level = matches!(
+                    c.kind.as_str(),
+                    "field_added" | "required_changed" | "closedness_changed"
+                ) && matches!(c.impact, Impact::Breaking | Impact::Narrowing)
+                    && is_target_entity(&c.entity)
+                    && {
+                        let enclosing = if c.kind == "closedness_changed" {
+                            c.path.as_str()
+                        } else {
+                            c.path.rsplit_once('.').map_or("", |(p, _)| p)
+                        };
+                        enclosing.replace("[]", "").is_empty() || touches(&writes, enclosing)
+                    };
+                let as_target = is_tgt && (record_level || touches(&writes, &c.path));
                 let as_source = is_src && touches(&reads, &c.path);
                 if !as_target && !as_source {
                     continue;
