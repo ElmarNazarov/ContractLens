@@ -34,7 +34,7 @@ impl Format {
             "jsonschema" | "json-schema" => Format::JsonSchema,
             "openapi" => Format::OpenApi,
             "graphql" | "gql" => Format::Graphql,
-            "sql" | "ddl" | "sql-ddl" | "postgres" | "mysql" => Format::SqlDdl,
+            "sql" | "ddl" | "sql-ddl" | "sqlddl" | "postgres" | "mysql" => Format::SqlDdl,
             "odata" | "csdl" => Format::Odata,
             "csv" => Format::Csv,
             "schema-ir" | "ir" => Format::SchemaIr,
@@ -142,6 +142,15 @@ pub fn import(
             Ok(s)
         }
     }
+}
+
+/// Compare two exact decimal literals; `None` if either does not parse or cannot be rescaled.
+pub(crate) fn dec_cmp(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    use contractlens_core::decimal::{parse_decimal, rescale_exact};
+    let (ua, sa) = parse_decimal(a).ok()?;
+    let (ub, sb) = parse_decimal(b).ok()?;
+    let s = sa.max(sb);
+    Some(rescale_exact(ua, sa, s)?.cmp(&rescale_exact(ub, sb, s)?))
 }
 
 /// Check that the resolved entity graph has no reference cycles deeper than the limit and
