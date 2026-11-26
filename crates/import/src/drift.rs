@@ -1,7 +1,8 @@
-//! Semantic schema diff (CL-FR-26): required/nullable, enum values, ranges, decimal scale,
-//! cardinality, string length, added/removed fields and type changes. Each change carries an
+//! Semantic schema diff (CL-FR-26): required/nullable, enum values, ranges, decimal scale and
+//! fraction digits, cardinality, string length and format, added/removed fields, type changes,
+//! the root entity and the retained unmodeled constraints. A change that widens some values and
+//! narrows others is breaking. Each change carries an
 //! impact class; nothing is auto-approved, the caller re-verifies affected obligations.
-use contractlens_core::decimal::parse_decimal;
 use contractlens_core::schema::{SchemaIr, Ty};
 use serde::{Deserialize, Serialize};
 
@@ -46,17 +47,44 @@ impl SchemaDiff {
     }
 }
 
+/// Entity label of changes that concern the whole schema (root, unmodeled constraints).
+pub const SCHEMA_WIDE: &str = "(schema)";
+
 fn j<T: Serialize>(v: &T) -> serde_json::Value {
     serde_json::to_value(v).unwrap_or_default()
 }
 
 fn dec_cmp(a: &Option<String>, b: &Option<String>) -> Option<std::cmp::Ordering> {
-    let pa = a.as_ref().and_then(|x| parse_decimal(x).ok())?;
-    let pb = b.as_ref().and_then(|x| parse_decimal(x).ok())?;
-    let s = pa.1.max(pb.1);
-    let x = contractlens_core::decimal::rescale_exact(pa.0, pa.1, s)?;
-    let y = contractlens_core::decimal::rescale_exact(pb.0, pb.1, s)?;
-    Some(x.cmp(&y))
+    crate::dec_cmp(a.as_deref()?, b.as_deref()?)
+}
+
+/// Impact of a change that may widen some values and narrow others: a change that does both is
+/// breaking in either role (as a source it adds values, as a target it removes accepted ones).
+fn bounds_impact(widen: bool, narrow: bool) -> Impact {
+    match (widen, narrow) {
+        (true, true) => Impact::Breaking,
+        (true, false) => Impact::Widening,
+        (false, true) => Impact::Narrowing,
+        // Same effective bounds written differently.
+        (false, false) => Impact::Neutral,
+    }
+}
+
+/// (widens, narrows) for one decimal bound; `lower` selects the direction. An absent bound is
+/// unbounded; an unparseable or incomparable pair is treated as both.
+fn dec_bound(a: &Option<String>, b: &Option<String>, lower: bool) -> (bool, bool) {
+    use std::cmp::Ordering::*;
+    match (a, b) {
+        (None, None) => (false, false),
+        (Some(_), None) => (true, false),
+        (None, Some(_)) => (false, true),
+        (Some(_), Some(_)) => match dec_cmp(b, a) {
+            Some(Equal) => (false, false),
+            Some(Less) => (lower, !lower),
+            Some(Greater) => (!lower, lower),
+            None => (true, true),
+        },
+    }
 }
 
 fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
@@ -198,14 +226,14 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
                 precision: pa,
                 min: mina,
                 max: maxa,
-                ..
+                max_fraction_digits: fda,
             },
             Ty::Decimal {
                 scale: sb,
                 precision: pb,
                 min: minb,
                 max: maxb,
-                ..
+                max_fraction_digits: fdb,
             },
         ) => {
             if sa != sb {
@@ -229,19 +257,30 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
                 );
             }
             if mina != minb || maxa != maxb {
-                let widen = matches!(dec_cmp(minb, mina), Some(std::cmp::Ordering::Less))
-                    || (mina.is_some() && minb.is_none())
-                    || matches!(dec_cmp(maxb, maxa), Some(std::cmp::Ordering::Greater))
-                    || (maxa.is_some() && maxb.is_none());
+                let (wl, nl) = dec_bound(mina, minb, true);
+                let (wh, nh) = dec_bound(maxa, maxb, false);
+                if wl || nl || wh || nh {
+                    push!(
+                        "range_changed",
+                        bounds_impact(wl || wh, nl || nh),
+                        j(&(mina, maxa)),
+                        j(&(minb, maxb))
+                    );
+                }
+            }
+            // Effective fraction digits: absent means the full scale.
+            let fa = fda.unwrap_or(*sa).min(*sa);
+            let fb = fdb.unwrap_or(*sb).min(*sb);
+            if sa == sb && fa != fb {
                 push!(
-                    "range_changed",
-                    if widen {
+                    "fraction_digits_changed",
+                    if fb > fa {
                         Impact::Widening
                     } else {
                         Impact::Narrowing
                     },
-                    j(&(mina, maxa)),
-                    j(&(minb, maxb))
+                    j(fda),
+                    j(fdb)
                 );
             }
         }
@@ -259,13 +298,10 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
                 let lo = |x: &Option<i64>| x.unwrap_or(i64::MIN);
                 let hi = |x: &Option<i64>| x.unwrap_or(i64::MAX);
                 let widen = lo(minb) < lo(mina) || hi(maxb) > hi(maxa);
+                let narrow = lo(minb) > lo(mina) || hi(maxb) < hi(maxa);
                 push!(
                     "range_changed",
-                    if widen {
-                        Impact::Widening
-                    } else {
-                        Impact::Narrowing
-                    },
+                    bounds_impact(widen, narrow),
                     j(&(mina, maxa)),
                     j(&(minb, maxb))
                 );
@@ -273,31 +309,41 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
         }
         (
             Ty::String {
+                min_len: na,
                 max_len: la,
                 pattern: pa,
-                ..
+                format: fa,
             },
             Ty::String {
+                min_len: nb,
                 max_len: lb,
                 pattern: pb,
-                ..
+                format: fb,
             },
         ) => {
-            if la != lb {
-                let widen = lb.unwrap_or(u32::MAX) > la.unwrap_or(u32::MAX);
+            if la != lb || na != nb {
+                let (xa, xb) = (la.unwrap_or(u32::MAX), lb.unwrap_or(u32::MAX));
                 push!(
                     "length_changed",
-                    if widen {
-                        Impact::Widening
-                    } else {
-                        Impact::Narrowing
-                    },
-                    j(la),
-                    j(lb)
+                    bounds_impact(nb < na || xb > xa, nb > na || xb < xa),
+                    j(&(na, la)),
+                    j(&(nb, lb))
                 );
             }
             if pa != pb {
                 push!("pattern_changed", Impact::Breaking, j(pa), j(pb));
+            }
+            if fa != fb {
+                push!(
+                    "format_changed",
+                    match (fa, fb) {
+                        (Some(_), None) => Impact::Widening,
+                        (None, Some(_)) => Impact::Narrowing,
+                        _ => Impact::Breaking,
+                    },
+                    j(fa),
+                    j(fb)
+                );
             }
         }
         (
@@ -315,15 +361,12 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
             },
         ) => {
             if na != nb || xa != xb || ua != ub {
-                let widen =
-                    nb < na || xb.unwrap_or(u32::MAX) > xa.unwrap_or(u32::MAX) || (*ua && !*ub);
+                let (ma, mb) = (xa.unwrap_or(u32::MAX), xb.unwrap_or(u32::MAX));
+                let widen = nb < na || mb > ma || (*ua && !*ub);
+                let narrow = nb > na || mb < ma || (!*ua && *ub);
                 push!(
                     "cardinality_changed",
-                    if widen {
-                        Impact::Widening
-                    } else {
-                        Impact::Narrowing
-                    },
+                    bounds_impact(widen, narrow),
                     j(&(na, xa, ua)),
                     j(&(nb, xb, ub))
                 );
@@ -373,9 +416,62 @@ pub fn diff(before: &SchemaIr, after: &SchemaIr) -> SchemaDiff {
             _ => {}
         }
     }
+    if before.root != after.root {
+        changes.push(Change {
+            entity: SCHEMA_WIDE.into(),
+            path: String::new(),
+            kind: "root_changed".into(),
+            impact: Impact::Breaking,
+            before: j(&before.root),
+            after: j(&after.root),
+        });
+    }
+    diff_unsupported(before, after, &mut changes);
     SchemaDiff {
         before_digest: before.digest(),
         after_digest: after.digest(),
         changes,
+    }
+}
+
+/// Unmodeled constraints are compared by location and keyword. Their meaning is unknown to the
+/// IR, so any change is breaking and attributed to the whole schema (empty path).
+fn diff_unsupported(before: &SchemaIr, after: &SchemaIr, out: &mut Vec<Change>) {
+    use contractlens_core::schema::OpaqueConstraint;
+    let key = |u: &OpaqueConstraint| (u.path.clone(), u.keyword.clone());
+    let group = |s: &SchemaIr| {
+        let mut m: std::collections::BTreeMap<(String, String), Vec<serde_json::Value>> =
+            std::collections::BTreeMap::new();
+        for u in &s.unsupported {
+            m.entry(key(u)).or_default().push(u.value.clone());
+        }
+        m
+    };
+    let (ga, gb) = (group(before), group(after));
+    let mut keys: Vec<&(String, String)> = ga.keys().chain(gb.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    for k in keys {
+        let (va, vb) = (ga.get(k), gb.get(k));
+        if va == vb {
+            continue;
+        }
+        let kind = match (va, vb) {
+            (Some(_), None) => "unsupported_removed",
+            (None, Some(_)) => "unsupported_added",
+            _ => "unsupported_changed",
+        };
+        let show = |v: Option<&Vec<serde_json::Value>>| match v {
+            Some(v) => serde_json::json!({"path": k.0, "keyword": k.1, "values": v}),
+            None => serde_json::Value::Null,
+        };
+        out.push(Change {
+            entity: SCHEMA_WIDE.into(),
+            path: String::new(),
+            kind: kind.into(),
+            impact: Impact::Breaking,
+            before: show(va),
+            after: show(vb),
+        });
     }
 }
