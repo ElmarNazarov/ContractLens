@@ -7,7 +7,7 @@
 //! local `$ref` to `$defs`/`definitions`/`components/schemas`, single-branch `allOf`.
 //! Everything else is retained as an opaque type or constraint with its JSON pointer.
 use crate::ImportOptions;
-use contractlens_core::decimal::parse_decimal;
+use contractlens_core::decimal::{parse_decimal, pow10};
 use contractlens_core::diag::Diagnostic;
 use contractlens_core::schema::{Annotations, Field, OpaqueConstraint, SchemaIr, SourceLoc, Ty};
 use serde_json::Value;
@@ -34,6 +34,11 @@ struct Ctx<'a> {
     schema: SchemaIr,
     opts: &'a ImportOptions,
     nodes: usize,
+    /// URIs of the approved remote documents being converted (innermost last): a local `#...`
+    /// reference inside one resolves against that document, not the main one.
+    remote_stack: Vec<String>,
+    /// Entities created from approved remote documents, named `uri#fragment`.
+    remote_entities: std::collections::BTreeSet<String>,
 }
 
 fn esc(k: &str) -> String {
@@ -50,7 +55,53 @@ impl Ctx<'_> {
         });
     }
 
+    /// Register a definition of the main document; it never replaces an approved remote entity.
+    fn define(&mut self, name: String, t: Ty, ptr: &str) {
+        if self.remote_entities.contains(&name) {
+            self.schema.diagnostics.push(Diagnostic::error(
+                "REF_NAME_COLLISION",
+                ptr,
+                format!("definition '{name}' collides with an approved remote reference"),
+            ));
+            return;
+        }
+        self.schema.entities.insert(name, t);
+    }
+
+    /// Record every constraint keyword next to a combinator that is resolved on its own
+    /// (single-branch `allOf`, nullable `oneOf`/`anyOf`): the siblings are not merged into the
+    /// branch type, so they must not vanish.
+    fn unsupported_siblings(
+        &mut self,
+        obj: &serde_json::Map<String, Value>,
+        ptr: &str,
+        comb: &str,
+    ) {
+        for (k, val) in obj {
+            if k == comb
+                || k == "nullable"
+                || k == "$defs"
+                || k == "definitions"
+                || ANNOTATION_KEYWORDS.contains(&k.as_str())
+                || k.starts_with("x-")
+            {
+                continue;
+            }
+            self.unsupported(
+                ptr,
+                k,
+                val,
+                &format!("keyword next to {comb} is not merged into the branch type"),
+            );
+        }
+    }
+
     fn ref_type(&mut self, r: &str, ptr: &str) -> Ty {
+        if r.starts_with('#')
+            && let Some(base) = self.remote_stack.last().cloned()
+        {
+            return self.ref_type(&format!("{base}{r}"), ptr);
+        }
         for pre in ["#/$defs/", "#/definitions/", "#/components/schemas/"] {
             if let Some(name) = r.strip_prefix(pre)
                 && !name.contains('/')
@@ -106,20 +157,31 @@ impl Ctx<'_> {
                 };
                 match target {
                     Some(t) => {
-                        let name = frag
-                            .rsplit('/')
-                            .next()
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or("External")
-                            .to_string();
-                        if !self.schema.entities.contains_key(&name) {
+                        // Namespaced by document and fragment so that it can never be confused
+                        // with a local definition of the same short name.
+                        let name = format!("{uri}#{frag}");
+                        if self.schema.entities.contains_key(&name)
+                            && !self.remote_entities.contains(&name)
+                        {
+                            self.schema.diagnostics.push(Diagnostic::error(
+                                "REF_NAME_COLLISION",
+                                ptr,
+                                format!("approved $ref {r} collides with a local definition named '{name}'"),
+                            ));
+                            return Ty::Opaque {
+                                reason: format!("approved $ref {r} name collision"),
+                            };
+                        }
+                        if self.remote_entities.insert(name.clone()) {
                             self.schema.entities.insert(
                                 name.clone(),
                                 Ty::Opaque {
                                     reason: "resolving".into(),
                                 },
                             );
-                            let (t2, _) = self.conv(&t.clone(), &format!("{uri}#{frag}"), 0);
+                            self.remote_stack.push(uri.to_string());
+                            let (t2, _) = self.conv(&t.clone(), &name, 0);
+                            self.remote_stack.pop();
                             self.schema.entities.insert(name.clone(), t2);
                         }
                         Ty::Ref { name }
@@ -209,6 +271,7 @@ impl Ctx<'_> {
         if let Some(Value::Array(all)) = obj.get("allOf")
             && all.len() == 1
         {
+            self.unsupported_siblings(obj, ptr, "allOf");
             let (t, n) = self.conv(&all[0], &format!("{ptr}/allOf/0"), depth + 1);
             return (
                 t,
@@ -226,6 +289,7 @@ impl Ctx<'_> {
                     .filter(|(_, b)| b.get("type") != Some(&Value::String("null".into())))
                     .collect();
                 if non_null.len() == 1 && br.len() == 2 {
+                    self.unsupported_siblings(obj, ptr, comb);
                     let (t, _) = self.conv(
                         non_null[0].1,
                         &format!("{ptr}/{comb}/{}", non_null[0].0),
@@ -329,45 +393,62 @@ impl Ctx<'_> {
                             (None, None)
                         }
                     };
-                    let num = |k: &str| {
-                        obj.get(k).and_then(|x| {
-                            if x.is_number() {
-                                parse_decimal(&x.to_string()).ok()
+                    // Integer bounds as exact decimals; a bound that does not parse exactly or
+                    // whose integer rounding does not fit i64 is retained as unsupported and
+                    // leaves that side unbounded (never wrapped).
+                    let mut bound = |k: &str, lower: bool| -> Option<(i64, bool)> {
+                        let x = obj.get(k).filter(|x| x.is_number())?;
+                        let exact = parse_decimal(&x.to_string()).ok().and_then(|(u, sc)| {
+                            let d = pow10(sc)?;
+                            let r = if lower {
+                                -((-u).div_euclid(d))
                             } else {
-                                None
-                            }
-                        })
+                                u.div_euclid(d)
+                            };
+                            Some((i64::try_from(r).ok()?, u.rem_euclid(d) == 0))
+                        });
+                        if exact.is_none() {
+                            self.unsupported(
+                                ptr,
+                                k,
+                                x,
+                                "integer bound outside the 64-bit range or not an exact decimal",
+                            );
+                        }
+                        exact
                     };
                     let excl_bool = |k: &str| obj.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
-                    let floor = |(u, s): (i128, u32)| u.div_euclid(10i128.pow(s)) as i64;
-                    let ceil = |(u, s): (i128, u32)| -((-u).div_euclid(10i128.pow(s))) as i64;
-                    if let Some(m) = num("minimum") {
-                        let c = ceil(m);
-                        min = Some(
-                            if excl_bool("exclusiveMinimum") && (m.0 % 10i128.pow(m.1) == 0) {
-                                c + 1
-                            } else {
-                                c
-                            }
-                            .max(min.unwrap_or(i64::MIN)),
-                        );
+                    let lo = |a: Option<i64>, b: Option<i64>| match (a, b) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        (a, b) => a.or(b),
+                    };
+                    let hi = |a: Option<i64>, b: Option<i64>| match (a, b) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                    // ceil(m), or the next integer when exclusive (OAS 3.0 boolean form) and m is integral.
+                    if let Some((c, integral)) = bound("minimum", true) {
+                        let c = if excl_bool("exclusiveMinimum") && integral {
+                            c.checked_add(1)
+                        } else {
+                            Some(c)
+                        };
+                        min = lo(min, c);
                     }
-                    if let Some(m) = num("exclusiveMinimum") {
-                        min = Some((floor(m) + 1).max(min.unwrap_or(i64::MIN)));
+                    // exclusiveMinimum m (2020-12): floor(m) + 1.
+                    if let Some((f, _)) = bound("exclusiveMinimum", false) {
+                        min = lo(min, f.checked_add(1));
                     }
-                    if let Some(m) = num("maximum") {
-                        let f = floor(m);
-                        max = Some(
-                            if excl_bool("exclusiveMaximum") && (m.0 % 10i128.pow(m.1) == 0) {
-                                f - 1
-                            } else {
-                                f
-                            }
-                            .min(max.unwrap_or(i64::MAX)),
-                        );
+                    if let Some((f, integral)) = bound("maximum", false) {
+                        let f = if excl_bool("exclusiveMaximum") && integral {
+                            f.checked_sub(1)
+                        } else {
+                            Some(f)
+                        };
+                        max = hi(max, f);
                     }
-                    if let Some(m) = num("exclusiveMaximum") {
-                        max = Some((ceil(m) - 1).min(max.unwrap_or(i64::MAX)));
+                    if let Some((c, _)) = bound("exclusiveMaximum", true) {
+                        max = hi(max, c.checked_sub(1));
                     }
                     Ty::Int { min, max }
                 }
@@ -389,12 +470,17 @@ impl Ctx<'_> {
                                 .and_then(|m| parse_decimal(&m.to_string()).ok())
                                 .and_then(|(u, s)| if u == 1 { Some(s) } else { None })
                         });
-                    if obj.get("multipleOf").is_some() && scale.is_none() {
+                    // multipleOf is modeled only when it is exactly the unit of the scale
+                    // (10^-scale); with `x-scale` any other step stays an unmodeled constraint.
+                    if let Some(m) = obj.get("multipleOf")
+                        && (scale.is_none()
+                            || parse_decimal(&m.to_string()).ok() != scale.map(|s| (1, s)))
+                    {
                         self.unsupported(
                             ptr,
                             "multipleOf",
-                            &obj["multipleOf"],
-                            "only multipleOf of the form 10^-k is modeled",
+                            m,
+                            "only multipleOf equal to 10^-scale is modeled",
                         );
                     }
                     for k in ["exclusiveMinimum", "exclusiveMaximum"] {
@@ -438,6 +524,27 @@ impl Ctx<'_> {
                 Some("string") => {
                     handled.extend(["minLength", "maxLength", "pattern", "format"]);
                     let fmt = obj.get("format").and_then(|f| f.as_str());
+                    // Keywords the chosen string kind does not carry are retained.
+                    let not_carried: &[&str] =
+                        if obj.get("x-identifier").is_some_and(|x| x.is_string()) {
+                            &["minLength", "format"]
+                        } else if matches!(fmt, Some("date-time") | Some("date")) {
+                            &["minLength", "maxLength", "pattern"]
+                        } else {
+                            &[]
+                        };
+                    for k in not_carried {
+                        if let Some(x) = obj.get(*k)
+                            && !(*k == "minLength" && x.as_u64() == Some(0))
+                        {
+                            self.unsupported(
+                                ptr,
+                                k,
+                                x,
+                                "keyword is not modeled for this string kind",
+                            );
+                        }
+                    }
                     if let Some(ns) = obj.get("x-identifier").and_then(|x| x.as_str()) {
                         Ty::Identifier {
                             namespace: ns.into(),
@@ -603,7 +710,15 @@ impl Ctx<'_> {
             {
                 continue;
             }
-            if ["allOf", "oneOf", "anyOf"].contains(&k.as_str()) {
+            if k == "allOf" {
+                // Reached only with several branches (one branch is resolved above): the
+                // conjunction is not merged into the type.
+                self.unsupported(
+                    ptr,
+                    k,
+                    val,
+                    "allOf with several branches is not merged; its constraints are not modeled",
+                );
                 continue;
             }
             self.unsupported(ptr, k, val, "keyword not modeled; retained");
@@ -648,12 +763,15 @@ pub fn import(
         schema: SchemaIr::new(name, format, &version, digest.to_string()),
         opts,
         nodes: 0,
+        remote_stack: vec![],
+        remote_entities: Default::default(),
     };
     if openapi {
         if let Some(Value::Object(schemas)) = doc.pointer("/components/schemas") {
             for (k, v) in schemas {
-                let (t, _) = ctx.conv(v, &format!("/components/schemas/{}", esc(k)), 0);
-                ctx.schema.entities.insert(k.clone(), t);
+                let ptr = format!("/components/schemas/{}", esc(k));
+                let (t, _) = ctx.conv(v, &ptr, 0);
+                ctx.define(k.clone(), t, &ptr);
             }
         }
         if let Some(Value::Object(paths)) = doc.get("paths") {
@@ -676,7 +794,7 @@ pub fn import(
                             &format!("{base}/requestBody/content/application~1json/schema"),
                             0,
                         );
-                        ctx.schema.entities.insert(format!("{opid}_request"), t);
+                        ctx.define(format!("{opid}_request"), t, &base);
                     }
                     if let Some(Value::Object(resps)) = op.get("responses") {
                         for (code, r) in resps {
@@ -690,9 +808,7 @@ pub fn import(
                                     ),
                                     0,
                                 );
-                                ctx.schema
-                                    .entities
-                                    .insert(format!("{opid}_response_{code}"), t);
+                                ctx.define(format!("{opid}_response_{code}"), t, &base);
                             }
                         }
                     }
@@ -703,8 +819,9 @@ pub fn import(
         for defs in ["$defs", "definitions"] {
             if let Some(Value::Object(d)) = doc.get(defs) {
                 for (k, v) in d {
-                    let (t, _) = ctx.conv(v, &format!("/{defs}/{}", esc(k)), 0);
-                    ctx.schema.entities.insert(k.clone(), t);
+                    let ptr = format!("/{defs}/{}", esc(k));
+                    let (t, _) = ctx.conv(v, &ptr, 0);
+                    ctx.define(k.clone(), t, &ptr);
                 }
             }
         }
@@ -716,7 +833,7 @@ pub fn import(
         if doc.get("type").is_some() || doc.get("properties").is_some() || doc.get("$ref").is_some()
         {
             let (t, _) = ctx.conv(&doc, "", 0);
-            ctx.schema.entities.insert(root_name.clone(), t);
+            ctx.define(root_name.clone(), t, "");
             ctx.schema.root = Some(root_name);
         }
     }
