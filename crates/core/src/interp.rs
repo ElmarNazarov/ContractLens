@@ -651,7 +651,25 @@ pub fn backward_value(
     Ok(out)
 }
 
+/// Inverse of a bijective mapping. For a lens (an IR with a retained complement) a raw
+/// complement is never accepted: it would not be bound to the entity, mapping revision,
+/// version or integrity hash (§8.4). Use [`lens_put`] / [`lens_put_json`] with a snapshot.
 pub fn backward_json(
+    ir: &TransformIr,
+    target: &serde_json::Value,
+    complement: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, RtError> {
+    if ir.complement.is_some() {
+        return Err(RtError::new(
+            "E_COMPLEMENT_UNBOUND",
+            "/complement",
+            "lens put requires a complement snapshot bound to entity, mapping revision and version (use lens_put)",
+        ));
+    }
+    backward_json_raw(ir, target, complement)
+}
+
+fn backward_json_raw(
     ir: &TransformIr,
     target: &serde_json::Value,
     complement: Option<&serde_json::Value>,
@@ -782,7 +800,7 @@ pub fn lens_put(
         ));
     }
     if let (Some(ttl), Some(now)) = (ir.complement.as_ref().and_then(|c| c.ttl_seconds), now)
-        && now - s.created_at > ttl as i64
+        && now as i128 - s.created_at as i128 > ttl as i128
     {
         return Err(RtError::new(
             "E_COMPLEMENT_EXPIRED",
@@ -790,7 +808,7 @@ pub fn lens_put(
             "snapshot exceeded its retention TTL",
         ));
     }
-    let out = backward_json(ir, view, Some(&s.values))?;
+    let out = backward_json_raw(ir, view, Some(&s.values))?;
     if let Some(k) = ir.complement.as_ref().and_then(|c| c.key.as_ref()) {
         let got = out
             .pointer(&format!("/{}", k.join("/")))
@@ -805,6 +823,66 @@ pub fn lens_put(
         }
     }
     Ok(out)
+}
+
+fn field<'j>(p: &'j serde_json::Value, k: &str) -> Option<&'j serde_json::Value> {
+    p.get(k).filter(|v| !v.is_null())
+}
+
+fn opt_int<T: serde::de::DeserializeOwned>(
+    p: &serde_json::Value,
+    k: &str,
+) -> Result<Option<T>, RtError> {
+    field(p, k)
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|e| RtError::new("E_INPUT", &format!("/{k}"), e.to_string()))
+}
+
+/// JSON envelope of [`lens_get`] (WASM ABI `cl_lens_get`):
+/// `{"source", "version", "createdAt"}` -> `{"view", "snapshot"}`. The snapshot is returned
+/// as an opaque canonical JSON string so that host languages cannot alter its numbers
+/// (e.g. decimals) on the way back to [`lens_put_json`].
+pub fn lens_get_json(
+    ir: &TransformIr,
+    payload: &serde_json::Value,
+) -> Result<serde_json::Value, RtError> {
+    let src = field(payload, "source")
+        .ok_or_else(|| RtError::new("E_INPUT", "/source", "source is required"))?;
+    let version: u64 = opt_int(payload, "version")?
+        .ok_or_else(|| RtError::new("E_INPUT", "/version", "version is required"))?;
+    let created_at: i64 = opt_int(payload, "createdAt")?
+        .ok_or_else(|| RtError::new("E_INPUT", "/createdAt", "createdAt is required"))?;
+    let (view, snap) = lens_get(ir, src, version, created_at)?;
+    let token = crate::value::canonical_json(&serde_json::to_value(&snap).expect("snapshot"));
+    Ok(serde_json::json!({"view": view, "snapshot": token}))
+}
+
+/// JSON envelope of [`lens_put`] (WASM ABI `cl_lens_put`):
+/// `{"view", "snapshot", "expectedVersion"?, "now"?}` -> source. `snapshot` is the token
+/// returned by [`lens_get_json`] (or the snapshot object itself).
+pub fn lens_put_json(
+    ir: &TransformIr,
+    payload: &serde_json::Value,
+) -> Result<serde_json::Value, RtError> {
+    let view = field(payload, "view")
+        .ok_or_else(|| RtError::new("E_INPUT", "/view", "view is required"))?;
+    let snap: Option<ComplementSnapshot> = field(payload, "snapshot")
+        .map(|v| match v {
+            serde_json::Value::String(t) => serde_json::from_str(t),
+            other => serde_json::from_value(other.clone()),
+        })
+        .transpose()
+        .map_err(|e| {
+            RtError::new(
+                "E_COMPLEMENT_INVALID",
+                "/snapshot",
+                format!("malformed complement snapshot: {e}"),
+            )
+        })?;
+    let expected: Option<u64> = opt_int(payload, "expectedVersion")?;
+    let now: Option<i64> = opt_int(payload, "now")?;
+    lens_put(ir, snap.as_ref(), view, expected, now)
 }
 
 #[cfg(test)]

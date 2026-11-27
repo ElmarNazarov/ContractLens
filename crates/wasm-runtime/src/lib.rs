@@ -6,9 +6,16 @@
 //! ABI (all strings UTF-8 JSON, results packed as `ptr << 32 | len`):
 //! * `cl_alloc(len) -> ptr`, `cl_free(ptr, len)`
 //! * `cl_forward(ptr, len)`  input JSON -> `{"ok": target}` | `{"error": {...}}`
-//! * `cl_backward(ptr, len)` `{"target": ..., "complement": ...}` -> same envelope
+//! * `cl_backward(ptr, len)` `{"target": ...}` -> same envelope (bijective inverse; a lens IR
+//!   refuses it with `E_COMPLEMENT_UNBOUND`)
+//! * `cl_lens_get(ptr, len)` `{"source", "version", "createdAt"}` -> `{"ok": {"view", "snapshot"}}`
+//! * `cl_lens_put(ptr, len)` `{"view", "snapshot", "expectedVersion"?, "now"?}` -> `{"ok": source}`;
+//!   the snapshot is checked against mapping revision, integrity hash, version, TTL and
+//!   entity key (§8.4) before it is used
 //! * `cl_info()` -> `{"irDigest", "semantics", "mode", "irBytes"}`
-use contractlens_core::interp::{RtError, backward_json, forward_json};
+use contractlens_core::interp::{
+    RtError, backward_json, forward_json, lens_get_json, lens_put_json,
+};
 use contractlens_core::ir::TransformIr;
 
 pub const MAGIC: &[u8; 32] = b"CONTRACTLENS::IR-BLOB::v1\0\0\0\0\0\0\0";
@@ -102,18 +109,38 @@ pub extern "C" fn cl_forward(ptr: *const u8, len: usize) -> u64 {
     pack(out.unwrap_or_else(|e| e))
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn cl_backward(ptr: *const u8, len: usize) -> u64 {
+fn run(
+    ptr: *const u8,
+    len: usize,
+    f: impl FnOnce(&TransformIr, &serde_json::Value) -> Result<serde_json::Value, RtError>,
+) -> u64 {
     let out = (|| {
         let ir = load_ir().map_err(|e| err_env("E_RUNTIME", &e))?;
         let x = input(ptr, len).map_err(|e| err_env("E_INPUT", &e))?;
-        let t = x.get("target").cloned().unwrap_or(serde_json::Value::Null);
-        let c = x.get("complement").filter(|c| !c.is_null());
-        backward_json(&ir, &t, c)
+        f(&ir, &x)
             .map(|y| serde_json::json!({"ok": y}).to_string())
             .map_err(rt_env)
     })();
     pack(out.unwrap_or_else(|e| e))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cl_backward(ptr: *const u8, len: usize) -> u64 {
+    run(ptr, len, |ir, x| {
+        let t = x.get("target").cloned().unwrap_or(serde_json::Value::Null);
+        let c = x.get("complement").filter(|c| !c.is_null());
+        backward_json(ir, &t, c)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cl_lens_get(ptr: *const u8, len: usize) -> u64 {
+    run(ptr, len, lens_get_json)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cl_lens_put(ptr: *const u8, len: usize) -> u64 {
+    run(ptr, len, lens_put_json)
 }
 
 #[unsafe(no_mangle)]

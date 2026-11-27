@@ -1,9 +1,9 @@
 //! Regression tests for soundness defects: rules that were reported but not enforced,
 //! silently dropped outputs, runtime panics behind PROVED obligations, unmodelled fields in
-//! preserved projections and unit/namespace confusion.
+//! preserved projections, unit/namespace confusion and unbound lens complements.
 use contractlens_core::diag::{Diagnostic, Severity};
 use contractlens_core::dsl::parse_mapping;
-use contractlens_core::interp::forward_json;
+use contractlens_core::interp::{backward_json, forward_json, lens_get_json, lens_put_json};
 use contractlens_core::ir::TransformIr;
 use contractlens_core::limits::Limits;
 use contractlens_core::schema::{Annotations, Field, SchemaIr, Ty};
@@ -509,4 +509,121 @@ fn currency_of_an_amount_must_come_from_its_currency_field() {
             "{d:?}"
         );
     }
+}
+
+// --- lens complement binding --------------------------------------------------------------
+
+fn lens_ir() -> TransformIr {
+    let s = schema(
+        "s",
+        vec![
+            Field::new("id", Ty::string(), true, false),
+            Field::new(
+                "status",
+                en(&["pending", "reserved", "shipped"]),
+                true,
+                false,
+            ),
+            Field::new("warehouse", Ty::string(), true, false),
+        ],
+    );
+    let t = schema(
+        "t",
+        vec![
+            Field::new("id", Ty::string(), true, false),
+            Field::new("active", Ty::Bool, true, false),
+        ],
+    );
+    let y = format!(
+        "{}complement: {{fields: [status, warehouse], key: id, ttlSeconds: 60}}\nlossPolicy: {{complement: enabled}}\nmapping:\n  id: {{op: field, path: id}}\n  active: {{op: ne, a: {{op: field, path: status}}, b: {{op: lit, value: shipped}}}}\ninverse:\n  id: {{op: field, path: id}}\n  warehouse: {{op: complement, path: warehouse}}\n  status:\n    op: if\n    cond: {{op: field, path: active}}\n    then:\n      op: if\n      cond: {{op: eq, a: {{op: complement, path: status}}, b: {{op: lit, value: shipped}}}}\n      then: {{op: lit, value: pending}}\n      else: {{op: complement, path: status}}\n    else: {{op: lit, value: shipped}}\n",
+        head("lens")
+    );
+    let (ir, d) = build(&y, &s, &t);
+    ok(ir, &d)
+}
+
+#[test]
+fn lens_put_never_accepts_an_unbound_complement() {
+    let ir = lens_ir();
+    // Raw complements from another entity or a fabricated value are refused.
+    let e = backward_json(
+        &ir,
+        &json!({"id": "A1", "active": true}),
+        Some(&json!({"status": "reserved", "warehouse": "OTHER"})),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "E_COMPLEMENT_UNBOUND");
+
+    // JSON envelope API used by the WASM runtime: get returns view + bound snapshot.
+    let src = json!({"id": "A1", "status": "reserved", "warehouse": "W9"});
+    let got = lens_get_json(
+        &ir,
+        &json!({"source": src, "version": 3, "createdAt": 1000}),
+    )
+    .unwrap();
+    assert_eq!(got["view"], json!({"id": "A1", "active": true}));
+    let snap = got["snapshot"].clone();
+    let put =
+        |view: serde_json::Value, snap: serde_json::Value, ev: serde_json::Value, now: i64| {
+            lens_put_json(
+                &ir,
+                &json!({"view": view, "snapshot": snap, "expectedVersion": ev, "now": now}),
+            )
+        };
+    assert_eq!(
+        put(got["view"].clone(), snap.clone(), json!(3), 1010).unwrap(),
+        src
+    );
+    let code =
+        |r: Result<serde_json::Value, contractlens_core::interp::RtError>| r.unwrap_err().code;
+    assert_eq!(
+        code(put(got["view"].clone(), json!(null), json!(null), 1010)),
+        "E_COMPLEMENT_MISSING"
+    );
+    assert!(snap.is_string(), "snapshot is an opaque token");
+    let mut tampered: serde_json::Value = serde_json::from_str(snap.as_str().unwrap()).unwrap();
+    tampered["values"]["warehouse"] = json!("OTHER");
+    assert_eq!(
+        code(put(got["view"].clone(), tampered, json!(null), 1010)),
+        "E_COMPLEMENT_TAMPERED"
+    );
+    assert_eq!(
+        code(put(got["view"].clone(), snap.clone(), json!(4), 1010)),
+        "E_COMPLEMENT_STALE"
+    );
+    assert_eq!(
+        code(put(
+            json!({"id": "B2", "active": true}),
+            snap.clone(),
+            json!(null),
+            1010
+        )),
+        "E_COMPLEMENT_STALE"
+    );
+    assert_eq!(
+        code(put(got["view"].clone(), snap.clone(), json!(null), 2000)),
+        "E_COMPLEMENT_EXPIRED"
+    );
+    // TTL arithmetic must not overflow on hostile timestamps.
+    let ancient = lens_get_json(
+        &ir,
+        &json!({"source": src, "version": 3, "createdAt": i64::MIN}),
+    )
+    .unwrap();
+    assert_eq!(
+        code(put(
+            got["view"].clone(),
+            ancient["snapshot"].clone(),
+            json!(null),
+            i64::MAX
+        )),
+        "E_COMPLEMENT_EXPIRED"
+    );
+    assert_eq!(
+        code(lens_put_json(
+            &ir,
+            &json!({"view": got["view"], "snapshot": {"bogus": 1}})
+        )),
+        "E_COMPLEMENT_INVALID"
+    );
 }
