@@ -1,5 +1,7 @@
-//! GraphQL SDL typed objects/enums (CL-FR-04). Object, input and enum types are modeled;
-//! interfaces, unions, `Float` and unknown custom scalars are retained as opaque.
+//! GraphQL SDL typed objects/enums (CL-FR-04). Object, input and enum types are modeled, and
+//! `extend type|input|enum` definitions are merged into them. Input fields that are nullable or
+//! have a default value may be omitted (not required); output fields are always present.
+//! Interfaces, unions, `Float` and unknown custom scalars are retained as opaque.
 //! Recursive object references are flagged (no implicit unrolling).
 use crate::ImportOptions;
 use contractlens_core::diag::Diagnostic;
@@ -235,6 +237,82 @@ fn to_ty(t: &TRef, enums: &[String], objects: &[String], scalars: &[String]) -> 
     }
 }
 
+/// One field of an object or input type: (name, type, line, has a default value).
+type FieldDef = (String, TRef, usize, bool);
+
+/// Parse `[implements A & B] [@dirs] [{ fields }]` after an object/input/interface name.
+fn type_body(p: &mut P, s: &mut SchemaIr, n: &str) -> Result<Vec<FieldDef>, Diagnostic> {
+    if p.peek() == Some(&Tok::Name("implements".into())) {
+        p.i += 1;
+        p.eat('&');
+        p.name()?;
+        while p.eat('&') {
+            p.name()?;
+        }
+    }
+    p.directives()?;
+    let mut fields = vec![];
+    if p.eat('{') {
+        while !p.eat('}') {
+            if p.peek().is_none() {
+                return Err(p.err("unterminated type body"));
+            }
+            p.skip_desc();
+            let fl = p.line();
+            let fname = p.name()?;
+            p.skip_group('(', ')')?;
+            p.expect(':')?;
+            let t = type_ref(p)?;
+            let has_default = p.eat('=');
+            if has_default {
+                // input default value: skip one value token or group
+                if !p
+                    .peek()
+                    .is_some_and(|t| matches!(t, Tok::Punct('[') | Tok::Punct('{')))
+                {
+                    p.i += 1;
+                } else if p.peek() == Some(&Tok::Punct('[')) {
+                    p.skip_group('[', ']')?;
+                } else {
+                    p.skip_group('{', '}')?;
+                }
+            }
+            let dirs = p.directives()?;
+            for d in dirs {
+                if d != "deprecated" {
+                    s.unsupported.push(OpaqueConstraint {
+                        path: format!("{n}.{fname}"),
+                        keyword: format!("@{d}"),
+                        value: serde_json::Value::Null,
+                        reason: "directive not modeled".into(),
+                    });
+                }
+            }
+            fields.push((fname, t, fl, has_default));
+        }
+    }
+    Ok(fields)
+}
+
+/// Parse `[@dirs] { VALUE ... }` after an enum name (the body is optional in an extension).
+fn enum_body(p: &mut P, extension: bool) -> Result<Vec<String>, Diagnostic> {
+    p.directives()?;
+    let mut vals = vec![];
+    if extension && p.peek() != Some(&Tok::Punct('{')) {
+        return Ok(vals);
+    }
+    p.expect('{')?;
+    while !p.eat('}') {
+        if p.peek().is_none() {
+            return Err(p.err("unterminated enum"));
+        }
+        p.skip_desc();
+        vals.push(p.name()?);
+        p.directives()?;
+    }
+    Ok(vals)
+}
+
 pub fn import(
     name: &str,
     text: &str,
@@ -246,11 +324,15 @@ pub fn import(
     let mut s = SchemaIr::new(name, "graphql", "October2021", digest.to_string());
     struct Obj {
         name: String,
-        fields: Vec<(String, TRef, usize)>,
+        fields: Vec<FieldDef>,
+        input: bool,
     }
     let mut objs: Vec<Obj> = vec![];
     let mut enums: Vec<(String, Vec<String>)> = vec![];
     let mut scalars: Vec<String> = vec![];
+    // `extend type|input|enum` definitions, merged into their base once everything is parsed.
+    let mut ext_objs: Vec<(String, Vec<FieldDef>, usize)> = vec![];
+    let mut ext_enums: Vec<(String, Vec<String>, usize)> = vec![];
     while p.peek().is_some() {
         p.skip_desc();
         let line = p.line();
@@ -258,54 +340,7 @@ pub fn import(
         match kw.as_str() {
             "type" | "input" | "interface" => {
                 let n = p.name().map_err(|d| vec![d])?;
-                if p.peek() == Some(&Tok::Name("implements".into())) {
-                    p.i += 1;
-                    p.eat('&');
-                    p.name().map_err(|d| vec![d])?;
-                    while p.eat('&') {
-                        p.name().map_err(|d| vec![d])?;
-                    }
-                }
-                p.directives().map_err(|d| vec![d])?;
-                let mut fields = vec![];
-                if p.eat('{') {
-                    while !p.eat('}') {
-                        if p.peek().is_none() {
-                            return Err(vec![p.err("unterminated type body")]);
-                        }
-                        p.skip_desc();
-                        let fl = p.line();
-                        let fname = p.name().map_err(|d| vec![d])?;
-                        p.skip_group('(', ')').map_err(|d| vec![d])?;
-                        p.expect(':').map_err(|d| vec![d])?;
-                        let t = type_ref(&mut p).map_err(|d| vec![d])?;
-                        if p.eat('=') {
-                            // input default value: skip one value token or group
-                            if !p
-                                .peek()
-                                .is_some_and(|t| matches!(t, Tok::Punct('[') | Tok::Punct('{')))
-                            {
-                                p.i += 1;
-                            } else if p.peek() == Some(&Tok::Punct('[')) {
-                                p.skip_group('[', ']').map_err(|d| vec![d])?;
-                            } else {
-                                p.skip_group('{', '}').map_err(|d| vec![d])?;
-                            }
-                        }
-                        let dirs = p.directives().map_err(|d| vec![d])?;
-                        for d in dirs {
-                            if d != "deprecated" {
-                                s.unsupported.push(OpaqueConstraint {
-                                    path: format!("{n}.{fname}"),
-                                    keyword: format!("@{d}"),
-                                    value: serde_json::Value::Null,
-                                    reason: "directive not modeled".into(),
-                                });
-                            }
-                        }
-                        fields.push((fname, t, fl));
-                    }
-                }
+                let fields = type_body(&mut p, &mut s, &n).map_err(|d| vec![d])?;
                 if kw == "interface" {
                     s.entities.insert(
                         n.clone(),
@@ -313,24 +348,29 @@ pub fn import(
                             reason: "interface types are not in the certified subset".into(),
                         },
                     );
-                    let _ = line;
                 } else {
-                    objs.push(Obj { name: n, fields });
+                    objs.push(Obj {
+                        name: n,
+                        fields,
+                        input: kw == "input",
+                    });
+                }
+            }
+            "extend" if matches!(p.peek(), Some(Tok::Name(k)) if ["type", "input", "enum"].contains(&k.as_str())) =>
+            {
+                let sub = p.name().map_err(|d| vec![d])?;
+                let n = p.name().map_err(|d| vec![d])?;
+                if sub == "enum" {
+                    let vals = enum_body(&mut p, true).map_err(|d| vec![d])?;
+                    ext_enums.push((n, vals, line));
+                } else {
+                    let fields = type_body(&mut p, &mut s, &n).map_err(|d| vec![d])?;
+                    ext_objs.push((n, fields, line));
                 }
             }
             "enum" => {
                 let n = p.name().map_err(|d| vec![d])?;
-                p.directives().map_err(|d| vec![d])?;
-                p.expect('{').map_err(|d| vec![d])?;
-                let mut vals = vec![];
-                while !p.eat('}') {
-                    if p.peek().is_none() {
-                        return Err(vec![p.err("unterminated enum")]);
-                    }
-                    p.skip_desc();
-                    vals.push(p.name().map_err(|d| vec![d])?);
-                    p.directives().map_err(|d| vec![d])?;
-                }
+                let mut vals = enum_body(&mut p, false).map_err(|d| vec![d])?;
                 vals.sort();
                 enums.push((n, vals));
             }
@@ -355,7 +395,9 @@ pub fn import(
                 );
             }
             "schema" | "extend" | "directive" => {
-                // Not part of the data shape. Skip to the end of the definition.
+                // Not part of the data shape (schema/directive definitions, or extensions of
+                // interfaces, unions and scalars, which are opaque anyway). Skip to the end of
+                // the definition.
                 s.diagnostics.push(Diagnostic::info(
                     "GRAPHQL_SKIPPED",
                     "",
@@ -377,6 +419,38 @@ pub fn import(
             other => return Err(vec![p.err(&format!("unsupported definition '{other}'"))]),
         }
     }
+    // Merge extensions. An extension without a base definition is retained as unsupported.
+    let orphan = |s: &mut SchemaIr, n: &str, line: usize| {
+        s.unsupported.push(OpaqueConstraint {
+            path: n.to_string(),
+            keyword: "extend".into(),
+            value: serde_json::Value::Null,
+            reason: "extension of an undeclared or non-modeled type".into(),
+        });
+        let mut d = Diagnostic::warning(
+            "GRAPHQL_EXTENSION_UNRESOLVED",
+            n,
+            format!("extension of '{n}' has no matching object, input or enum definition"),
+        );
+        d.span = Some(contractlens_core::diag::Span { line, col: 1 });
+        s.diagnostics.push(d);
+    };
+    for (n, fields, line) in ext_objs {
+        match objs.iter_mut().find(|o| o.name == n) {
+            Some(o) => o.fields.extend(fields),
+            None => orphan(&mut s, &n, line),
+        }
+    }
+    for (n, vals, line) in ext_enums {
+        match enums.iter_mut().find(|e| e.0 == n) {
+            Some(e) => {
+                e.1.extend(vals);
+                e.1.sort();
+                e.1.dedup();
+            }
+            None => orphan(&mut s, &n, line),
+        }
+    }
     let enum_names: Vec<String> = enums.iter().map(|e| e.0.clone()).collect();
     let obj_names: Vec<String> = objs.iter().map(|o| o.name.clone()).collect();
     for (n, v) in enums {
@@ -386,11 +460,14 @@ pub fn import(
         let fields = o
             .fields
             .iter()
-            .map(|(fname, t, line)| {
+            .map(|(fname, t, line, has_default)| {
+                // Output fields are always present in a response. An input field may be
+                // omitted by the client when it is nullable or has a default value.
+                let required = !o.input || (non_null(t) && !has_default);
                 let mut f = Field::new(
                     fname,
                     to_ty(t, &enum_names, &obj_names, &scalars),
-                    true,
+                    required,
                     !non_null(t),
                 );
                 f.source = Some(SourceLoc {
