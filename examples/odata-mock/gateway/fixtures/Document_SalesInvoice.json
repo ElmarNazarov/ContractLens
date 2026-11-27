@@ -1,0 +1,31 @@
+{
+  "@odata.context": "http://127.0.0.1/odata/$metadata#Document_SalesInvoice",
+  "value": [
+    {
+      "Ref_Key": "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+      "Number": "00000000042",
+      "Date": "2024-03-01",
+      "Status": "Posted",
+      "Total": 1500.00,
+      "Comment": "first delivery",
+      "Counterparty@odata.navigationLink": "Document_SalesInvoice(guid'3f2504e0-4f89-11d3-9a0c-0305e82c3301')/Counterparty"
+    },
+    {
+      "Ref_Key": "9a1c2b3d-0000-4000-8000-00000000c0de",
+      "Number": "00000000043",
+      "Date": "2024-03-02",
+      "Status": "Draft",
+      "Total": 0.10,
+      "Comment": null,
+      "Counterparty@odata.navigationLink": "Document_SalesInvoice(guid'9a1c2b3d-0000-4000-8000-00000000c0de')/Counterparty"
+    },
+    {
+      "Ref_Key": "5b6c7d8e-1111-4222-8333-444455556666",
+      "Number": "00000000044",
+      "Date": "2024-03-03",
+      "Status": "Cancelled",
+      "Total": 12.345,
+      "Counterparty@odata.navigationLink": "Document_SalesInvoice(guid'5b6c7d8e-1111-4222-8333-444455556666')/Counterparty"
+    }
+  ]
+}

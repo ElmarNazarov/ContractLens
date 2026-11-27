@@ -110,6 +110,14 @@ expect 0 "odata inspect" "$CL" schema inspect --file schemas/metadata.xml --form
 grep_last "NavigationProperty"
 expect 0 "odata bijective verifies" "$CL" verify mappings/invoice.yaml
 expect 0 "fixtures" "$CL" test mappings/invoice.yaml --fixtures fixtures.yaml
+expect 0 "compile odata adapter (python)" "$CL" compile mappings/invoice.yaml --target python --out out
+if python3 -c "import wasmtime" 2>/dev/null; then
+  expect 0 "adaptation demo: fixture OData gateway -> adapter -> sandbox target" python3 gateway/demo.py --adapter out/python
+  grep_last "2 accepted, 1 rejected by the adapter, 0 rejected by the target"
+  grep_last "E_DOMAIN"
+else
+  echo "skip adaptation demo (pip install wasmtime)"
+fi
 
 cd "$WORK/examples/multi-hop"
 expect 0 "hop 1 verifies" "$CL" verify mappings/shop-to-hub.yaml
