@@ -41,9 +41,9 @@ jobs:
         with: {name: server-bin, path: bin}
       - run: chmod +x bin/release/contractlens-server && cp bin/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm bin/release/contractlens_runtime.wasm
       - run: pip install -e "integrations/mcp[test]" -e "services/ai-worker[test]" -e "sdk/python[test]" ruff
-      - run: ruff check integrations services sdk/python bench scripts
+      - run: ruff check integrations services sdk/python bench scripts examples
       - run: pip install pyyaml==6.0.3 && python scripts/spec/check.py --report
-      - run: CONTRACTLENS_SERVER_BIN=$PWD/bin/release/contractlens-server pytest -q integrations/mcp services/ai-worker sdk/python
+      - run: CONTRACTLENS_SERVER_BIN=$PWD/bin/release/contractlens-server pytest -q integrations/mcp services/ai-worker sdk/python examples/odata-mock/gateway
 
   node:
     needs: rust
