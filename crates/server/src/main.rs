@@ -67,6 +67,7 @@ async fn main() {
         ("CONTRACTLENS_ROLE", "role"),
         ("CONTRACTLENS_DATA_DIR", "dataDir"),
         ("CONTRACTLENS_AI_WORKER_URL", "aiWorkerUrl"),
+        ("CONTRACTLENS_AI_TOKEN_FILE", "aiWorkerTokenFile"),
         ("CONTRACTLENS_SIGNING_KEY_FILE", "signingKeyFile"),
         ("CONTRACTLENS_WEBHOOK_SECRET_FILE", "webhookSecretFile"),
     ] {

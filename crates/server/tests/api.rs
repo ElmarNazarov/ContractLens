@@ -14,6 +14,7 @@ const FIXED: &str = "apiVersion: contractlens.io/v1\nname: order-invoice\nsource
 
 struct T {
     app: axum::Router,
+    st: state::St,
     _dir: std::path::PathBuf,
 }
 
@@ -24,6 +25,13 @@ fn tmp(name: &str) -> std::path::PathBuf {
 }
 
 async fn app(name: &str, extra: Value) -> T {
+    let t = app_idle(name, extra).await;
+    contractlens_server::worker::spawn(t.st.clone());
+    t
+}
+
+/// An app whose jobs stay queued until a worker is spawned explicitly.
+async fn app_idle(name: &str, extra: Value) -> T {
     let d = tmp(name);
     let mut cfg = json!({"dataDir": d.to_string_lossy(), "workers": 2});
     for (k, v) in extra.as_object().unwrap() {
@@ -31,9 +39,10 @@ async fn app(name: &str, extra: Value) -> T {
     }
     let cfg: state::Config = serde_json::from_value(cfg).unwrap();
     let st = Arc::new(state::AppState::new(cfg).await.unwrap());
-    contractlens_server::worker::spawn(st.clone());
     T {
-        app: api::router(st).layer(axum::middleware::from_fn(contractlens_server::middleware)),
+        app: api::router(st.clone())
+            .layer(axum::middleware::from_fn(contractlens_server::middleware)),
+        st,
         _dir: d,
     }
 }
@@ -360,6 +369,39 @@ async fn lifecycle_verify_compile_bundle() {
             .any(|a| a["mappingVersionId"] == json!(vid2) && a["status"] == "breaking"),
         "{d}"
     );
+    // The drift check invalidates the linked proof: compile and bundle refuse the stale job.
+    let stale = t
+        .ok(
+            "GET",
+            &format!("/v1/verification-jobs/{}", job2["id"].as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert!(stale["staleAt"].is_number(), "{stale}");
+    for path in ["compile", "bundle"] {
+        let (s, e, _) = t
+            .req(
+                "POST",
+                &format!("/v1/mapping-versions/{vid2}/{path}"),
+                Some(json!({})),
+                &[],
+            )
+            .await;
+        assert_eq!(
+            (s, e["code"].as_str()),
+            (StatusCode::CONFLICT, Some("APPROVAL_REQUIRED")),
+            "{path}: {e}"
+        );
+    }
+    let (s, e, _) = t
+        .req(
+            "POST",
+            &format!("/v1/mapping-versions/{vid2}/bundle"),
+            Some(json!({"verificationJobId": job2["id"]})),
+            &[],
+        )
+        .await;
+    assert_eq!(e["code"], "APPROVAL_REQUIRED", "{s} {e}");
 
     let audit = t
         .ok("GET", &format!("/v1/projects/{pid}/audit"), None)
@@ -785,4 +827,661 @@ async fn postgres_backend_lifecycle() {
         )
         .await;
     assert!(ev["raw"].as_str().unwrap().contains("event: succeeded"));
+
+    // Documents keep their exact JSON text (number spelling, NUL) so digests survive a reload.
+    let db = &t.st.db;
+    let raw = r#"{"id":"cmp_0000000000000000000001","projectId":"p","x":5.0E-1,"z":-0.0,"big":123456789012345678901234567890.5,"s":"a\u0000b"}"#;
+    let doc: Value = serde_json::from_str(raw).unwrap();
+    db.put("composition", "cmp_0000000000000000000001", "p", &doc)
+        .await
+        .unwrap();
+    let back = db
+        .get("composition", "cmp_0000000000000000000001")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        contractlens_core::value::canonical_json(&back),
+        contractlens_core::value::canonical_json(&doc)
+    );
+    assert_eq!(back.to_string(), doc.to_string());
+
+    // Concurrent appends to one job's event log get distinct, gap-free sequence numbers.
+    let jid = contractlens_server::db::new_id("job");
+    let mut tasks = vec![];
+    for i in 0..32 {
+        let db = db.clone();
+        let jid = jid.clone();
+        tasks.push(tokio::spawn(async move {
+            db.append_event(&jid, json!({"type": "obligation", "i": i}))
+                .await
+        }));
+    }
+    let mut seqs = vec![];
+    for t in tasks {
+        seqs.push(t.await.unwrap().expect("append_event"));
+    }
+    seqs.sort();
+    assert_eq!(seqs, (1..=32).collect::<Vec<u64>>());
+}
+
+// ------------------------------------------------------------------ regression tests
+
+/// Approve the first revision of a mapping and return the mapping version id.
+async fn approve_first(t: &T, mid: &str) -> String {
+    let revs = t
+        .ok("GET", &format!("/v1/mappings/{mid}/revisions"), None)
+        .await;
+    let ver = t
+        .ok(
+            "POST",
+            &format!("/v1/mappings/{mid}/approve"),
+            Some(json!({"revisionId": revs["items"][0]["id"]})),
+        )
+        .await;
+    ver["id"].as_str().unwrap().to_string()
+}
+
+fn team_tokens(names: &[&str]) -> Value {
+    json!({"tokens": names.iter().map(|n| json!({"sha256": auth::token_hash(&format!("{n}-token")), "principal": n})).collect::<Vec<_>>()})
+}
+
+fn bearer(n: &str) -> String {
+    format!("Bearer {n}-token")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_owners_manage_owners_and_admins() {
+    let t = app_idle(
+        "owners",
+        json!({"mode": "team", "auth": team_tokens(&["alice", "bob", "carol"])}),
+    )
+    .await;
+    let (alice, bob) = (bearer("alice"), bearer("bob"));
+    let a = [("authorization", alice.as_str())];
+    let b = [("authorization", bob.as_str())];
+    let (_, p, _) = t
+        .req("POST", "/v1/projects", Some(json!({"name": "p"})), &a)
+        .await;
+    let pid = p["id"].as_str().unwrap();
+    let members = format!("/v1/projects/{pid}/members");
+    let set =
+        |who: &'static str, role: Option<&'static str>| json!({"principal": who, "role": role});
+    let (s, _, _) = t
+        .req("POST", &members, Some(set("bob", Some("Admin"))), &a)
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    // An Admin cannot demote or remove an Owner, promote itself or grant Admin.
+    for body in [
+        set("alice", Some("Operator")),
+        set("alice", None),
+        set("bob", Some("Owner")),
+        set("carol", Some("Admin")),
+    ] {
+        let (s, v, _) = t.req("POST", &members, Some(body.clone()), &b).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{body} {v}");
+    }
+    let (s, _, _) = t.req("GET", &format!("/v1/projects/{pid}"), None, &a).await;
+    assert_eq!(s, StatusCode::OK, "alice keeps access");
+    // An Admin may still manage non-manager roles.
+    let (s, _, _) = t
+        .req("POST", &members, Some(set("carol", Some("Developer"))), &b)
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    // The last Owner cannot step down.
+    let (s, v, _) = t
+        .req("POST", &members, Some(set("alice", Some("Developer"))), &a)
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    // With a second Owner, she can.
+    let (s, _, _) = t
+        .req("POST", &members, Some(set("bob", Some("Owner"))), &a)
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v, _) = t
+        .req("POST", &members, Some(set("alice", Some("Developer"))), &a)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_creation_does_not_burn_the_idempotency_key() {
+    let t = app_idle("idemfail", json!({"maxQueuedJobsPerProject": 1})).await;
+    let (_, mid) = setup(&t).await;
+    let vid = approve_first(&t, &mid).await;
+    let uri = format!("/v1/mapping-versions/{vid}/verification-jobs");
+    let first = t.ok("POST", &uri, Some(json!({}))).await;
+    let k = [("idempotency-key", "k1")];
+    let (s, v, _) = t.req("POST", &uri, Some(json!({})), &k).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{v}");
+    t.ok(
+        "POST",
+        &format!(
+            "/v1/verification-jobs/{}/cancel",
+            first["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    let (s, a, _) = t.req("POST", &uri, Some(json!({})), &k).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{a}");
+    let (s, b, _) = t.req("POST", &uri, Some(json!({})), &k).await;
+    assert!(s.is_success(), "{b}");
+    assert_eq!(a["id"], b["id"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_replay_requires_membership() {
+    let t = app_idle(
+        "projreplay",
+        json!({"mode": "team", "auth": team_tokens(&["alice", "bob"])}),
+    )
+    .await;
+    let (alice, bob) = (bearer("alice"), bearer("bob"));
+    let ak = [("authorization", alice.as_str()), ("idempotency-key", "k")];
+    let b = [("authorization", bob.as_str())];
+    let (_, p, _) = t
+        .req("POST", "/v1/projects", Some(json!({"name": "p"})), &ak)
+        .await;
+    let pid = p["id"].as_str().unwrap();
+    let members = format!("/v1/projects/{pid}/members");
+    t.req(
+        "POST",
+        &members,
+        Some(json!({"principal": "bob", "role": "Owner"})),
+        &ak[..1],
+    )
+    .await;
+    let (s, _, _) = t
+        .req(
+            "POST",
+            &members,
+            Some(json!({"principal": "alice", "role": null})),
+            &b,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v, _) = t
+        .req("POST", "/v1/projects", Some(json!({"name": "p"})), &ak)
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compositions_are_idempotent_and_refuse_revoked_stages() {
+    let t = app_idle("compose", json!({})).await;
+    let (pid, mid) = setup(&t).await;
+    let vid = approve_first(&t, &mid).await;
+    let uri = format!("/v1/projects/{pid}/compositions");
+    let body = json!({"name": "c", "stages": [vid, vid]});
+    let k = [("idempotency-key", "ck")];
+    let (s1, a, _) = t.req("POST", &uri, Some(body.clone()), &k).await;
+    let (s2, b, _) = t.req("POST", &uri, Some(body.clone()), &k).await;
+    assert_eq!(s1, StatusCode::CREATED, "{a}");
+    assert!(s2.is_success(), "{b}");
+    assert_eq!(a["composition"]["id"], b["composition"]["id"]);
+    assert_eq!(a["job"]["id"], b["job"]["id"]);
+    assert_eq!(a["job"]["input"]["compositionId"], a["composition"]["id"]);
+    let list = t.ok("GET", &uri, None).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+    t.ok(
+        "POST",
+        &format!("/v1/mapping-versions/{vid}/revoke"),
+        Some(json!({"reason": "wrong"})),
+    )
+    .await;
+    let (s, e, _) = t.req("POST", &uri, Some(body), &[]).await;
+    assert_eq!(
+        (s, e["code"].as_str()),
+        (StatusCode::CONFLICT, Some("APPROVAL_REQUIRED")),
+        "{e}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn operators_cancel_without_reading_payloads() {
+    let t = app(
+        "opcancel",
+        json!({"mode": "team", "auth": team_tokens(&["alice", "ops"])}),
+    )
+    .await;
+    let (alice, ops) = (bearer("alice"), bearer("ops"));
+    let a = [("authorization", alice.as_str())];
+    let o = [("authorization", ops.as_str())];
+    let (_, p, _) = t
+        .req(
+            "POST",
+            "/v1/projects",
+            Some(json!({"name": "p", "allowSelfApproval": true})),
+            &a,
+        )
+        .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    t.req(
+        "POST",
+        &format!("/v1/projects/{pid}/members"),
+        Some(json!({"principal": "ops", "role": "Operator"})),
+        &a,
+    )
+    .await;
+    for (n, text) in [("erp", ORDER), ("acc", INVOICE)] {
+        t.req(
+            "POST",
+            &format!("/v1/projects/{pid}/schemas"),
+            Some(json!({"name": n, "format": "jsonschema", "text": text})),
+            &a,
+        )
+        .await;
+    }
+    let (_, m, _) = t
+        .req(
+            "POST",
+            &format!("/v1/projects/{pid}/mappings"),
+            Some(json!({"text": LOSSY})),
+            &a,
+        )
+        .await;
+    let (_, v, _) = t
+        .req(
+            "POST",
+            &format!(
+                "/v1/mappings/{}/approve",
+                m["mapping"]["id"].as_str().unwrap()
+            ),
+            Some(json!({"revisionId": m["revision"]["id"]})),
+            &a,
+        )
+        .await;
+    let (_, job, _) = t
+        .req(
+            "POST",
+            &format!(
+                "/v1/mapping-versions/{}/verification-jobs",
+                v["id"].as_str().unwrap()
+            ),
+            Some(json!({"samples": 50})),
+            &a,
+        )
+        .await;
+    let jid = job["id"].as_str().unwrap();
+    for _ in 0..600 {
+        let (_, j, _) = t
+            .req("GET", &format!("/v1/verification-jobs/{jid}"), None, &a)
+            .await;
+        if j["state"] == "succeeded" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let (s, _, _) = t
+        .req("GET", &format!("/v1/verification-jobs/{jid}"), None, &o)
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, c, _) = t
+        .req(
+            "POST",
+            &format!("/v1/verification-jobs/{jid}/cancel"),
+            None,
+            &o,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{c}");
+    assert_eq!(c["state"], "succeeded");
+    for k in ["input", "result", "error"] {
+        assert!(c.get(k).is_none(), "operator view leaks {k}: {c}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn personal_mode_rejects_foreign_hosts_origins_and_simple_bodies() {
+    let t = app_idle("csrf", json!({})).await;
+    let post = |headers: Vec<(&'static str, &'static str)>, body: &'static str| {
+        let app = t.app.clone();
+        async move {
+            let mut b = Request::builder().method("POST").uri("/v1/projects");
+            for (k, v) in headers {
+                b = b.header(k, v);
+            }
+            app.oneshot(b.body(Body::from(body)).unwrap())
+                .await
+                .unwrap()
+                .status()
+        }
+    };
+    let json_ct = ("content-type", "application/json");
+    let body = r#"{"name":"x"}"#;
+    assert_eq!(
+        post(vec![("content-type", "text/plain")], body).await,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE
+    );
+    assert_eq!(
+        post(vec![json_ct, ("host", "evil.example")], body).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(vec![json_ct, ("origin", "http://evil.example")], body).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(
+            vec![
+                json_ct,
+                ("host", "127.0.0.1:8080"),
+                ("origin", "http://localhost:3000")
+            ],
+            body
+        )
+        .await,
+        StatusCode::CREATED
+    );
+    let (s, _, _) = t
+        .req(
+            "GET",
+            "/v1/projects",
+            None,
+            &[("host", "rebind.evil.example:8080")],
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _, _) = t
+        .req("GET", "/v1/projects", None, &[("host", "[::1]:8080")])
+        .await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn client_profiles_are_bounded_and_weak_proofs_do_not_open_the_gate() {
+    let t = app("profile", json!({})).await;
+    let (_, mid) = setup(&t).await;
+    let r2 = t
+        .ok(
+            "POST",
+            &format!("/v1/mappings/{mid}/revisions"),
+            Some(json!({"text": FIXED})),
+        )
+        .await;
+    let v = t
+        .ok(
+            "POST",
+            &format!("/v1/mappings/{mid}/approve"),
+            Some(json!({"revisionId": r2["id"]})),
+        )
+        .await;
+    let vid = v["id"].as_str().unwrap();
+    let uri = format!("/v1/mapping-versions/{vid}/verification-jobs");
+    let huge = json!({"profile": {"maxVectorItems": 4_000_000_000u64, "timeoutMs": 1_000_000_000_000u64, "memoryMb": 1024, "maxObligations": 100, "totalBudgetMs": 1_800_000}});
+    let (s, e, _) = t.req("POST", &uri, Some(huge), &[]).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    let weak = json!({"profile": {"maxVectorItems": 0, "timeoutMs": 60_000, "memoryMb": 1024, "maxObligations": 100, "totalBudgetMs": 1_800_000}, "samples": 50});
+    let job = t.ok("POST", &uri, Some(weak)).await;
+    let j = t.wait(job["id"].as_str().unwrap()).await;
+    assert_eq!(j["result"]["verdict"], "verified", "{j}");
+    let (s, e, _) = t
+        .req(
+            "POST",
+            &format!("/v1/mapping-versions/{vid}/compile"),
+            Some(json!({})),
+            &[],
+        )
+        .await;
+    assert_eq!(
+        (s, e["code"].as_str()),
+        (StatusCode::CONFLICT, Some("APPROVAL_REQUIRED")),
+        "{e}"
+    );
+    let (s, e, _) = t
+        .req(
+            "POST",
+            &format!("/v1/mapping-versions/{vid}/bundle"),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(e["code"], "APPROVAL_REQUIRED", "{s} {e}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn webhook_replays_with_a_new_delivery_id_are_rejected() {
+    let d = tmp("hook2");
+    let secret = d.join("whsecret");
+    std::fs::write(&secret, "s3cret").unwrap();
+    let t = app_idle(
+        "hook2",
+        json!({"webhookSecretFile": secret.to_string_lossy()}),
+    )
+    .await;
+    use hmac::{KeyInit, Mac};
+    let body = r#"{"ref":"refs/heads/main","repository":{"full_name":"acme/app"}}"#;
+    let ts = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs())
+    .to_string();
+    let sign = |m: &str| {
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(b"s3cret").unwrap();
+        mac.update(m.as_bytes());
+        format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+    };
+    let send = |provider: &'static str, h: Vec<(&'static str, String)>| {
+        let app = t.app.clone();
+        async move {
+            let mut r = Request::builder()
+                .method("POST")
+                .uri(format!("/v1/webhooks/{provider}"));
+            for (k, v) in h {
+                r = r.header(k, v);
+            }
+            app.oneshot(r.body(Body::from(body)).unwrap())
+                .await
+                .unwrap()
+                .status()
+        }
+    };
+    let native = sign(&format!("{ts}.{body}"));
+    let cl = |delivery: &str| {
+        vec![
+            ("x-contractlens-signature", native.clone()),
+            ("x-contractlens-timestamp", ts.clone()),
+            ("x-contractlens-delivery", delivery.to_string()),
+        ]
+    };
+    assert_eq!(send("github", cl("d1")).await, StatusCode::ACCEPTED);
+    assert_eq!(send("github", cl("d2")).await, StatusCode::CONFLICT);
+    assert_eq!(send("gitlab", cl("d3")).await, StatusCode::CONFLICT);
+    let gh = sign(body);
+    let hub = |delivery: &str| {
+        vec![
+            ("x-hub-signature-256", gh.clone()),
+            ("x-github-delivery", delivery.to_string()),
+        ]
+    };
+    assert_eq!(send("github", hub("g1")).await, StatusCode::ACCEPTED);
+    assert_eq!(send("github", hub("g2")).await, StatusCode::CONFLICT);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn queued_jobs_of_revoked_versions_do_not_run() {
+    let t = app_idle("revokequeued", json!({})).await;
+    let (_, mid) = setup(&t).await;
+    let vid = approve_first(&t, &mid).await;
+    let job = t
+        .ok(
+            "POST",
+            &format!("/v1/mapping-versions/{vid}/verification-jobs"),
+            Some(json!({"samples": 50})),
+        )
+        .await;
+    t.ok(
+        "POST",
+        &format!("/v1/mapping-versions/{vid}/revoke"),
+        Some(json!({"reason": "wrong"})),
+    )
+    .await;
+    contractlens_server::worker::spawn(t.st.clone());
+    let j = t.wait(job["id"].as_str().unwrap()).await;
+    assert_eq!(j["state"], "failed", "{j}");
+    assert_eq!(j["error"]["code"], "APPROVAL_REQUIRED", "{j}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn model_suggestions_authenticate_to_the_ai_worker() {
+    use axum::routing::post;
+    let fake = axum::Router::new().route(
+        "/v1/suggest",
+        post(|h: axum::http::HeaderMap| async move {
+            if h.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer ai-secret") {
+                return (StatusCode::UNAUTHORIZED, axum::Json(json!({}))).into_response();
+            }
+            axum::Json(json!({"draft": LOSSY, "provider": "fake", "redactions": 0})).into_response()
+        }),
+    );
+    use axum::response::IntoResponse;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
+    let d = tmp("aitok");
+    let tok = d.join("ai.token");
+    std::fs::write(&tok, "ai-secret\n").unwrap();
+    let t = app_idle(
+        "ai",
+        json!({"aiWorkerUrl": format!("http://{addr}"), "aiWorkerTokenFile": tok.to_string_lossy()}),
+    )
+    .await;
+    let p = t
+        .ok(
+            "POST",
+            "/v1/projects",
+            Some(json!({"name": "ai", "aiConsent": true})),
+        )
+        .await;
+    let pid = p["id"].as_str().unwrap();
+    for (n, text) in [("erp", ORDER), ("acc", INVOICE)] {
+        t.ok(
+            "POST",
+            &format!("/v1/projects/{pid}/schemas"),
+            Some(json!({"name": n, "format": "jsonschema", "text": text})),
+        )
+        .await;
+    }
+    let m = t
+        .ok(
+            "POST",
+            &format!("/v1/projects/{pid}/mappings"),
+            Some(json!({"text": LOSSY})),
+        )
+        .await;
+    let v = t
+        .ok(
+            "POST",
+            &format!(
+                "/v1/mappings/{}/suggestions",
+                m["mapping"]["id"].as_str().unwrap()
+            ),
+            Some(json!({"source": "erp#Order", "target": "acc#Invoice", "useModel": true})),
+        )
+        .await;
+    assert_eq!(v["origin"], "model", "{v}");
+    assert_eq!(v["typeCheck"]["ok"], json!(true), "{v}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sse_delivers_the_terminal_event_written_after_the_state() {
+    let t = app_idle("sse", json!({})).await;
+    let p = t
+        .ok("POST", "/v1/projects", Some(json!({"name": "sse"})))
+        .await;
+    let pid = p["id"].as_str().unwrap();
+    let jid = contractlens_server::db::new_id("job");
+    let doc = json!({"id": jid, "projectId": pid, "kind": "verification", "state": "succeeded", "input": {}, "result": null});
+    t.st.db.put("job", &jid, pid, &doc).await.unwrap();
+    t.st.db
+        .append_event(&jid, json!({"type": "started"}))
+        .await
+        .unwrap();
+    let st = t.st.clone();
+    let j2 = jid.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        st.db
+            .append_event(&j2, json!({"type": "succeeded"}))
+            .await
+            .unwrap();
+    });
+    let (_, ev, _) = t
+        .req(
+            "GET",
+            &format!("/v1/verification-jobs/{jid}/events"),
+            None,
+            &[("last-event-id", "1")],
+        )
+        .await;
+    let raw = ev["raw"].as_str().unwrap();
+    assert!(
+        raw.contains("event: succeeded") && raw.contains("event: end"),
+        "{raw}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_lost_its_lease_cannot_finish_the_job() {
+    let t = app_idle("lease", json!({})).await;
+    let (_, mid) = setup(&t).await;
+    let vid = approve_first(&t, &mid).await;
+    let job = t
+        .ok(
+            "POST",
+            &format!("/v1/mapping-versions/{vid}/verification-jobs"),
+            None,
+        )
+        .await;
+    let jid = job["id"].as_str().unwrap();
+    // Worker A claims the job with a lease that has already lapsed; worker B reclaims it.
+    let a = t.st.db.claim_job("worker-a", 0).await.unwrap().unwrap();
+    assert_eq!(a["id"], json!(jid));
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let b =
+        t.st.db
+            .claim_job("worker-b", 120_000)
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(b["lease"]["owner"], "worker-b");
+    let done = contractlens_server::worker::finish(
+        &t.st,
+        jid,
+        "worker-a",
+        "succeeded",
+        json!({"verdict": "verified"}),
+        Value::Null,
+    )
+    .await;
+    assert!(!done, "a stale worker must not commit");
+    let j = t.st.db.get("job", jid).await.unwrap().unwrap();
+    assert_eq!(j["state"], "running");
+    assert_eq!(j["lease"]["owner"], "worker-b");
+    assert!(j["result"].is_null(), "{j}");
+    assert!(
+        contractlens_server::worker::finish(
+            &t.st,
+            jid,
+            "worker-b",
+            "failed",
+            Value::Null,
+            json!({"code": "X"})
+        )
+        .await
+    );
+    let (_, ev, _) = t
+        .req(
+            "GET",
+            &format!("/v1/verification-jobs/{jid}/events"),
+            None,
+            &[],
+        )
+        .await;
+    let raw = ev["raw"].as_str().unwrap();
+    assert!(
+        !raw.contains("event: succeeded") && raw.contains("event: failed"),
+        "{raw}"
+    );
 }

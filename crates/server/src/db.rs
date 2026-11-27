@@ -134,7 +134,54 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS cl_idempotency (scope TEXT PRIMARY KEY, hash TEXT NOT NULL, ref TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
     "CREATE TABLE IF NOT EXISTS cl_deliveries (id TEXT PRIMARY KEY, received_at BIGINT NOT NULL)",
     "INSERT INTO cl_schema_version (version) VALUES (1) ON CONFLICT DO NOTHING",
+    // v2: the exact JSON text of every document. JSONB rewrites number spelling (`5.0E-1`
+    // becomes `0.50`) and rejects NUL, which would break digests computed over that text;
+    // `body` stays as a query copy, `doc` is authoritative.
+    "ALTER TABLE cl_objects ADD COLUMN IF NOT EXISTS doc TEXT",
+    "INSERT INTO cl_schema_version (version) VALUES (2) ON CONFLICT DO NOTHING",
 ];
+
+/// The JSONB query copy of a document: NUL (rejected by JSONB) becomes U+FFFD. Only `doc`
+/// is ever read back.
+#[cfg(feature = "postgres")]
+fn query_copy(v: &Value) -> Value {
+    match v {
+        Value::String(s) if s.contains('\0') => Value::String(s.replace('\0', "\u{fffd}")),
+        Value::Array(a) => Value::Array(a.iter().map(query_copy).collect()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, v)| (k.replace('\0', "\u{fffd}"), query_copy(v)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+#[cfg(feature = "postgres")]
+fn parse_doc(text: &str) -> DbResult<Value> {
+    serde_json::from_str(text).map_err(|e| format!("stored document: {e}"))
+}
+
+#[cfg(feature = "postgres")]
+async fn pg_put(
+    c: &mut sqlx::PgConnection,
+    kind: &str,
+    id: &str,
+    project: &str,
+    body: &Value,
+) -> DbResult<()> {
+    let text = serde_json::to_string(body).map_err(|e| e.to_string())?;
+    sqlx::query("INSERT INTO cl_objects (kind, id, project, body, doc) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (kind, id) DO UPDATE SET body = EXCLUDED.body, doc = EXCLUDED.doc, project = EXCLUDED.project, updated_at = now()")
+        .bind(kind)
+        .bind(id)
+        .bind(project)
+        .bind(sqlx::types::Json(query_copy(body)))
+        .bind(text)
+        .execute(c)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
 
 #[cfg(feature = "postgres")]
 impl PgDb {
@@ -188,15 +235,8 @@ impl Db {
             }
             #[cfg(feature = "postgres")]
             Db::Pg(p) => {
-                sqlx::query("INSERT INTO cl_objects (kind, id, project, body) VALUES ($1, $2, $3, $4) ON CONFLICT (kind, id) DO UPDATE SET body = EXCLUDED.body, project = EXCLUDED.project, updated_at = now()")
-                    .bind(kind)
-                    .bind(id)
-                    .bind(project)
-                    .bind(sqlx::types::Json(body))
-                    .execute(&p.pool)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                Ok(())
+                let mut c = p.pool.acquire().await.map_err(|e| e.to_string())?;
+                pg_put(&mut c, kind, id, project, body).await
             }
         }
     }
@@ -215,14 +255,15 @@ impl Db {
                 .map(|x| x.1.clone())),
             #[cfg(feature = "postgres")]
             Db::Pg(p) => {
-                let r: Option<(sqlx::types::Json<Value>,)> =
-                    sqlx::query_as("SELECT body FROM cl_objects WHERE kind = $1 AND id = $2")
-                        .bind(kind)
-                        .bind(id)
-                        .fetch_optional(&p.pool)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                Ok(r.map(|x| x.0.0))
+                let r: Option<(String,)> = sqlx::query_as(
+                    "SELECT COALESCE(doc, body::text) FROM cl_objects WHERE kind = $1 AND id = $2",
+                )
+                .bind(kind)
+                .bind(id)
+                .fetch_optional(&p.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                r.map(|x| parse_doc(&x.0)).transpose()
             }
         }
     }
@@ -250,8 +291,8 @@ impl Db {
             }
             #[cfg(feature = "postgres")]
             Db::Pg(p) => {
-                let rows: Vec<(sqlx::types::Json<Value>,)> = sqlx::query_as(
-                    "SELECT body FROM cl_objects WHERE kind = $1 AND ($2::text IS NULL OR project = $2) AND id > $3 ORDER BY id LIMIT $4",
+                let rows: Vec<(String,)> = sqlx::query_as(
+                    "SELECT COALESCE(doc, body::text) FROM cl_objects WHERE kind = $1 AND ($2::text IS NULL OR project = $2) AND id > $3 ORDER BY id LIMIT $4",
                 )
                 .bind(kind)
                 .bind(project)
@@ -260,7 +301,7 @@ impl Db {
                 .fetch_all(&p.pool)
                 .await
                 .map_err(|e| e.to_string())?;
-                Ok(rows.into_iter().map(|r| r.0.0).collect())
+                rows.into_iter().map(|r| parse_doc(&r.0)).collect()
             }
         }
     }
@@ -292,6 +333,12 @@ impl Db {
             #[cfg(feature = "postgres")]
             Db::Pg(p) => {
                 let mut tx = p.pool.begin().await.map_err(|e| e.to_string())?;
+                // Serialize appends per job: MAX(seq)+1 under READ COMMITTED races otherwise.
+                sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+                    .bind(job)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 let (seq,): (i64,) = sqlx::query_as(
                     "SELECT COALESCE(MAX(seq), 0) + 1 FROM cl_events WHERE job = $1",
                 )
@@ -386,6 +433,125 @@ impl Db {
         }
     }
 
+    /// Forget an idempotency record that still points at `reference` (the creation it
+    /// reserved failed), so a retry with the same key is treated as a new request.
+    pub async fn idempotency_release(&self, scope: &str, reference: &str) -> DbResult<()> {
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                if st.idem.get(scope).is_some_and(|(_, r)| r == reference) {
+                    st.idem.remove(scope);
+                    write_atomic(
+                        &f.root.join("idempotency.json"),
+                        &serde_json::to_vec(&st.idem).map_err(|e| e.to_string())?,
+                    )?;
+                }
+                Ok(())
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                sqlx::query("DELETE FROM cl_idempotency WHERE scope = $1 AND ref = $2")
+                    .bind(scope)
+                    .bind(reference)
+                    .execute(&p.pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Re-point a dangling idempotency record (its object was never created) from `old` to
+    /// `new`; false if another request changed it first.
+    pub async fn idempotency_replace(&self, scope: &str, old: &str, new: &str) -> DbResult<bool> {
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let Some((h, r)) = st.idem.get(scope).cloned() else {
+                    return Ok(false);
+                };
+                if r != old {
+                    return Ok(false);
+                }
+                st.idem.insert(scope.into(), (h, new.into()));
+                write_atomic(
+                    &f.root.join("idempotency.json"),
+                    &serde_json::to_vec(&st.idem).map_err(|e| e.to_string())?,
+                )?;
+                Ok(true)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let r =
+                    sqlx::query("UPDATE cl_idempotency SET ref = $3 WHERE scope = $1 AND ref = $2")
+                        .bind(scope)
+                        .bind(old)
+                        .bind(new)
+                        .execute(&p.pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                Ok(r.rows_affected() == 1)
+            }
+        }
+    }
+
+    /// Atomic read-modify-write of one document. `f` edits the current document and returns
+    /// whether to store it; returns the stored document, or None when the object is missing
+    /// or `f` declined (for example because a job lease changed owner).
+    pub async fn update(
+        &self,
+        kind: &str,
+        id: &str,
+        f: impl FnOnce(&mut Value) -> bool + Send,
+    ) -> DbResult<Option<Value>> {
+        if !safe(kind) || !safe(id) {
+            return Err("unsafe identifier".into());
+        }
+        match self {
+            Db::File(fdb) => {
+                let mut st = fdb.state.lock().await;
+                let key = (kind.to_string(), id.to_string());
+                let Some((project, mut v)) = st.objects.get(&key).cloned() else {
+                    return Ok(None);
+                };
+                if !f(&mut v) {
+                    return Ok(None);
+                }
+                write_atomic(
+                    &fdb.root
+                        .join("objects")
+                        .join(kind)
+                        .join(format!("{id}.json")),
+                    &serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?,
+                )?;
+                st.objects.insert(key, (project, v.clone()));
+                Ok(Some(v))
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let mut tx = p.pool.begin().await.map_err(|e| e.to_string())?;
+                let row: Option<(String, String)> = sqlx::query_as(
+                    "SELECT project, COALESCE(doc, body::text) FROM cl_objects WHERE kind = $1 AND id = $2 FOR UPDATE",
+                )
+                .bind(kind)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+                let Some((project, text)) = row else {
+                    return Ok(None);
+                };
+                let mut v = parse_doc(&text)?;
+                if !f(&mut v) {
+                    return Ok(None);
+                }
+                pg_put(&mut tx, kind, id, &project, &v).await?;
+                tx.commit().await.map_err(|e| e.to_string())?;
+                Ok(Some(v))
+            }
+        }
+    }
+
     /// Record a webhook delivery id; false if it was already seen (replay).
     pub async fn record_delivery(&self, id: &str) -> DbResult<bool> {
         match self {
@@ -447,17 +613,27 @@ impl Db {
             }
             #[cfg(feature = "postgres")]
             Db::Pg(p) => {
-                let r: Option<(sqlx::types::Json<Value>,)> = sqlx::query_as(
-                    "UPDATE cl_objects SET body = jsonb_set(jsonb_set(jsonb_set(body, '{state}', '\"running\"'), '{lease}', $2), '{attempts}', to_jsonb(COALESCE((body->>'attempts')::int, 0) + 1)), updated_at = now() \
-                     WHERE kind = 'job' AND id = (SELECT id FROM cl_objects WHERE kind = 'job' AND (body->>'state' = 'queued' OR (body->>'state' = 'running' AND (body->'lease'->>'expiresAt')::bigint < $1)) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) \
-                     RETURNING body",
+                let mut tx = p.pool.begin().await.map_err(|e| e.to_string())?;
+                let row: Option<(String, String, String)> = sqlx::query_as(
+                    "SELECT id, project, COALESCE(doc, body::text) FROM cl_objects WHERE kind = 'job' AND (body->>'state' = 'queued' OR (body->>'state' = 'running' AND (body->'lease'->>'expiresAt')::bigint < $1)) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
                 )
                 .bind(now as i64)
-                .bind(sqlx::types::Json(&lease))
-                .fetch_optional(&p.pool)
+                .fetch_optional(&mut *tx)
                 .await
                 .map_err(|e| e.to_string())?;
-                Ok(r.map(|x| x.0.0))
+                let Some((id, project, text)) = row else {
+                    return Ok(None);
+                };
+                let mut v = parse_doc(&text)?;
+                v["state"] = "running".into();
+                v["lease"] = lease;
+                v["attempts"] = (v["attempts"].as_u64().unwrap_or(0) + 1).into();
+                if v["startedAt"].is_null() {
+                    v["startedAt"] = now.into();
+                }
+                pg_put(&mut tx, "job", &id, &project, &v).await?;
+                tx.commit().await.map_err(|e| e.to_string())?;
+                Ok(Some(v))
             }
         }
     }
