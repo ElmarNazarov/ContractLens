@@ -69,11 +69,13 @@ impl From<contractlens_engine::Failure> for Problem {
             "RESOURCE_LIMIT" => "RESOURCE_LIMIT",
             "CONFLICT" => "CONFLICT",
             "INTERNAL_ERROR" => "INTERNAL_ERROR",
+            "UNSUPPORTED" => "UNSUPPORTED",
+            "INCONCLUSIVE" => "INCONCLUSIVE",
             _ => "INVALID_INPUT",
         };
         let status = match code {
             "INTERNAL_ERROR" => StatusCode::INTERNAL_SERVER_ERROR,
-            "APPROVAL_REQUIRED" | "CONFLICT" => StatusCode::CONFLICT,
+            "APPROVAL_REQUIRED" | "CONFLICT" | "INCONCLUSIVE" => StatusCode::CONFLICT,
             "POLICY_DENIED" => StatusCode::FORBIDDEN,
             "RESOURCE_LIMIT" => StatusCode::TOO_MANY_REQUESTS,
             _ => StatusCode::UNPROCESSABLE_ENTITY,
