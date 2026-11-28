@@ -231,6 +231,121 @@ fn oversized_results_are_rejected_before_allocation() {
     }
 }
 
+/// Bijective `key = id` over integers up to 9e18, beyond the 2^53 range of JS numbers.
+fn big_int_ir() -> TransformIr {
+    let big = Ty::Int {
+        min: Some(0),
+        max: Some(9_000_000_000_000_000_000),
+    };
+    let a = schema("bigsrc", vec![Field::new("id", big.clone(), true, false)]);
+    let b = schema("bigtgt", vec![Field::new("key", big, true, false)]);
+    let y = "apiVersion: contractlens.io/v1\nsource: bigsrc#Order\ntarget: bigtgt#Order\nmode: bijective\nmapping:\n  key: {op: field, path: id}\n";
+    let (spec, _) = parse_mapping(y, &Limits::for_mappings()).unwrap();
+    let (ir, d) = compile(&CompileInput {
+        spec: &spec,
+        source: &a,
+        target: &b,
+    });
+    ir.unwrap_or_else(|| panic!("{d:?}"))
+}
+
+fn write_artifacts(ir: &TransformIr, tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("cl-wrap-{tag}-{}", std::process::id()));
+    let files = contractlens_compile::artifacts(ir, &runtime::load().unwrap(), "big").unwrap();
+    for (p, b) in files {
+        let f = dir.join(p);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, b).unwrap();
+    }
+    dir
+}
+
+/// Generated TS/JS wrapper: 64-bit integers are exact and round-trip through backward(),
+/// unsafe JS numbers are refused, and the time and memory limits are enforced (CL-NFR-09).
+#[test]
+fn ts_wrapper_is_exact_for_64_bit_integers_and_bounded() {
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipping: node not installed");
+        return;
+    }
+    let ir = big_int_ir();
+    // Interpreter reference.
+    let x = json!({"id": 9007199254740993u64});
+    let y = forward_json(&ir, &x).unwrap();
+    assert_eq!(y, json!({"key": 9007199254740993u64}));
+    let dir = write_artifacts(&ir, "ts");
+    let script = r#"
+import { forward, backward, ContractLensError, LIMITS } from "./ts/index.mjs";
+import assert from "node:assert/strict";
+const big = "9007199254740993";
+assert.deepEqual(forward({ id: 9007199254740993n }), { key: big });
+assert.deepEqual(forward({ id: big }), { key: big });
+assert.deepEqual(backward(forward({ id: big })), { id: big });
+assert.deepEqual(backward({ key: 8999999999999999999n }), { id: "8999999999999999999" });
+assert.deepEqual(forward({ id: 42 }), { key: 42 });
+const code = (f) => { try { f(); return "none"; } catch (e) { assert.ok(e instanceof ContractLensError, String(e)); return e.code; } };
+assert.equal(code(() => forward({ id: 9007199254740993 })), "E_DOMAIN");
+assert.equal(code(() => forward({ id: "9000000000000000001" })), "E_DOMAIN");
+assert.equal(code(() => forward({ id: "12a" })), "E_DOMAIN");
+// Memory: the artifact declares its maximum, so growing past 64 MiB fails in the engine.
+const mod = new WebAssembly.Module((await import("node:fs")).readFileSync(new URL("./ts/runtime.wasm", import.meta.url)));
+const mem = new WebAssembly.Instance(mod, {}).exports.memory;
+assert.throws(() => mem.grow(LIMITS.memoryBytes / 65536));
+// Time: an expired budget terminates the worker with a typed error; later calls recover.
+LIMITS.timeoutMs = 0;
+assert.equal(code(() => forward({ id: 1 })), "E_LIMIT");
+LIMITS.timeoutMs = 10000;
+assert.deepEqual(forward({ id: 1 }), { key: 1 });
+console.log("ts ok");
+"#;
+    std::fs::write(dir.join("check.mjs"), script).unwrap();
+    let out = std::process::Command::new("node")
+        .arg(dir.join("check.mjs"))
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(out.status.success() && text.contains("ts ok"), "{text}");
+}
+
+/// The Python wrapper carries the same values exactly (skipped without wasmtime).
+#[test]
+fn python_wrapper_is_exact_for_64_bit_integers() {
+    let py = std::env::var("CONTRACTLENS_TEST_PYTHON").unwrap_or_else(|_| "python3".into());
+    let ok = std::process::Command::new(&py)
+        .args(["-c", "import wasmtime"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !ok {
+        eprintln!("skipping: python3 with wasmtime not available");
+        return;
+    }
+    let dir = write_artifacts(&big_int_ir(), "py");
+    let out = std::process::Command::new(&py)
+        .current_dir(dir.join("python"))
+        .args([
+            "-c",
+            "import contractlens_big as m\nx={'id': 9007199254740993}\ny=m.forward(x)\nassert y=={'key': 9007199254740993}, y\nassert m.backward(y)==x\nprint('py ok')",
+        ])
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(out.status.success() && text.contains("py ok"), "{text}");
+}
+
 fn files() -> Vec<(String, Vec<u8>)> {
     vec![
         ("ir.json".into(), b"{}".to_vec()),
