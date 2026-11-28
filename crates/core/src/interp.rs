@@ -3,7 +3,11 @@
 //!
 //! Semantics summary (normative, mirrored by the SMT encoder):
 //! * Unary value ops (`map_enum`, unit conversions, casts, `len`, `index`, `vmap`, `get`,
-//!   `neg`, `parse_int`, `to_string`, `ts_date`) are *lifted*: Missing -> Missing, Null -> Null.
+//!   `neg`, `parse_int`, `to_string`, `ts_date`, `split`, `filter`, `fold`) are *lifted* in their
+//!   (first) operand: Missing -> Missing, Null -> Null.
+//! * `filter`/`fold` evaluate their predicate/body once per item in list order; an absent
+//!   predicate result, fold init or fold body result fails with `E_MISSING` / `E_NULL`.
+//!   `split` fails with `E_SPLIT` when there are more than `max_parts` parts.
 //! * Binary arithmetic, ordering comparisons, boolean connectives, `if` conditions and `concat`
 //!   fail with `E_MISSING` / `E_NULL` on absent operands.
 //! * `eq`/`ne` are structural and total (Missing == Missing, Null == Null, numbers by value).
@@ -590,6 +594,70 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
                 out.push(r);
             }
             Value::List(out)
+        }
+        Op::Acc { depth } => env
+            .items
+            .get(*depth as usize)
+            .cloned()
+            .ok_or_else(|| RtError::new("E_INTERNAL", at, "acc out of scope"))?,
+        Op::Split { sep, max_parts } => {
+            let v = lifted!(arg!(0));
+            let Value::Str(s) = v else {
+                return Err(RtError::new("E_TYPE", at, "split on non-string"));
+            };
+            let parts: Vec<Value> = s
+                .split(sep.as_str())
+                .take(*max_parts as usize + 1)
+                .map(|p| Value::Str(p.to_string()))
+                .collect();
+            if parts.len() > *max_parts as usize {
+                return Err(RtError::new(
+                    "E_SPLIT",
+                    at,
+                    format!("more than {max_parts} parts separated by {sep:?}"),
+                ));
+            }
+            Value::List(parts)
+        }
+        Op::Filter { .. } => {
+            let v = lifted!(arg!(0));
+            let Value::List(a) = v else {
+                return Err(RtError::new("E_TYPE", at, "filter on non-vector"));
+            };
+            let mut out = vec![];
+            for x in a {
+                env.items.push(x.clone());
+                let r = eval(&n.args[1], env);
+                env.items.pop();
+                match r? {
+                    Value::Bool(true) => out.push(x),
+                    Value::Bool(false) => {}
+                    other => return Err(absent(&other, at, "filter predicate")),
+                }
+            }
+            Value::List(out)
+        }
+        Op::Fold { .. } => {
+            let v = lifted!(arg!(0));
+            let Value::List(a) = v else {
+                return Err(RtError::new("E_TYPE", at, "fold on non-vector"));
+            };
+            let mut acc = arg!(1);
+            if acc.is_absent() {
+                return Err(absent(&acc, at, "fold init"));
+            }
+            for x in a {
+                env.items.push(x);
+                env.items.push(acc);
+                let r = eval(&n.args[2], env);
+                env.items.pop();
+                env.items.pop();
+                acc = r?;
+                if acc.is_absent() {
+                    return Err(absent(&acc, at, "fold body"));
+                }
+            }
+            acc
         }
     })
 }

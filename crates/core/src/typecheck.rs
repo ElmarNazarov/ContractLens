@@ -11,6 +11,9 @@ use crate::schema::{Field, SchemaIr, Ty};
 use crate::value::path_of;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Upper bound on `split` parts (keeps the result a small bounded vector).
+pub const MAX_SPLIT_PARTS: u32 = 1024;
+
 pub fn dec_ty(scale: u32) -> Ty {
     Ty::Decimal {
         precision: 18,
@@ -24,7 +27,9 @@ pub fn dec_ty(scale: u32) -> Ty {
 pub struct Checker<'a> {
     pub input: &'a Ty,
     pub complement: Option<&'a Ty>,
-    items: Vec<Ty>,
+    /// Iteration scopes (`vmap`/`filter`/`fold` items and `fold` accumulators), innermost
+    /// last; mirrors the runtime `Env::items` stack. `true` marks an accumulator.
+    scopes: Vec<(Ty, bool)>,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -175,7 +180,7 @@ impl<'a> Checker<'a> {
         Checker {
             input,
             complement,
-            items: vec![],
+            scopes: vec![],
             diags: vec![],
         }
     }
@@ -264,23 +269,30 @@ impl<'a> Checker<'a> {
                 let (t, mm, mn) = self.walk_path(&c, &p, at)?;
                 Some(n(Op::Complement { path: p }, t, mm, mn, at, vec![]))
             }
-            E::Item => match self.items.last() {
-                Some(t) => Some(n(
-                    Op::Item {
-                        depth: (self.items.len() - 1) as u32,
-                    },
-                    t.clone(),
-                    false,
-                    false,
-                    at,
-                    vec![],
-                )),
-                None => self.err(
-                    "DSL_ITEM_CONTEXT",
-                    at,
-                    "item is only valid inside vmap body",
-                ),
-            },
+            E::Item | E::Acc => {
+                let want_acc = matches!(e, E::Acc);
+                match self.scopes.iter().rposition(|(_, a)| *a == want_acc) {
+                    Some(i) => {
+                        let depth = i as u32;
+                        let op = if want_acc {
+                            Op::Acc { depth }
+                        } else {
+                            Op::Item { depth }
+                        };
+                        Some(n(op, self.scopes[i].0.clone(), false, false, at, vec![]))
+                    }
+                    None if want_acc => self.err(
+                        "DSL_ACC_CONTEXT",
+                        at,
+                        "acc is only valid inside a fold body",
+                    ),
+                    None => self.err(
+                        "DSL_ITEM_CONTEXT",
+                        at,
+                        "item is only valid inside a vmap/filter/fold body",
+                    ),
+                }
+            }
             E::Get { path, .. } => {
                 let v = sub(self, 0)?;
                 let p = path_of(path);
@@ -747,9 +759,9 @@ impl<'a> Checker<'a> {
                 else {
                     return self.err("TYPE_MISMATCH", at, "vmap requires a vector");
                 };
-                self.items.push(*item);
+                self.scopes.push((*item, false));
                 let b = sub(self, 1);
-                self.items.pop();
+                self.scopes.pop();
                 let b = b?;
                 if b.may_missing || b.may_null {
                     self.warn(
@@ -767,7 +779,114 @@ impl<'a> Checker<'a> {
                 let (mm, mn) = (v.may_missing, v.may_null);
                 Some(n(Op::Vmap, t, mm, mn, at, vec![v, b]))
             }
+            E::Split { sep, max_parts, .. } => {
+                let v = sub(self, 0)?;
+                if !v.ty.is_stringy() {
+                    return self.err("TYPE_MISMATCH", at, "split requires a string");
+                }
+                if sep.is_empty() {
+                    return self.err(
+                        "DSL_SPLIT",
+                        at,
+                        "split separator must be a non-empty literal",
+                    );
+                }
+                if *max_parts == 0 || *max_parts > MAX_SPLIT_PARTS {
+                    let m = format!("max_parts must be between 1 and {MAX_SPLIT_PARTS}");
+                    return self.err("DSL_SPLIT", at, m);
+                }
+                let t = Ty::Vector {
+                    item: Box::new(Ty::string()),
+                    min_len: 1,
+                    max_len: Some(*max_parts),
+                    unique: false,
+                };
+                let op = Op::Split {
+                    sep: sep.clone(),
+                    max_parts: *max_parts,
+                };
+                let (mm, mn) = (v.may_missing, v.may_null);
+                Some(n(op, t, mm, mn, at, vec![v]))
+            }
+            E::Filter { loss, .. } => {
+                let v = sub(self, 0)?;
+                let Ty::Vector { item, max_len, .. } = v.ty.clone() else {
+                    return self.err("TYPE_MISMATCH", at, "filter requires a vector");
+                };
+                self.declared_loss(loss, "filter", at)?;
+                self.scopes.push((*item.clone(), false));
+                let p = sub(self, 1);
+                self.scopes.pop();
+                let p = p?;
+                if p.ty != Ty::Bool {
+                    return self.err("TYPE_MISMATCH", at, "filter predicate must be boolean");
+                }
+                self.absent_warn(&p, "filter predicate", at);
+                let t = Ty::Vector {
+                    item,
+                    min_len: 0,
+                    max_len,
+                    unique: false,
+                };
+                let (mm, mn) = (v.may_missing, v.may_null);
+                let op = Op::Filter { loss: loss.clone() };
+                Some(n(op, t, mm, mn, at, vec![v, p]))
+            }
+            E::Fold { loss, .. } => {
+                let v = sub(self, 0)?;
+                let Ty::Vector { item, .. } = v.ty.clone() else {
+                    return self.err("TYPE_MISMATCH", at, "fold requires a vector");
+                };
+                self.declared_loss(loss, "fold", at)?;
+                let i = sub(self, 1)?;
+                if i.may_missing || i.may_null {
+                    self.warn(
+                        "TYPE_OPERAND_MAY_BE_ABSENT",
+                        at,
+                        "fold init may be missing/null; evaluation fails then",
+                    );
+                }
+                // The accumulator keeps the init's kind but not its literal range.
+                let acc_ty = match &i.ty {
+                    Ty::Int { .. } => Ty::int(),
+                    Ty::Decimal { scale, .. } => dec_ty(*scale),
+                    Ty::Enum { .. } => Ty::string(),
+                    Ty::Null => {
+                        return self.err("TYPE_MISMATCH", at, "fold init must not be null");
+                    }
+                    t => t.clone(),
+                };
+                self.scopes.push((*item, false));
+                self.scopes.push((acc_ty.clone(), true));
+                let b = sub(self, 2);
+                self.scopes.pop();
+                self.scopes.pop();
+                let b = b?;
+                if let Err(m) = assignable(&b.ty, &acc_ty) {
+                    let m = format!("fold body does not fit the accumulator type: {m}");
+                    return self.err("TYPE_MISMATCH", at, m);
+                }
+                if b.may_missing || b.may_null {
+                    self.warn(
+                        "TYPE_OPERAND_MAY_BE_ABSENT",
+                        at,
+                        "fold body may produce missing/null; evaluation fails then",
+                    );
+                }
+                let (mm, mn) = (v.may_missing, v.may_null);
+                let op = Op::Fold { loss: loss.clone() };
+                Some(n(op, acc_ty, mm, mn, at, vec![v, i, b]))
+            }
         }
+    }
+
+    fn declared_loss(&mut self, loss: &str, op: &str, at: &str) -> Option<()> {
+        if loss.trim().is_empty() {
+            let m = format!("{op} drops information; declare it in 'loss'");
+            self.err("DSL_LOSS_UNDECLARED", at, m);
+            return None;
+        }
+        Some(())
     }
 
     fn check_lit(
@@ -1645,6 +1764,17 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
 
     if has_errors(&diags) {
         return (None, diags);
+    }
+    let all_nodes = outputs
+        .iter()
+        .chain(inverse.iter().flatten())
+        .map(|o| &o.node);
+    for node in all_nodes {
+        node.walk(&mut |x| {
+            if let Op::Filter { loss } | Op::Fold { loss } = &x.op {
+                assumptions.push(format!("declared information loss at {}: {loss}", x.at));
+            }
+        });
     }
     let ir = TransformIr {
         kind: crate::IR_VERSION.into(),

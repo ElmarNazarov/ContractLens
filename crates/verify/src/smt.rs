@@ -1305,7 +1305,14 @@ impl Smt {
                 };
                 self.lifted(&a, v, e)
             }
-            Op::Concat | Op::ParseInt | Op::ToString | Op::TsDate => {
+            Op::Concat
+            | Op::ParseInt
+            | Op::ToString
+            | Op::TsDate
+            | Op::Split { .. }
+            | Op::Filter { .. }
+            | Op::Fold { .. }
+            | Op::Acc { .. } => {
                 return unsup(
                     at,
                     format!(
