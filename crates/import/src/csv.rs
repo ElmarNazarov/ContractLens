@@ -197,7 +197,22 @@ pub fn import(
     let Some(header) = lines.next() else {
         return Err(vec![Diagnostic::error("SCHEMA_EMPTY", "", "empty CSV")]);
     };
-    let delim = if header.matches(';').count() > header.matches(',').count() {
+    // Count delimiters outside type arguments such as `decimal(12,2)`.
+    let top_level = |d: char| {
+        let mut depth = 0i32;
+        header
+            .chars()
+            .filter(|&c| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                c == d && depth == 0
+            })
+            .count()
+    };
+    let delim = if top_level(';') > top_level(',') {
         ';'
     } else {
         ','
@@ -260,6 +275,22 @@ pub fn import(
             line: Some(1),
         });
         fields.push(f);
+    }
+    // Duplicate names (also differing only in case) cannot be represented as distinct keys.
+    for (i, f) in fields.iter().enumerate() {
+        if let Some(g) = fields[..i]
+            .iter()
+            .find(|g| g.name.eq_ignore_ascii_case(&f.name))
+        {
+            errs.push(Diagnostic::error(
+                "CSV_DUPLICATE_COLUMN",
+                f.source
+                    .as_ref()
+                    .map(|l| l.pointer.clone())
+                    .unwrap_or_default(),
+                format!("column '{}' duplicates column '{}'", f.name, g.name),
+            ));
+        }
     }
     if !errs.is_empty() {
         return Err(errs);
