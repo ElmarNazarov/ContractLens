@@ -295,9 +295,10 @@ assert.equal(code(() => forward({ id: "12a" })), "E_DOMAIN");
 const mod = new WebAssembly.Module((await import("node:fs")).readFileSync(new URL("./ts/runtime.wasm", import.meta.url)));
 const mem = new WebAssembly.Instance(mod, {}).exports.memory;
 assert.throws(() => mem.grow(LIMITS.memoryBytes / 65536));
-// Time: an expired budget terminates the worker with a typed error; later calls recover.
-LIMITS.timeoutMs = 0;
-assert.equal(code(() => forward({ id: 1 })), "E_LIMIT");
+// Time: a call outliving its budget (parsing a 20 MB payload takes far longer than 1 ms)
+// terminates the worker with a typed error; later calls recover.
+LIMITS.timeoutMs = 1;
+assert.equal(code(() => forward({ id: 1, pad: "x".repeat(20 << 20) })), "E_LIMIT");
 LIMITS.timeoutMs = 10000;
 assert.deepEqual(forward({ id: 1 }), { key: 1 });
 console.log("ts ok");
