@@ -400,7 +400,9 @@ function call(fn, payload, shape) {{
   const data = new TextEncoder().encode(encode(payload, SHAPES[shape.in], ""));
   if (data.length > LIMITS.memoryBytes) throw new ContractLensError("E_LIMIT", "", "input larger than the memory limit");
   if (worker === null) {{
-    worker = new Worker(WORKER_SRC, {{ eval: true, workerData: WASM }});
+    // execArgv: [] so that caller flags such as --input-type=module do not change how the
+    // (CommonJS) worker source is evaluated.
+    worker = new Worker(WORKER_SRC, {{ eval: true, workerData: WASM, execArgv: [] }});
     worker.unref();
   }}
   const flag = new Int32Array(new SharedArrayBuffer(4));

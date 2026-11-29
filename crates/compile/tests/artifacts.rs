@@ -304,17 +304,33 @@ assert.deepEqual(forward({ id: 1 }), { key: 1 });
 console.log("ts ok");
 "#;
     std::fs::write(dir.join("check.mjs"), script).unwrap();
-    let out = std::process::Command::new("node")
-        .arg(dir.join("check.mjs"))
-        .output()
-        .unwrap();
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // Directly, and from `--input-type=module -e` (whose flags worker threads inherit).
+    let runs: [&[&str]; 2] = [
+        &[],
+        &[
+            "--input-type=module",
+            "-e",
+            "await import((await import('node:url')).pathToFileURL(process.argv[1]))",
+        ],
+    ];
+    let mut fails = vec![];
+    for args in runs {
+        let out = std::process::Command::new("node")
+            .args(args)
+            .arg(dir.join("check.mjs"))
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if !(out.status.success() && text.contains("ts ok")) {
+            fails.push(format!("{args:?}: {text}"));
+        }
+    }
     std::fs::remove_dir_all(&dir).ok();
-    assert!(out.status.success() && text.contains("ts ok"), "{text}");
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
 
 /// The Python wrapper carries the same values exactly (skipped without wasmtime).
