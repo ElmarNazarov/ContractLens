@@ -25,10 +25,21 @@ spec:
           {{- else }}
           image: {{ $.Values.image.aiWorker }}
           args: ["contractlens-ai-worker", "--host", "0.0.0.0"]
-          env: [{name: CONTRACTLENS_AI_PROVIDER, value: {{ $.Values.aiWorker.provider | quote }}}]
+          env:
+            - {name: CONTRACTLENS_AI_PROVIDER, value: {{ $.Values.aiWorker.provider | quote }}}
+            {{- if $.Values.aiWorker.tokenSecret }}
+            - {name: CONTRACTLENS_AI_TOKEN_FILE, value: /secrets/ai/ai-token}
+            {{- end }}
           ports: [{name: http, containerPort: 8090}]
+          {{- if $.Values.aiWorker.tokenSecret }}
+          volumeMounts: [{name: ai-token, mountPath: /secrets/ai, readOnly: true}]
+          {{- end }}
           {{- end }}
           {{- include "cl.security" $ | nindent 10 }}
+      {{- if and (ne $name "mcp") $.Values.aiWorker.tokenSecret }}
+      volumes:
+        - {name: ai-token, secret: {secretName: {{ $.Values.aiWorker.tokenSecret }}, items: [{key: ai-token, path: ai-token}]}}
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service
