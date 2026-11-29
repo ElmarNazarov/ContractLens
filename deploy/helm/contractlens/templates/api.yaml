@@ -21,6 +21,10 @@ spec:
           args: ["--role", "api"]
           env:
             {{- include "cl.serverEnv" . | nindent 12 }}
+            {{- if and .Values.aiWorker.enabled .Values.aiWorker.tokenSecret }}
+            - name: CONTRACTLENS_AI_TOKEN_FILE
+              value: /secrets/ai/ai-token
+            {{- end }}
             {{- if eq "api" "worker" }}
             - name: CONTRACTLENS_WORKERS
               value: {{ .Values.worker.threads | quote }}
@@ -38,9 +42,15 @@ spec:
             {{- if .Values.signingKeySecret }}
             - {name: signing, mountPath: /secrets/signing, readOnly: true}
             {{- end }}
+            {{- if and .Values.aiWorker.enabled .Values.aiWorker.tokenSecret }}
+            - {name: ai-token, mountPath: /secrets/ai, readOnly: true}
+            {{- end }}
       volumes:
         - {name: cas, persistentVolumeClaim: {claimName: {{ .Release.Name }}-cas}}
         - {name: tmp, emptyDir: {}}
         {{- if .Values.signingKeySecret }}
         - {name: signing, secret: {secretName: {{ .Values.signingKeySecret }}}}
+        {{- end }}
+        {{- if and .Values.aiWorker.enabled .Values.aiWorker.tokenSecret }}
+        - {name: ai-token, secret: {secretName: {{ .Values.aiWorker.tokenSecret }}, items: [{key: ai-token, path: ai-token}]}}
         {{- end }}
