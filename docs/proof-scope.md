@@ -10,15 +10,20 @@ recorded inside every verification report (`profile`, `assumptions`, `narrowed`,
 |---|---|
 | PROVED | Z3 returned `unsat` for the negated property over the whole legal domain under the profile below. |
 | COUNTEREXAMPLE | Z3 returned a model, it was decoded into concrete inputs, and the reference interpreter reproduced the violation. Undecodable or unconfirmed models are never shown as counterexamples; they become UNKNOWN. |
-| UNKNOWN | Timeout, solver `unknown`, an operation or type outside the certified fragment, or a spurious model. |
-| NOT_APPLICABLE | The obligation does not apply (for example, the domain is empty). |
+| UNKNOWN | Timeout, solver `unknown`, an operation or type outside the certified fragment, or a spurious model. Also a law the mode declares but that cannot be checked: `bijective`/`lens` without an inverse, the inverse laws of a composition, or a preserved path (or an inverse law over a schema) with an opaque part the proof does not model. These are never PROVED vacuously and never NOT_APPLICABLE. |
+| NOT_APPLICABLE | The obligation does not apply (the legal domain is empty). |
 | INVALID_DOMAIN | The declared legal domain is empty, so nothing is accepted vacuously. |
 
 Empirical results (`TESTED_PASS`, `TESTED_FAIL`) come from seeded random inputs run through the
 interpreter. They are reported next to the proof status and never upgrade it.
 
-Verdict: `verified` only when every applicable obligation is PROVED; `rejected` when there is a
-validated counterexample, an empty domain or a failing test; otherwise `inconclusive`.
+Verdict: `verified` only when every applicable obligation is PROVED over the whole legal domain;
+`rejected` when there is a validated counterexample, an empty domain or a failing test; otherwise
+`inconclusive`. A proof that relies on a narrowing by the proof profile (see `narrowed` below) holds
+only for that subset of the contract, and the runtime does not enforce the subset. Such a report
+lists the narrowings under `narrowedScope` and its verdict is `inconclusive`, never `verified`, so
+`requireVerified` and strict gates do not pass on it. Declare the bound in the schema (for example
+`maxItems`) or raise the profile bound to remove the narrowing.
 
 ## Obligations
 
@@ -28,8 +33,17 @@ validated counterexample, an empty domain or a failing test; otherwise `inconclu
 - `target_validity`: every output satisfies the target schema constraints that are encoded.
 - `collision:<path>`: two legal inputs that differ in a preserved path (modulo an approved
   equivalence) never produce the same output.
-- `roundtrip_left`, `roundtrip_right`: inverse laws for `bijective` mode.
+- `collision@stage<k>:<path>`: in a composition, the same for a path that hop `k` (counted from
+  0) declares preserved, over that hop's input, checked end to end. A counterexample names the
+  first hop after which the two inputs can no longer be told apart (the loss path).
+- `roundtrip_left`, `roundtrip_right`: inverse laws for `bijective` mode. `roundtrip_right`
+  (`f(g(y)) = y`) speaks only about the target values the inverse accepts.
 - `lens_get_put`, `lens_put_get`: lens laws for `lens` mode with an approved complement.
+- `inverse_totality`: the inverse (`bijective`) is defined and lands in the legal source domain for
+  every legal target value, so the mapping is onto the target domain; for `lens`, put is defined
+  and legal for every legal view and retained complement.
+- A composition of `bijective` (or `bijective`/`lens`) hops lists the inverse laws as UNKNOWN: they
+  are not encoded end to end, so such a chain is never `verified`. Verify each hop on its own.
 
 ## Encoding
 
@@ -39,7 +53,9 @@ validated counterexample, an empty domain or a failing test; otherwise `inconclu
 - Decimals are exact scaled integers. Rounding modes are encoded exactly.
 - Strings and enum values are `(id, length)` pairs; only equality and length are observable, which is
   sound for the operations in the fragment. String length is not capped.
-- Timestamps are represented in canonical UTC form; this is listed under `narrowed`.
+- Timestamps are opaque strings of any length a legal RFC 3339 form can have (20 to 35
+  characters); only equality and length are observable. This is listed under `overApproximated`.
+- A chain hand-off into a closed record rejects undeclared keys, exactly like the runtime guard.
 
 ## Proof profile (defaults)
 
@@ -49,7 +65,7 @@ validated counterexample, an empty domain or a failing test; otherwise `inconclu
 | Solver memory | 1 GiB |
 | Obligations per job | 100 |
 | Total budget per job | 30 min |
-| List items unrolled | 8 (longer lists are outside the proof and listed under `narrowed`) |
+| List items unrolled | 8 (longer lists are outside the proof, listed under `narrowed`, and keep the verdict from `verified`) |
 
 Larger limits are a project setting (`profile`) and appear in the report.
 

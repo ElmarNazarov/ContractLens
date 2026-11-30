@@ -107,8 +107,14 @@ pub struct Report {
     pub assumptions: Vec<String>,
     pub results: Vec<ObligationResult>,
     pub summary: Summary,
-    /// `verified` (all applicable obligations PROVED), `rejected` (a validated
-    /// counterexample, an empty domain or a failing test) or `inconclusive`.
+    /// Narrowings of the legal domain made by the proof profile that PROVED results depend
+    /// on (spec §8.2). The runtime does not enforce them, so a non-empty list keeps the
+    /// verdict from `verified`: the proof holds only for that subset of the contract.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub narrowed_scope: Vec<String>,
+    /// `verified` (all applicable obligations PROVED over the whole legal domain),
+    /// `rejected` (a validated counterexample, an empty domain or a failing test) or
+    /// `inconclusive` (an UNKNOWN obligation, or proofs that hold only within `narrowedScope`).
     pub verdict: String,
 }
 
@@ -123,9 +129,13 @@ pub enum Ob {
     DomainSat,
     Totality,
     TargetValidity,
-    Collision(usize),
+    /// Preserved path `i` of stage `k` (paths of stage `k` are over its own source).
+    Collision(usize, usize),
     RoundtripLeft,
     RoundtripRight,
+    /// The inverse (bijective) or put (lens) is defined on the whole declared target
+    /// domain: roundtrip_right / lens_put_get only speak about values it accepts.
+    InverseTotality,
     LensGetPut,
     LensPutGet,
 }
@@ -136,9 +146,10 @@ impl Ob {
             Ob::DomainSat => "domain_sat",
             Ob::Totality => "totality",
             Ob::TargetValidity => "target_validity",
-            Ob::Collision(_) => "collision",
+            Ob::Collision(..) => "collision",
             Ob::RoundtripLeft => "roundtrip_left",
             Ob::RoundtripRight => "roundtrip_right",
+            Ob::InverseTotality => "inverse_totality",
             Ob::LensGetPut => "lens_get_put",
             Ob::LensPutGet => "lens_put_get",
         }
@@ -148,28 +159,75 @@ impl Ob {
 fn obligations_for(stages: &[TransformIr]) -> Vec<Ob> {
     let first = &stages[0];
     let mut obs = vec![Ob::DomainSat, Ob::Totality, Ob::TargetValidity];
-    for i in 0..first.preserve.len() {
-        obs.push(Ob::Collision(i));
+    // Preserved paths of every hop are checked end to end (CL-FR-25).
+    for (k, st) in stages.iter().enumerate() {
+        for i in 0..st.preserve.len() {
+            obs.push(Ob::Collision(k, i));
+        }
     }
     if stages.len() == 1 {
         match first.mode {
-            Mode::Bijective => obs.extend([Ob::RoundtripLeft, Ob::RoundtripRight]),
-            Mode::Lens => obs.extend([Ob::LensGetPut, Ob::LensPutGet]),
+            Mode::Bijective => {
+                obs.extend([Ob::RoundtripLeft, Ob::RoundtripRight, Ob::InverseTotality])
+            }
+            Mode::Lens => obs.extend([Ob::LensGetPut, Ob::LensPutGet, Ob::InverseTotality]),
             _ => {}
         }
+    } else if stages.iter().all(|s| s.mode == Mode::Bijective) {
+        // A composition of bijections claims to be one: its laws are listed (and reported
+        // UNKNOWN, see `precondition`) instead of being silently left out.
+        obs.extend([Ob::RoundtripLeft, Ob::RoundtripRight]);
+    } else if stages
+        .iter()
+        .all(|s| matches!(s.mode, Mode::Bijective | Mode::Lens))
+    {
+        obs.extend([Ob::LensGetPut, Ob::LensPutGet]);
     }
     obs
+}
+
+fn ob_id(stages: &[TransformIr], ob: &Ob) -> String {
+    match ob {
+        Ob::Collision(0, i) => format!("collision:{}", path_str(&stages[0].preserve[*i].path)),
+        Ob::Collision(k, i) => format!(
+            "collision@stage{k}:{}",
+            path_str(&stages[*k].preserve[*i].path)
+        ),
+        o => o.kind().to_string(),
+    }
 }
 
 /// The obligation ids a verification of `stages` checks, in order (no solving).
 pub fn plan(stages: &[TransformIr]) -> Vec<String> {
     obligations_for(stages)
         .iter()
-        .map(|ob| match ob {
-            Ob::Collision(i) => format!("collision:{}", path_str(&stages[0].preserve[*i].path)),
-            o => o.kind().to_string(),
-        })
+        .map(|ob| ob_id(stages, ob))
         .collect()
+}
+
+/// True when `ty` contains a construct that is not materialized in the symbolic input.
+fn has_opaque(ty: &Ty) -> bool {
+    match ty {
+        Ty::Opaque { .. } | Ty::Ref { .. } => true,
+        Ty::Record { fields, .. } => fields.iter().any(|f| has_opaque(&f.ty)),
+        Ty::Vector { item, .. } => has_opaque(item),
+        _ => false,
+    }
+}
+
+/// True when a preserved path reaches (or contains) an opaque part of `ty`.
+fn path_has_opaque(ty: &Ty, path: &[String]) -> bool {
+    let mut cur = ty;
+    for seg in path {
+        let Ty::Record { fields, .. } = cur else {
+            return has_opaque(cur);
+        };
+        match fields.iter().find(|f| &f.name == seg) {
+            Some(f) => cur = &f.ty,
+            None => return false,
+        }
+    }
+    has_opaque(cur)
 }
 
 pub struct Verifier<'a> {
@@ -212,15 +270,13 @@ impl<'a> Verifier<'a> {
         let mut results = vec![];
         let mut empty_domain = false;
         for (n, ob) in obs.iter().enumerate() {
-            let id = match ob {
-                Ob::Collision(i) => format!("collision:{}", path_str(&first.preserve[*i].path)),
-                o => o.kind().to_string(),
-            };
+            let id = ob_id(stages, ob);
             let t0 = Instant::now();
             let cancelled = self
                 .cancel
                 .as_ref()
                 .is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst));
+            let pre = ctx.precondition(ob, &id);
             let mut r = if cancelled {
                 unknown(&id, ob, "verification was cancelled")
             } else if empty_domain {
@@ -229,10 +285,14 @@ impl<'a> Verifier<'a> {
                 unknown(&id, ob, "obligation limit of the proof profile reached")
             } else if started.elapsed().as_millis() as u64 > self.profile.total_budget_ms {
                 unknown(&id, ob, "total verification budget exhausted")
+            } else if let Some(p) = pre.clone() {
+                p
             } else {
                 self.check(&ctx, ob, &id)
             };
-            if r.status == Status::Unknown && *ob != Ob::DomainSat && !cancelled {
+            // Obligations outside the model (see `precondition`) get no empirical run: the
+            // interpreter sees the same gap (or the property is not encoded at all).
+            if r.status == Status::Unknown && *ob != Ob::DomainSat && !cancelled && pre.is_none() {
                 r.empirical = self.empirical(&ctx, ob);
             }
             if *ob == Ob::DomainSat && r.status == Status::InvalidDomain {
@@ -259,9 +319,19 @@ impl<'a> Verifier<'a> {
                 None => {}
             }
         }
+        // A narrowing of the domain is not enforced at runtime (spec §8.2): PROVED results
+        // that rely on one do not cover the general contract. (An example found in the
+        // subset still shows that the domain is not empty.)
+        let narrowed_scope = dedup(
+            results
+                .iter()
+                .filter(|r| r.status == Status::Proved && r.kind != Ob::DomainSat.kind())
+                .flat_map(|r| r.narrowed.clone())
+                .collect(),
+        );
         let verdict = if s.counterexample + s.invalid_domain + s.tested_fail > 0 {
             "rejected"
-        } else if s.unknown > 0 {
+        } else if s.unknown > 0 || !narrowed_scope.is_empty() {
             "inconclusive"
         } else {
             "verified"
@@ -280,14 +350,12 @@ impl<'a> Verifier<'a> {
             assumptions,
             results,
             summary: s,
+            narrowed_scope,
             verdict: verdict.into(),
         }
     }
 
     fn check(&self, ctx: &Ctx, ob: &Ob, id: &str) -> ObligationResult {
-        if let Some(r) = ctx.precondition(ob, id) {
-            return r;
-        }
         let q = match ctx.encode(ob, &self.profile) {
             Ok(q) => q,
             Err(u) => {
@@ -444,7 +512,8 @@ impl<'a> Verifier<'a> {
                 }
             };
         match ob {
-            Ob::Collision(i) => {
+            Ob::Collision(k, i) => {
+                let p = &ctx.stages[*k].preserve[*i];
                 let mut buckets: BTreeMap<String, Vec<Value>> = BTreeMap::new();
                 for _ in 0..self.samples {
                     let Some(x) = g.sample(src) else { continue };
@@ -454,8 +523,14 @@ impl<'a> Verifier<'a> {
                     };
                     let key = canonical_json(&y.to_json());
                     let b = buckets.entry(key).or_default();
+                    let Ok(mx) = run_chain(&ctx.stages[..*k], &x) else {
+                        continue;
+                    };
                     for other in b.iter() {
-                        if !proj_eq(&ctx.stages[0].preserve[*i], other, &x) {
+                        let Ok(mo) = run_chain(&ctx.stages[..*k], other) else {
+                            continue;
+                        };
+                        if !proj_eq(p, &mo, &mx) {
                             let inputs = vec![other.clone(), x.clone()];
                             if let Some(v) = ctx.violates(ob, &inputs) {
                                 return Some(fail(n, inputs, v));
@@ -467,7 +542,7 @@ impl<'a> Verifier<'a> {
                     }
                 }
             }
-            Ob::RoundtripRight => {
+            Ob::RoundtripRight | Ob::InverseTotality if ctx.stages[0].mode != Mode::Lens => {
                 let tgt = &ctx.stages[0].target;
                 for _ in 0..self.samples {
                     let Some(y) = g.sample(tgt) else { continue };
@@ -477,7 +552,7 @@ impl<'a> Verifier<'a> {
                     }
                 }
             }
-            Ob::LensPutGet => {
+            Ob::LensPutGet | Ob::InverseTotality => {
                 let tgt = &ctx.stages[0].target;
                 for _ in 0..self.samples {
                     let (Some(x), Some(v)) = (g.sample(src), g.sample(tgt)) else {
@@ -584,6 +659,33 @@ pub fn proj_eq(p: &PreserveIr, a: &Value, b: &Value) -> bool {
     val_eq(&x, &y)
 }
 
+/// Timestamp and date values are not re-validated by the encoding (`valid_v` trusts that they
+/// come from values of the same type). A chain hand-off into such a field from another type
+/// would make that trust unsound, so it is outside the fragment.
+fn handoff_types_ok(prev: &Ty, next: &Ty) -> bool {
+    match (prev, next) {
+        (Ty::Timestamp, Ty::Timestamp) | (Ty::Date, Ty::Date) => true,
+        (_, Ty::Timestamp | Ty::Date) => false,
+        (Ty::Record { fields: pf, .. }, Ty::Record { fields: nf, .. }) => nf.iter().all(|f| {
+            pf.iter()
+                .find(|p| p.name == f.name)
+                .is_none_or(|p| handoff_types_ok(&p.ty, &f.ty))
+        }),
+        (Ty::Vector { item: pi, .. }, Ty::Vector { item: ni, .. }) => handoff_types_ok(pi, ni),
+        (_, Ty::Record { .. } | Ty::Vector { .. }) => !has_temporal(next),
+        _ => true,
+    }
+}
+
+fn has_temporal(ty: &Ty) -> bool {
+    match ty {
+        Ty::Timestamp | Ty::Date => true,
+        Ty::Record { fields, .. } => fields.iter().any(|f| has_temporal(&f.ty)),
+        Ty::Vector { item, .. } => has_temporal(item),
+        _ => false,
+    }
+}
+
 fn err_json(e: &RtError) -> serde_json::Value {
     serde_json::json!({"error": {"code": e.code, "at": e.at, "message": e.message}})
 }
@@ -641,20 +743,56 @@ impl<'s> Ctx<'s> {
         Ctx { stages, strings }
     }
 
+    /// Obligations that cannot be modelled faithfully are UNKNOWN before any solving: they
+    /// are never PROVED vacuously and never NOT_APPLICABLE (which the verdict ignores).
     fn precondition(&self, ob: &Ob, id: &str) -> Option<ObligationResult> {
         let ir = &self.stages[0];
+        let inverse_law = matches!(
+            ob,
+            Ob::RoundtripLeft
+                | Ob::RoundtripRight
+                | Ob::LensGetPut
+                | Ob::LensPutGet
+                | Ob::InverseTotality
+        );
         match ob {
-            Ob::RoundtripLeft | Ob::RoundtripRight | Ob::LensGetPut | Ob::LensPutGet
-                if ir.inverse.is_none() =>
-            {
-                let mut why = "the mapping has no inverse".to_string();
+            Ob::Collision(k, i) => {
+                let st = &self.stages[*k];
+                let p = &st.preserve[*i].path;
+                path_has_opaque(&st.source, p).then(|| {
+                    unknown(
+                        id,
+                        ob,
+                        &format!(
+                            "outside the certified fragment: preserved path '{}' has an opaque or unsupported schema part that the proof does not model",
+                            path_str(p)
+                        ),
+                    )
+                })
+            }
+            _ if inverse_law && self.stages.len() > 1 => Some(unknown(
+                id,
+                ob,
+                "the inverse laws of a composition are not encoded (each hop must be verified on its own)",
+            )),
+            _ if inverse_law && ir.inverse.is_none() => {
+                // The mode declares these laws: a missing inverse leaves them unchecked.
+                let mut why = "the mapping has no inverse, so the laws of its mode are not checked"
+                    .to_string();
                 if !ir.inverse_unavailable.is_empty() {
                     why = format!(
-                        "no inverse could be synthesized for: {}",
+                        "no inverse could be synthesized for: {}; the laws of the mode are not checked",
                         ir.inverse_unavailable.join(", ")
                     );
                 }
-                Some(na(id, ob, &why))
+                Some(unknown(id, ob, &why))
+            }
+            _ if inverse_law && (has_opaque(&ir.source) || has_opaque(&ir.target)) => {
+                Some(unknown(
+                    id,
+                    ob,
+                    "outside the certified fragment: the source or target schema has an opaque or unsupported part that the proof does not model",
+                ))
             }
             _ => None,
         }
@@ -668,12 +806,29 @@ impl<'s> Ctx<'s> {
 
     /// Forward through every stage: (result, error condition, final target validity).
     fn forward(&self, smt: &mut Smt, x: &Slot) -> R<(Slot, String, String)> {
+        let (y, err, valid, _) = self.forward_hops(smt, x)?;
+        Ok((y, err, valid))
+    }
+
+    /// As `forward`, also returning the input of every stage (`hops[0]` is `x`).
+    fn forward_hops(&self, smt: &mut Smt, x: &Slot) -> R<(Slot, String, String, Vec<Slot>)> {
         let mut cur = x.clone();
         let mut err = "false".to_string();
         let n = self.stages.len();
         let mut valid = "true".to_string();
+        let mut hops = vec![];
         for (i, st) in self.stages.iter().enumerate() {
+            hops.push(cur.clone());
             if i > 0 {
+                let prev = &self.stages[i - 1].target;
+                if !handoff_types_ok(prev, &st.source) {
+                    return Err(Unsupported {
+                        at: format!("stage{i}"),
+                        reason:
+                            "hand-off into a timestamp or date field from a value of another type"
+                                .into(),
+                    });
+                }
                 let d = smt.valid(&cur, true, false, &st.source, &format!("stage{i}"))?;
                 err = or(&[err, not(&d)]);
             }
@@ -698,7 +853,7 @@ impl<'s> Ctx<'s> {
             }
             cur = r.slot;
         }
-        Ok((cur, err, valid))
+        Ok((cur, err, valid, hops))
     }
 
     fn backward(&self, smt: &mut Smt, y: &Slot, comp: Option<&Slot>) -> R<(Slot, String, String)> {
@@ -803,16 +958,17 @@ impl<'s> Ctx<'s> {
                 }
                 inputs.push((x, ir.source.clone()));
             }
-            Ob::Collision(i) => {
+            Ob::Collision(k, i) => {
                 let x1 = Self::declare_input(&mut smt, &ir.source, "")?;
                 let x2 = Self::declare_input(&mut smt, &ir.source, "")?;
-                let (y1, e1, _) = self.forward(&mut smt, &x1)?;
-                let (y2, e2, _) = self.forward(&mut smt, &x2)?;
+                let (y1, e1, _, h1) = self.forward_hops(&mut smt, &x1)?;
+                let (y2, e2, _, h2) = self.forward_hops(&mut smt, &x2)?;
                 smt.assert(not(&e1));
                 smt.assert(not(&e2));
                 let same = smt.eq_slot(&y1, &y2);
                 smt.assert(same);
-                let neq = self.proj_neq(&mut smt, &ir.preserve[*i], &x1, &x2)?;
+                let p = &self.stages[*k].preserve[*i];
+                let neq = self.proj_neq(&mut smt, p, &h1[*k], &h2[*k])?;
                 smt.assert(neq);
                 inputs.push((x1, ir.source.clone()));
                 inputs.push((x2, ir.source.clone()));
@@ -834,6 +990,23 @@ impl<'s> Ctx<'s> {
                 let (z, ez, _) = self.forward(&mut smt, &b)?;
                 let same = smt.eq_slot(&z, &y);
                 smt.assert(or(&[ez, not(&same)]));
+                inputs.push((y, ir.target.clone()));
+            }
+            Ob::InverseTotality if ir.mode == Mode::Lens => {
+                // put(v, c(x)) is defined and legal for every legal source x and view v.
+                let x = Self::declare_input(&mut smt, &ir.source, "")?;
+                let v = Self::declare_input(&mut smt, &ir.target, "")?;
+                let c = self.project(&mut smt, &x)?;
+                let (_, ep, vp) = self.backward(&mut smt, &v, Some(&c))?;
+                smt.assert(or(&[ep, not(&vp)]));
+                inputs.push((x, ir.source.clone()));
+                inputs.push((v, ir.target.clone()));
+            }
+            Ob::InverseTotality => {
+                // g(y) is defined and legal for every legal target y (surjectivity on E).
+                let y = Self::declare_input(&mut smt, &ir.target, "")?;
+                let (_, eb, vb) = self.backward(&mut smt, &y, None)?;
+                smt.assert(or(&[eb, not(&vb)]));
                 inputs.push((y, ir.target.clone()));
             }
             Ob::LensGetPut => {
@@ -871,6 +1044,27 @@ impl<'s> Ctx<'s> {
             inputs,
             numeric,
         })
+    }
+
+    /// For a chain, the first hop after which two inputs can no longer be told apart (the
+    /// loss path of CL-FR-25); empty for a single mapping.
+    fn loss_hop(&self, from: usize, a: &Value, b: &Value) -> String {
+        let n = self.stages.len();
+        if n < 2 {
+            return String::new();
+        }
+        for j in from..n {
+            let (Ok(ya), Ok(yb)) = (
+                run_chain(&self.stages[..=j], a),
+                run_chain(&self.stages[..=j], b),
+            ) else {
+                return String::new();
+            };
+            if val_eq(&ya, &yb) {
+                return format!("; first lost at hop {} of {n}", j + 1);
+            }
+        }
+        String::new()
     }
 
     /// Re-run a candidate through the reference interpreter. Returns the observed outcome
@@ -912,27 +1106,74 @@ impl<'s> Ctx<'s> {
                     Ok(()) => None,
                 }
             }
-            Ob::Collision(i) => {
+            Ob::Collision(k, i) => {
                 let (a, b) = (&inputs[0], &inputs[1]);
                 if !in_d(a) || !in_d(b) {
                     return None;
                 }
                 let ya = run_chain(self.stages, a).ok()?;
                 let yb = run_chain(self.stages, b).ok()?;
-                let p = &ir.preserve[*i];
-                if val_eq(&ya, &yb) && !proj_eq(p, a, b) {
+                // Inputs of stage k (the preserved path is over that stage's source).
+                let ma = run_chain(&self.stages[..*k], a).ok()?;
+                let mb = run_chain(&self.stages[..*k], b).ok()?;
+                let p = &self.stages[*k].preserve[*i];
+                if val_eq(&ya, &yb) && !proj_eq(p, &ma, &mb) {
                     let show = |v: &Value| canonical_json(&v.at_path(&p.path).to_witness_json());
+                    let at = if *k == 0 {
+                        String::new()
+                    } else {
+                        format!(" of stage {k}")
+                    };
                     Some((
                         ya.to_witness_json(),
                         format!(
-                            "two legal inputs differ in preserved field '{}' ({} vs {}) but produce the same target",
+                            "two legal inputs differ in preserved field '{}'{at} ({} vs {}) but produce the same target{}",
                             path_str(&p.path),
-                            show(a),
-                            show(b)
+                            show(&ma),
+                            show(&mb),
+                            self.loss_hop(*k, a, b)
                         ),
                     ))
                 } else {
                     None
+                }
+            }
+            Ob::InverseTotality if ir.mode == Mode::Lens => {
+                let (x, v) = (&inputs[0], &inputs[1]);
+                if !in_d(x) || !in_e(v) {
+                    return None;
+                }
+                let c = complement_value(ir, x);
+                match backward_value(ir, v, c.as_ref()) {
+                    Err(e) => Some((
+                        err_json(&e),
+                        format!("put(v, c(x)) fails on a legal view with {}", e.code),
+                    )),
+                    Ok(p) if !in_d(&p) => Some((
+                        p.to_witness_json(),
+                        "put(v, c(x)) is outside the legal source domain".into(),
+                    )),
+                    Ok(_) => None,
+                }
+            }
+            Ob::InverseTotality => {
+                let y = &inputs[0];
+                if !in_e(y) {
+                    return None;
+                }
+                match backward_value(ir, y, None) {
+                    Err(e) => Some((
+                        err_json(&e),
+                        format!(
+                            "a legal target value has no preimage: the inverse fails with {} (the mapping is not onto the target domain)",
+                            e.code
+                        ),
+                    )),
+                    Ok(b) if !in_d(&b) => Some((
+                        b.to_witness_json(),
+                        "the inverse image of a legal target value is outside the legal source domain".into(),
+                    )),
+                    Ok(_) => None,
                 }
             }
             Ob::RoundtripLeft => {
