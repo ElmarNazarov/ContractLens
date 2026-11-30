@@ -1,7 +1,7 @@
 //! Decoding solver models into concrete values (witness candidates). A decoded witness is a
 //! *candidate* only: the verifier re-runs it through the reference interpreter before it may
 //! be reported as COUNTEREXAMPLE (CL-FR-20).
-use crate::smt::{Slot, StrTable, Sv, TS_LEN};
+use crate::smt::{Slot, StrTable, Sv, TS_LEN, TS_MAX_LEN};
 use crate::solver::Sexp;
 use contractlens_core::schema::{Ty, pattern_matches};
 use contractlens_core::value::Value;
@@ -134,7 +134,7 @@ impl<'a> Model<'a> {
         let n = (id - k).max(0) as u128;
         match ty {
             Ty::Date => date_for(n),
-            Ty::Timestamp => ts_for(n),
+            Ty::Timestamp => ts_with_len(n, len),
             _ => {
                 let pattern = match ty {
                     Ty::String { pattern, .. } | Ty::Identifier { pattern, .. } => pattern.clone(),
@@ -209,4 +209,35 @@ pub fn ts_for(n: u128) -> String {
     );
     debug_assert_eq!(s.len(), TS_LEN);
     s
+}
+
+/// A timestamp of exactly `len` characters for `n` (same instant form as `ts_for`): a fraction
+/// of seconds and/or a `+00:00` offset pad the canonical form. Length 21 (and lengths outside
+/// `TS_LEN..=TS_MAX_LEN`) has no RFC 3339 form; the canonical form is returned and the
+/// interpreter then rejects the spurious model.
+pub fn ts_with_len(n: u128, len: usize) -> String {
+    let base = ts_for(n);
+    let stem = &base[..TS_LEN - 1];
+    match len {
+        25 => format!("{stem}+00:00"),
+        22..=24 | 26 => format!("{stem}.{}Z", "0".repeat(len - 21)),
+        27..=TS_MAX_LEN => format!("{stem}.{}+00:00", "0".repeat(len - 26)),
+        _ => base,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn padded_timestamps_are_legal_and_of_the_requested_length() {
+        for len in (TS_LEN..=TS_MAX_LEN).filter(|l| *l != TS_LEN + 1) {
+            for n in [0u128, 86_399, 1_234_567_890] {
+                let t = ts_with_len(n, len);
+                assert_eq!(t.len(), len, "{t}");
+                assert!(Ty::Timestamp.check_string(&t).is_ok(), "{t}");
+            }
+        }
+    }
 }
