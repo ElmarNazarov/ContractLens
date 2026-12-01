@@ -1,6 +1,8 @@
 //! Mapping DSL: declarative, typed, pure. Canonical form is the JSON AST below; YAML is a
 //! restricted front-end for the same AST (CL-FR-11). There is no eval, shell, network,
-//! clock, randomness, recursion or unbounded loop construct in the grammar.
+//! clock, randomness, recursion or unbounded loop construct in the grammar: `vmap`,
+//! `filter` and `fold` iterate once over a finite input vector, `split` uses a literal
+//! separator and a declared part bound.
 use crate::decimal::Rounding;
 use crate::diag::Diagnostic;
 use crate::schema::Ty;
@@ -335,6 +337,32 @@ pub enum Expr {
         value: B,
         body: B,
     },
+    /// Split a string on a literal, non-empty separator into at most `max_parts` parts
+    /// (certified bounded pattern: no regex). More parts -> `E_SPLIT`.
+    Split {
+        value: B,
+        sep: String,
+        max_parts: u32,
+    },
+    /// Keep the vector items for which `pred` (evaluated with `item`) is true. Bounded by the
+    /// input length. Dropping items loses information: `loss` declares it (reported as an
+    /// approved assumption).
+    Filter {
+        value: B,
+        pred: B,
+        loss: String,
+    },
+    /// Left fold over a vector: `acc` starts as `init`, then `body` (with `item` and `acc`)
+    /// is evaluated once per item in list order. Aggregation loses information: `loss`
+    /// declares it.
+    Fold {
+        value: B,
+        init: B,
+        body: B,
+        loss: String,
+    },
+    /// Current accumulator inside a `fold` body.
+    Acc,
 }
 
 impl Expr {
@@ -351,7 +379,7 @@ impl Expr {
             vec![(format!("/{k}"), e.as_ref())]
         }
         match self {
-            Field { .. } | Complement { .. } | Item | Lit { .. } => vec![],
+            Field { .. } | Complement { .. } | Item | Acc | Lit { .. } => vec![],
             Get { value, .. }
             | Not { value }
             | IsMissing { value }
@@ -368,6 +396,7 @@ impl Expr {
             | TsDate { value }
             | Len { value }
             | Index { value, .. }
+            | Split { value, .. }
             | MapEnum { value, .. } => one("value", value),
             Record { fields } => fields
                 .iter()
@@ -422,6 +451,17 @@ impl Expr {
             }
             Vmap { value, body } => vec![
                 ("/value".into(), value.as_ref()),
+                ("/body".into(), body.as_ref()),
+            ],
+            Filter { value, pred, .. } => vec![
+                ("/value".into(), value.as_ref()),
+                ("/pred".into(), pred.as_ref()),
+            ],
+            Fold {
+                value, init, body, ..
+            } => vec![
+                ("/value".into(), value.as_ref()),
+                ("/init".into(), init.as_ref()),
                 ("/body".into(), body.as_ref()),
             ],
         }

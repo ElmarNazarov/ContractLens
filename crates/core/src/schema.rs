@@ -205,6 +205,9 @@ impl SchemaIr {
 
     /// Resolve an entity (or the root when `name` is None) into a fully expanded type.
     /// Recursive references are not unrolled: they become `Opaque` with a diagnostic.
+    /// Expansion is bounded by [`MAX_EXPANDED_NODES`] (CL-NFR-02): a reference graph that
+    /// would inline into more type nodes (e.g. a DAG of definitions that reference each
+    /// other twice) is cut off with `Opaque` instead of growing exponentially.
     pub fn resolve_entity(&self, name: Option<&str>) -> Result<Ty, String> {
         let n = match name.or(self.root.as_deref()) {
             Some(n) => n.to_string(),
@@ -224,10 +227,19 @@ impl SchemaIr {
             .get(&n)
             .ok_or_else(|| format!("entity '{n}' not found in schema '{}'", self.name))?;
         let mut stack = vec![n.clone()];
-        Ok(self.expand(t, &mut stack, 0))
+        let mut budget = MAX_EXPANDED_NODES;
+        Ok(self.expand(t, &mut stack, 0, &mut budget))
     }
 
-    fn expand(&self, t: &Ty, stack: &mut Vec<String>, depth: usize) -> Ty {
+    fn expand(&self, t: &Ty, stack: &mut Vec<String>, depth: usize, budget: &mut usize) -> Ty {
+        if *budget == 0 {
+            return Ty::Opaque {
+                reason: format!(
+                    "type expansion node budget ({MAX_EXPANDED_NODES}) exceeded; reference graph too large to inline"
+                ),
+            };
+        }
+        *budget -= 1;
         if depth > 32 {
             return Ty::Opaque {
                 reason: "reference depth limit (32) exceeded".into(),
@@ -245,7 +257,7 @@ impl SchemaIr {
                 match self.entities.get(name) {
                     Some(inner) => {
                         stack.push(name.clone());
-                        let r = self.expand(inner, stack, depth + 1);
+                        let r = self.expand(inner, stack, depth + 1, budget);
                         stack.pop();
                         r
                     }
@@ -258,7 +270,7 @@ impl SchemaIr {
                 fields: fields
                     .iter()
                     .map(|f| Field {
-                        ty: self.expand(&f.ty, stack, depth + 1),
+                        ty: self.expand(&f.ty, stack, depth + 1, budget),
                         ..f.clone()
                     })
                     .collect(),
@@ -270,7 +282,7 @@ impl SchemaIr {
                 max_len,
                 unique,
             } => Ty::Vector {
-                item: Box::new(self.expand(item, stack, depth + 1)),
+                item: Box::new(self.expand(item, stack, depth + 1, budget)),
                 min_len: *min_len,
                 max_len: *max_len,
                 unique: *unique,
@@ -279,6 +291,9 @@ impl SchemaIr {
         }
     }
 }
+
+/// Upper bound on the number of type nodes produced when inlining `$ref`s for one entity.
+pub const MAX_EXPANDED_NODES: usize = 10_000;
 
 thread_local! {
     static RE_CACHE: std::cell::RefCell<BTreeMap<String, Option<regex::Regex>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
@@ -325,7 +340,8 @@ fn digits(s: &str) -> Option<u32> {
 }
 
 pub fn parse_date(s: &str) -> Option<(i64, u32, u32)> {
-    if s.len() != 10 || &s[4..5] != "-" || &s[7..8] != "-" {
+    // Byte-indexed slicing below is only valid on ASCII text (untrusted input).
+    if !s.is_ascii() || s.len() != 10 || &s[4..5] != "-" || &s[7..8] != "-" {
         return None;
     }
     let y = digits(&s[0..4])? as i64;
@@ -339,7 +355,7 @@ pub fn parse_date(s: &str) -> Option<(i64, u32, u32)> {
 
 /// Parse RFC 3339 `YYYY-MM-DDTHH:MM:SS[.f]Z|±HH:MM`. Returns (date, seconds-of-day, offset-seconds).
 pub fn parse_timestamp(s: &str) -> Option<((i64, u32, u32), i64, i64)> {
-    if s.len() < 20 || !s.is_char_boundary(10) {
+    if !s.is_ascii() || s.len() < 20 {
         return None;
     }
     let date = parse_date(&s[..10])?;
@@ -706,5 +722,77 @@ impl AnnotationSet {
             }
         }
         d
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multibyte_dates_and_timestamps_are_rejected_without_panic() {
+        // 10 bytes, but byte 4 falls inside the two-byte 'é'.
+        assert_eq!(parse_date("aaa\u{e9}-1-01"), None);
+        assert_eq!(parse_timestamp("2024-01-01T0\u{e9}:00:00Z"), None);
+        assert_eq!(parse_timestamp("2024-01-01T00:00:00+0\u{e9}:0"), None);
+        assert_eq!(parse_timestamp("2024-01-01T00:00:00.\u{e9}Z"), None);
+        assert!(Ty::Date.check_string("aaa\u{e9}-1-01").is_err());
+        let s = Ty::String {
+            min_len: 0,
+            max_len: None,
+            pattern: None,
+            format: Some("date-time".into()),
+        };
+        assert!(s.check_string("2024-01-01T0\u{e9}:00:00Z").is_err());
+        assert_eq!(parse_date("2024-02-29"), Some((2024, 2, 29)));
+        assert!(parse_timestamp("2024-01-01T00:00:00+01:30").is_some());
+    }
+
+    fn count_nodes(t: &Ty) -> usize {
+        1 + match t {
+            Ty::Record { fields, .. } => fields.iter().map(|f| count_nodes(&f.ty)).sum(),
+            Ty::Vector { item, .. } => count_nodes(item),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn ref_expansion_is_bounded() {
+        // d_i = {a: d_{i-1}, b: d_{i-1}}: 2^25 leaves when fully inlined.
+        let mut s = SchemaIr::new("bomb", "test", "1", "sha256:bomb".into());
+        s.entities.insert("d0".into(), Ty::int());
+        for i in 1..=24 {
+            let r = Ty::Ref {
+                name: format!("d{}", i - 1),
+            };
+            s.entities.insert(
+                format!("d{i}"),
+                Ty::Record {
+                    fields: vec![
+                        Field::new("a", r.clone(), true, false),
+                        Field::new("b", r, true, false),
+                    ],
+                    closed: true,
+                },
+            );
+        }
+        s.entities.insert(
+            "Root".into(),
+            Ty::Record {
+                fields: vec![Field::new("x", Ty::Ref { name: "d24".into() }, true, false)],
+                closed: true,
+            },
+        );
+        let t = s.resolve_entity(Some("Root")).unwrap();
+        assert!(count_nodes(&t) <= 2 * MAX_EXPANDED_NODES);
+        let opaque = t.opaque_parts();
+        assert!(
+            opaque.iter().any(|(_, r)| r.contains("expansion")),
+            "{opaque:?}"
+        );
+        // Small acyclic graphs still expand fully.
+        let t = s.resolve_entity(Some("d3")).unwrap();
+        assert!(t.opaque_parts().is_empty());
+        assert_eq!(count_nodes(&t), 15);
     }
 }
