@@ -1,6 +1,6 @@
 //! Deterministic, boundary-biased value generator for empirical fallback testing (CL-FR-21).
 //! Generated values are filtered through the domain guard, so every sample is a legal input.
-use crate::witness::{date_for, ts_for};
+use crate::witness::{date_for, ts_with_len};
 use contractlens_core::decimal::{I64_MAX, I64_MIN, pow10};
 use contractlens_core::schema::{Ty, pattern_matches};
 use contractlens_core::value::{Value, check_value};
@@ -124,7 +124,17 @@ impl<'a> Gen<'a> {
                 max_len, pattern, ..
             } => Value::Str(self.string(1, *max_len, pattern.as_ref())),
             Ty::Date => Value::Str(date_for(self.rng.below(40_000) as u128)),
-            Ty::Timestamp => Value::Str(ts_for(self.rng.below(3_000_000_000) as u128)),
+            Ty::Timestamp => {
+                // Canonical UTC form half of the time, otherwise a padded form (fraction
+                // and/or offset) of up to 35 characters.
+                let n = self.rng.below(3_000_000_000) as u128;
+                let len = if self.rng.below(2) == 0 {
+                    20
+                } else {
+                    22 + self.rng.below(14) as usize
+                };
+                Value::Str(ts_with_len(n, len))
+            }
             Ty::Record { fields, .. } => {
                 let mut m = BTreeMap::new();
                 for f in fields {
