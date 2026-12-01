@@ -315,6 +315,104 @@ fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, us
     (ty, i)
 }
 
+/// Source text of a token run (for retained constraints).
+fn tokens_text(toks: &[(T, usize)]) -> String {
+    toks.iter()
+        .map(|t| match &t.0 {
+            T::Id(x) | T::Quoted(x) | T::Num(x) => x.clone(),
+            T::Str(x) => format!("'{x}'"),
+            T::P(c) => c.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether the column item names a known column type after its first token. `KEY` and `INDEX`
+/// are not reserved in PostgreSQL, so `key varchar(10)` is a column, `KEY idx (a)` an index.
+fn starts_column(item: &[(T, usize)], enum_types: &[String]) -> bool {
+    let (t, _) = col_type(item, 1, enum_types);
+    !matches!(&t, Ty::Opaque { reason } if reason.starts_with("SQL type ") || reason == "missing type")
+}
+
+/// Column attributes that are modeled (or deliberately skipped) by the column parser.
+fn modeled_attr(item: &[(T, usize)], j: usize) -> bool {
+    let t = &item[j].0;
+    (kw(t, "not") && item.get(j + 1).is_some_and(|n| kw(&n.0, "null")))
+        || [
+            "null",
+            "primary",
+            "check",
+            "constraint",
+            "default",
+            "references",
+            "unsigned",
+            "zerofill",
+            "comment",
+        ]
+        .iter()
+        .any(|k| kw(t, k))
+}
+
+/// Column attributes that are recognized but not modeled; each starts its own retained entry.
+const UNMODELED_ATTRS: &[&str] = &[
+    "unique",
+    "collate",
+    "auto_increment",
+    "autoincrement",
+    "generated",
+    "character",
+    "charset",
+    "on",
+    "invisible",
+    "visible",
+];
+
+/// Index after the run of tokens starting at `j` that ends before the next column attribute.
+fn attr_run_end(item: &[(T, usize)], mut j: usize) -> usize {
+    j += 1;
+    while j < item.len()
+        && !modeled_attr(item, j)
+        && !UNMODELED_ATTRS.iter().any(|k| kw(&item[j].0, k))
+    {
+        j = group(item, j).map_or(j + 1, |(_, k)| k);
+    }
+    j
+}
+
+/// MySQL `UNSIGNED`: shift a signed integer range to `0 ..= 2*max+1`.
+fn apply_unsigned(ty: &mut Ty) -> bool {
+    match ty {
+        Ty::Int {
+            min: Some(lo),
+            max: Some(hi),
+        } if *lo < 0 => {
+            let Some(top) = hi.checked_sub(*lo) else {
+                return false;
+            };
+            *ty = Ty::Int {
+                min: Some(0),
+                max: Some(top),
+            };
+            true
+        }
+        Ty::Int { min, max: Some(_) } => {
+            *min = Some(min.unwrap_or(0).max(0));
+            true
+        }
+        Ty::Decimal { min, .. } => {
+            if min
+                .as_deref()
+                .is_none_or(|m| crate::dec_cmp(m, "0") == Some(std::cmp::Ordering::Less))
+            {
+                *min = Some("0".into());
+            }
+            true
+        }
+        // e.g. BIGINT UNSIGNED: the range exceeds 64-bit signed integers.
+        _ => false,
+    }
+}
+
 /// Try to interpret a simple CHECK expression on one column. Returns (column, applied?)
 fn apply_check(expr: &[(T, usize)], fields: &mut [Field]) -> bool {
     let col = expr.first().and_then(|t| ident(&t.0));
@@ -371,30 +469,43 @@ fn set_bound(f: &mut Field, n: &str, op: &str) -> bool {
     };
     match &mut f.ty {
         Ty::Int { min, max } => {
+            let Ok(v) = i64::try_from(u) else {
+                return false;
+            };
             if s != 0 {
                 return false;
             }
-            let v = u as i64;
+            let (Some(above), Some(below)) = (v.checked_add(1), v.checked_sub(1)) else {
+                return false;
+            };
             match op {
                 ">=" => *min = Some(min.map_or(v, |m| m.max(v))),
-                ">" => *min = Some(min.map_or(v + 1, |m| m.max(v + 1))),
+                ">" => *min = Some(min.map_or(above, |m| m.max(above))),
                 "<=" => *max = Some(max.map_or(v, |m| m.min(v))),
-                "<" => *max = Some(max.map_or(v - 1, |m| m.min(v - 1))),
+                "<" => *max = Some(max.map_or(below, |m| m.min(below))),
                 _ => return false,
             }
             true
         }
-        Ty::Decimal { min, max, .. } => match op {
-            ">=" => {
-                *min = Some(n.to_string());
-                true
+        // Several CHECKs on one column all hold: keep the tighter bound.
+        Ty::Decimal { min, max, .. } => {
+            let (slot, keep_new_if) = match op {
+                ">=" => (min, std::cmp::Ordering::Greater),
+                "<=" => (max, std::cmp::Ordering::Less),
+                _ => return false,
+            };
+            let tighter = match slot.as_deref() {
+                None => true,
+                Some(old) => match crate::dec_cmp(n, old) {
+                    Some(o) => o == keep_new_if,
+                    None => return false,
+                },
+            };
+            if tighter {
+                *slot = Some(n.to_string());
             }
-            "<=" => {
-                *max = Some(n.to_string());
-                true
-            }
-            _ => false,
-        },
+            true
+        }
         _ => false,
     }
 }
@@ -439,6 +550,33 @@ pub fn import(
         let is_create_table =
             kw(&st[0].0, "create") && st.iter().take(4).any(|t| kw(&t.0, "table"));
         if !is_create_table {
+            // Statements that add constraints after CREATE TABLE are not applied to the shape;
+            // they are retained so that they never vanish.
+            let alter = kw(&st[0].0, "alter") && st.get(1).is_some_and(|t| kw(&t.0, "table"));
+            let unique_index = kw(&st[0].0, "create")
+                && st.get(1).is_some_and(|t| kw(&t.0, "unique"))
+                && st.get(2).is_some_and(|t| kw(&t.0, "index"));
+            if alter || unique_index {
+                let target = if alter {
+                    st.iter()
+                        .skip(2)
+                        .find(|t| !kw(&t.0, "if") && !kw(&t.0, "exists") && !kw(&t.0, "only"))
+                } else {
+                    st.iter()
+                        .position(|t| kw(&t.0, "on"))
+                        .and_then(|k| st.get(k + 1))
+                };
+                s.unsupported.push(OpaqueConstraint {
+                    path: target.and_then(|t| ident(&t.0)).unwrap_or_default(),
+                    keyword: if alter {
+                        "ALTER TABLE".into()
+                    } else {
+                        "CREATE UNIQUE INDEX".into()
+                    },
+                    value: serde_json::Value::String(tokens_text(st)),
+                    reason: "constraints added after CREATE TABLE are not modeled".into(),
+                });
+            }
             if !(kw(&st[0].0, "create") && st.get(1).is_some_and(|t| kw(&t.0, "type"))) {
                 let first = ident(&st[0].0).unwrap_or_default().to_uppercase();
                 let mut d = Diagnostic::warning(
@@ -484,8 +622,11 @@ pub fn import(
                 || kw(head, "unique")
                 || kw(head, "check")
                 || kw(head, "foreign")
-                || kw(head, "key")
-                || kw(head, "index")
+                || ((kw(head, "key")
+                    || kw(head, "index")
+                    || kw(head, "fulltext")
+                    || kw(head, "spatial"))
+                    && !starts_column(&item, &enum_types))
             {
                 let start = if kw(head, "constraint") { 2 } else { 0 };
                 if item.get(start).is_some_and(|t| kw(&t.0, "primary")) {
@@ -521,10 +662,28 @@ pub fn import(
                 pointer: format!("{tname}.{cname}"),
                 line: Some(item[0].1),
             });
+            let col_path = format!("{tname}.{cname}");
+            let retain = |s: &mut SchemaIr, keyword: &str, value: String, reason: &str| {
+                s.unsupported.push(OpaqueConstraint {
+                    path: col_path.clone(),
+                    keyword: keyword.into(),
+                    value: if value.is_empty() {
+                        serde_json::Value::Null
+                    } else {
+                        serde_json::Value::String(value)
+                    },
+                    reason: reason.into(),
+                })
+            };
             while j < item.len() {
                 let t = &item[j].0;
                 if kw(t, "not") && item.get(j + 1).is_some_and(|t| kw(&t.0, "null")) {
                     nullable = false;
+                    j += 2;
+                } else if kw(t, "null") {
+                    j += 1;
+                } else if kw(t, "constraint") {
+                    // Named column constraint: the constraint itself follows the name.
                     j += 2;
                 } else if kw(t, "primary") {
                     nullable = false;
@@ -532,37 +691,53 @@ pub fn import(
                     j += 2;
                 } else if kw(t, "check") {
                     if let Some((g, k)) = group(&item, j + 1) {
-                        checks.push((g, format!("{tname}.{cname}")));
+                        checks.push((g, col_path.clone()));
                         j = k;
                     } else {
                         j += 1;
                     }
                 } else if kw(t, "default") {
-                    j += 1;
-                    if let Some((_, k)) = group(&item, j) {
-                        j = k;
-                    } else {
-                        j += 1;
-                    }
-                    s.unsupported.push(OpaqueConstraint {
-                        path: format!("{tname}.{cname}"),
-                        keyword: "DEFAULT".into(),
-                        value: serde_json::Value::Null,
-                        reason: "database defaults are never applied implicitly".into(),
-                    });
+                    let end = attr_run_end(&item, j);
+                    retain(
+                        &mut s,
+                        "DEFAULT",
+                        String::new(),
+                        "database defaults are never applied implicitly",
+                    );
+                    j = end;
                 } else if kw(t, "references") {
-                    s.unsupported.push(OpaqueConstraint {
-                        path: format!("{tname}.{cname}"),
-                        keyword: "REFERENCES".into(),
-                        value: serde_json::Value::Null,
-                        reason: "foreign keys are not modeled".into(),
-                    });
-                    j += 2;
-                    if let Some((_, k)) = group(&item, j) {
-                        j = k;
+                    let end = attr_run_end(&item, j);
+                    retain(
+                        &mut s,
+                        "REFERENCES",
+                        String::new(),
+                        "foreign keys are not modeled",
+                    );
+                    j = end;
+                } else if kw(t, "unsigned") || kw(t, "zerofill") {
+                    if !apply_unsigned(&mut f.ty) {
+                        retain(
+                            &mut s,
+                            "UNSIGNED",
+                            String::new(),
+                            "unsigned range of this column type is not modeled",
+                        );
                     }
-                } else {
                     j += 1;
+                } else if kw(t, "comment") {
+                    // Documentation only.
+                    j += 2;
+                } else {
+                    let end = attr_run_end(&item, j);
+                    retain(
+                        &mut s,
+                        &ident(t)
+                            .unwrap_or_else(|| tokens_text(&item[j..j + 1]))
+                            .to_uppercase(),
+                        tokens_text(&item[j..end]),
+                        "column attribute not modeled",
+                    );
+                    j = end;
                 }
             }
             f.nullable = nullable;
@@ -579,7 +754,7 @@ pub fn import(
                 s.unsupported.push(OpaqueConstraint {
                     path,
                     keyword: "CHECK".into(),
-                    value: serde_json::Value::String(c.iter().map(|t| match &t.0 { T::Id(x) | T::Quoted(x) | T::Num(x) => x.clone(), T::Str(x) => format!("'{x}'"), T::P(c) => c.to_string() }).collect::<Vec<_>>().join(" ")),
+                    value: serde_json::Value::String(tokens_text(&c)),
                     reason: "CHECK expression outside the modeled forms (IN list, comparisons with constants, BETWEEN)".into(),
                 });
             }
