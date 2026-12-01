@@ -3,6 +3,7 @@
 use crate::obligations::run_chain;
 use crate::smt::{Env, Profile, Slot, Smt, StrTable, Sv, and, int, not};
 use crate::solver::{Answer, Solver};
+use contractlens_core::interp::{RtError, run_outputs};
 use contractlens_core::ir::TransformIr;
 use contractlens_core::value::Value;
 use std::collections::BTreeMap;
@@ -111,10 +112,22 @@ pub fn agrees(stages: &[TransformIr], x: &Value, solver: &Solver) -> Result<bool
         cur = r.slot;
     }
     let err = crate::smt::or(&errs);
-    let agree = match &expected {
+    decide(smt, &cur, err, &expected, &strings, solver)
+}
+
+/// The encoding predicts the interpreter: an error exactly when it fails, else the same value.
+fn decide(
+    mut smt: Smt,
+    out: &Slot,
+    err: String,
+    expected: &Result<Value, RtError>,
+    strings: &StrTable,
+    solver: &Solver,
+) -> Result<bool, String> {
+    let agree = match expected {
         Err(_) => err,
         Ok(y) => {
-            let e = smt.eq_slot(&cur, &const_slot(y, &strings));
+            let e = smt.eq_slot(out, &const_slot(y, strings));
             and(&[not(&err), e])
         }
     };
@@ -124,4 +137,47 @@ pub fn agrees(stages: &[TransformIr], x: &Value, solver: &Solver) -> Result<bool
         Answer::Sat(_) => Ok(false),
         Answer::Unknown(w) => Err(w),
     }
+}
+
+/// As `agrees`, for the inverse (bijective) or put (lens) outputs of `ir` on the target value
+/// `y` with the retained `complement` (the lens' `complement` and `get` reads).
+pub fn agrees_inverse(
+    ir: &TransformIr,
+    y: &Value,
+    complement: Option<&Value>,
+    solver: &Solver,
+) -> Result<bool, String> {
+    let inv = ir.inverse.as_ref().ok_or("the mapping has no inverse")?;
+    let mut strings = StrTable::new();
+    strings.collect_ty(&ir.source);
+    strings.collect_ty(&ir.target);
+    if let Some(c) = &ir.complement {
+        strings.collect_ty(&c.ty);
+    }
+    for o in inv {
+        strings.collect_node(&o.node);
+    }
+    collect(y, &mut strings);
+    if let Some(c) = complement {
+        collect(c, &mut strings);
+    }
+    let expected = run_outputs(inv, y, complement);
+    if let Ok(x) = &expected {
+        collect(x, &mut strings);
+    }
+    let mut smt = Smt::new(strings.clone(), Profile::default());
+    let (ys, dom) = smt
+        .declare(&ir.target, true, false, "")
+        .map_err(|u| u.reason)?;
+    smt.assert(dom);
+    let pin = smt.eq_slot(&ys, &const_slot(y, &strings));
+    smt.assert(pin);
+    let cs = complement.map(|c| const_slot(c, &strings));
+    let mut env = Env {
+        input: &ys,
+        complement: cs.as_ref(),
+        items: vec![],
+    };
+    let r = smt.outputs(inv, &mut env).map_err(|u| u.reason)?;
+    decide(smt, &r.slot, r.err, &expected, &strings, solver)
 }

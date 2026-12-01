@@ -216,6 +216,8 @@ impl StrTable {
 
 /// Length of the canonical RFC 3339 UTC timestamps produced by the witness decoder.
 pub const TS_LEN: usize = 20;
+/// Longest RFC 3339 timestamp the runtime accepts: `YYYY-MM-DDTHH:MM:SS.fffffffff+hh:mm`.
+pub const TS_MAX_LEN: usize = 35;
 
 #[derive(Clone, Debug)]
 pub struct VarInfo {
@@ -463,10 +465,19 @@ impl Smt {
                         and(&c)
                     }
                     Ty::Timestamp => {
-                        self.narrowed.push(format!(
-                            "{at}: timestamps are represented in canonical UTC form (length 20)"
+                        // Every RFC 3339 form accepted by the runtime (fraction of 1..9 digits,
+                        // `Z` or a `+hh:mm` offset) has a length in TS_LEN..=TS_MAX_LEN other
+                        // than TS_LEN + 1. Only the length of a free timestamp is observable;
+                        // its contents are over-approximated (sound for PROVED, witnesses are
+                        // re-validated by the interpreter).
+                        self.over_approx.push(format!(
+                            "{at}: timestamp contents are over-approximated (any legal length {TS_LEN}..{TS_MAX_LEN})"
                         ));
-                        and(&[format!("(>= {id} {k})"), format!("(= {len} {})", TS_LEN)])
+                        and(&[
+                            format!("(>= {id} {k})"),
+                            in_range(&len, TS_LEN as i128, TS_MAX_LEN as i128),
+                            format!("(not (= {len} {}))", TS_LEN + 1),
+                        ])
                     }
                     _ => and(&[format!("(>= {id} {k})"), format!("(= {len} 10)")]),
                 };
@@ -694,8 +705,17 @@ impl Smt {
             }
             // Values of these static types are only produced from values of the same type.
             (Ty::Timestamp | Ty::Date, Sv::S { .. }) => "true".into(),
-            (Ty::Record { fields, closed: _ }, Sv::Rec(m)) => {
+            (Ty::Record { fields, closed }, Sv::Rec(m)) => {
                 let mut c = vec![];
+                if *closed {
+                    // Mirror of `check_value`: a closed record rejects every present key it does
+                    // not declare (keys that evaluate to Missing are absent at runtime).
+                    for (k, s) in m {
+                        if !fields.iter().any(|f| &f.name == k) {
+                            c.push(not(&s.pres));
+                        }
+                    }
+                }
                 for f in fields {
                     let p = format!("{at}.{}", f.name);
                     match m.get(&f.name) {
@@ -884,7 +904,16 @@ impl Smt {
         if let Ty::Decimal { scale, .. } = &n.ty
             && let Sv::N { .. } = r.slot.v
         {
-            let (v, e) = self.align(&r.slot.v, *scale);
+            let (v, mut e) = self.align(&r.slot.v, *scale);
+            // `if` and `coalesce` merge branches of different scales by rescaling the narrower
+            // one (`merge_v`); the interpreter rescales the chosen branch in `conform` and
+            // raises E_OVERFLOW when it leaves the signed 64-bit range. Every other value is
+            // already within that range at its own scale, so the check is exact.
+            if matches!(n.op, Op::If | Op::Coalesce { .. })
+                && let Sv::N { t, .. } = &v
+            {
+                e = or(&[e, out_i64(t)]);
+            }
             let ok = and(&[r.slot.pres.clone(), not(&r.slot.null)]);
             r.err = self.sb(or(&[r.err.clone(), and(&[ok, e])]));
             r.slot.v = v;
