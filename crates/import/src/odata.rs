@@ -1,6 +1,7 @@
 //! OData v3/v4 CSDL `$metadata` subset (CL-FR-06). The document is supplied by the caller
 //! (never fetched). DTDs/entities are rejected. Entity, complex and enum types are modeled;
-//! navigation properties and unknown EDM types are retained as unsupported.
+//! navigation properties, unknown EDM types, v4 collections with nullable items and Validation
+//! vocabulary annotations are retained as unsupported.
 use crate::ImportOptions;
 use contractlens_core::diag::Diagnostic;
 use contractlens_core::schema::{Field, OpaqueConstraint, SchemaIr, SourceLoc, Ty};
@@ -30,8 +31,9 @@ fn edm_type(t: &str, a: &BTreeMap<String, String>, enums: &[String], complex: &[
         .strip_prefix("Collection(")
         .and_then(|x| x.strip_suffix(')'))
     {
+        // Facets (MaxLength, Precision, Scale) on a collection property apply to its items.
         return Ty::Vector {
-            item: Box::new(edm_type(inner, &BTreeMap::new(), enums, complex)),
+            item: Box::new(edm_type(inner, a, enums, complex)),
             min_len: 0,
             max_len: None,
             unique: false,
@@ -170,6 +172,10 @@ pub fn import(
     let mut cur_enum: Option<(String, Vec<String>)> = None;
     let mut keys: Vec<String> = vec![];
     let mut in_key = false;
+    let v4 = version.starts_with('4');
+    // Annotation context: the property being read, or the target of an <Annotations> block.
+    let mut cur_prop: Option<String> = None;
+    let mut cur_target: Option<String> = None;
     loop {
         let ev = r.read_event();
         let (e, empty) = match ev {
@@ -202,6 +208,8 @@ pub fn import(
                         }
                     }
                     "Key" => in_key = false,
+                    "Property" => cur_prop = None,
+                    "Annotations" => cur_target = None,
                     _ => {}
                 }
                 continue;
@@ -235,14 +243,29 @@ pub fn import(
             "Property" => {
                 if let Some((tn, fields, _)) = cur.as_mut() {
                     let pname = a.get("Name").cloned().unwrap_or_default();
-                    let ty = edm_type(
-                        a.get("Type").map(|s| s.as_str()).unwrap_or(""),
-                        &a,
-                        &enums,
-                        &complex,
-                    );
-                    let nullable = a.get("Nullable").map(|v| v != "false").unwrap_or(true);
-                    let mut f = Field::new(&pname, ty, !nullable, nullable);
+                    let tstr = a.get("Type").map(|s| s.as_str()).unwrap_or("");
+                    let mut ty = edm_type(tstr, &a, &enums, &complex);
+                    let mut nullable = a.get("Nullable").map(|v| v != "false").unwrap_or(true);
+                    let required = !nullable;
+                    if v4 && tstr.starts_with("Collection(") {
+                        // v4: Nullable applies to the items; a collection itself is never null.
+                        if nullable {
+                            s.unsupported.push(OpaqueConstraint {
+                                path: format!("{tn}/{pname}"),
+                                keyword: "Nullable".into(),
+                                value: serde_json::Value::Bool(true),
+                                reason: "nullable collection items are not modeled".into(),
+                            });
+                            ty = Ty::Opaque {
+                                reason: "collection with nullable items".into(),
+                            };
+                        }
+                        nullable = false;
+                    }
+                    if !empty {
+                        cur_prop = Some(format!("{tn}/{pname}"));
+                    }
+                    let mut f = Field::new(&pname, ty, required, nullable);
                     f.source = Some(SourceLoc {
                         pointer: format!("{tn}/{pname}"),
                         line: None,
@@ -278,6 +301,31 @@ pub fn import(
                         keyword: "IsFlags".into(),
                         value: serde_json::Value::Bool(true),
                         reason: "flag enums are not modeled".into(),
+                    });
+                }
+            }
+            "Annotations" if !empty => {
+                cur_target = a.get("Target").cloned();
+            }
+            "Annotation" => {
+                let term = a.get("Term").cloned().unwrap_or_default();
+                // Validation vocabulary terms constrain values; none of them is modeled.
+                if term.contains("Validation.") {
+                    let path = cur_prop
+                        .clone()
+                        .or_else(|| cur_target.clone())
+                        .or_else(|| cur.as_ref().map(|c| c.0.clone()))
+                        .unwrap_or_default();
+                    let value: serde_json::Map<String, serde_json::Value> = a
+                        .iter()
+                        .filter(|(k, _)| k.as_str() != "Term")
+                        .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+                        .collect();
+                    s.unsupported.push(OpaqueConstraint {
+                        path,
+                        keyword: term,
+                        value: serde_json::Value::Object(value),
+                        reason: "validation annotation not modeled".into(),
                     });
                 }
             }
