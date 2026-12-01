@@ -11,6 +11,9 @@ use crate::schema::{Field, SchemaIr, Ty};
 use crate::value::path_of;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Upper bound on `split` parts (keeps the result a small bounded vector).
+pub const MAX_SPLIT_PARTS: u32 = 1024;
+
 pub fn dec_ty(scale: u32) -> Ty {
     Ty::Decimal {
         precision: 18,
@@ -24,7 +27,9 @@ pub fn dec_ty(scale: u32) -> Ty {
 pub struct Checker<'a> {
     pub input: &'a Ty,
     pub complement: Option<&'a Ty>,
-    items: Vec<Ty>,
+    /// Iteration scopes (`vmap`/`filter`/`fold` items and `fold` accumulators), innermost
+    /// last; mirrors the runtime `Env::items` stack. `true` marks an accumulator.
+    scopes: Vec<(Ty, bool)>,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -137,6 +142,13 @@ pub fn assignable(src: &Ty, tgt: &Ty) -> Result<(), String> {
             }
         }
         (Enum { .. } | String { .. } | Identifier { .. } | Timestamp | Date, String { .. }) => Ok(()),
+        (Identifier { namespace: a, .. }, Identifier { namespace: b, .. })
+            if !a.is_empty() && !b.is_empty() && a != b =>
+        {
+            Err(format!(
+                "identifier namespace '{a}' is not namespace '{b}'; an explicit cast_exact (reviewed identity relation) is required"
+            ))
+        }
         (Identifier { .. } | Enum { .. }, Identifier { .. }) => Ok(()),
         (String { .. }, Identifier { .. } | Enum { .. } | Timestamp | Date) => {
             Err("implicit string narrowing is not allowed; use cast_exact".into())
@@ -168,7 +180,7 @@ impl<'a> Checker<'a> {
         Checker {
             input,
             complement,
-            items: vec![],
+            scopes: vec![],
             diags: vec![],
         }
     }
@@ -257,23 +269,30 @@ impl<'a> Checker<'a> {
                 let (t, mm, mn) = self.walk_path(&c, &p, at)?;
                 Some(n(Op::Complement { path: p }, t, mm, mn, at, vec![]))
             }
-            E::Item => match self.items.last() {
-                Some(t) => Some(n(
-                    Op::Item {
-                        depth: (self.items.len() - 1) as u32,
-                    },
-                    t.clone(),
-                    false,
-                    false,
-                    at,
-                    vec![],
-                )),
-                None => self.err(
-                    "DSL_ITEM_CONTEXT",
-                    at,
-                    "item is only valid inside vmap body",
-                ),
-            },
+            E::Item | E::Acc => {
+                let want_acc = matches!(e, E::Acc);
+                match self.scopes.iter().rposition(|(_, a)| *a == want_acc) {
+                    Some(i) => {
+                        let depth = i as u32;
+                        let op = if want_acc {
+                            Op::Acc { depth }
+                        } else {
+                            Op::Item { depth }
+                        };
+                        Some(n(op, self.scopes[i].0.clone(), false, false, at, vec![]))
+                    }
+                    None if want_acc => self.err(
+                        "DSL_ACC_CONTEXT",
+                        at,
+                        "acc is only valid inside a fold body",
+                    ),
+                    None => self.err(
+                        "DSL_ITEM_CONTEXT",
+                        at,
+                        "item is only valid inside a vmap/filter/fold body",
+                    ),
+                }
+            }
             E::Get { path, .. } => {
                 let v = sub(self, 0)?;
                 let p = path_of(path);
@@ -740,9 +759,9 @@ impl<'a> Checker<'a> {
                 else {
                     return self.err("TYPE_MISMATCH", at, "vmap requires a vector");
                 };
-                self.items.push(*item);
+                self.scopes.push((*item, false));
                 let b = sub(self, 1);
-                self.items.pop();
+                self.scopes.pop();
                 let b = b?;
                 if b.may_missing || b.may_null {
                     self.warn(
@@ -760,7 +779,114 @@ impl<'a> Checker<'a> {
                 let (mm, mn) = (v.may_missing, v.may_null);
                 Some(n(Op::Vmap, t, mm, mn, at, vec![v, b]))
             }
+            E::Split { sep, max_parts, .. } => {
+                let v = sub(self, 0)?;
+                if !v.ty.is_stringy() {
+                    return self.err("TYPE_MISMATCH", at, "split requires a string");
+                }
+                if sep.is_empty() {
+                    return self.err(
+                        "DSL_SPLIT",
+                        at,
+                        "split separator must be a non-empty literal",
+                    );
+                }
+                if *max_parts == 0 || *max_parts > MAX_SPLIT_PARTS {
+                    let m = format!("max_parts must be between 1 and {MAX_SPLIT_PARTS}");
+                    return self.err("DSL_SPLIT", at, m);
+                }
+                let t = Ty::Vector {
+                    item: Box::new(Ty::string()),
+                    min_len: 1,
+                    max_len: Some(*max_parts),
+                    unique: false,
+                };
+                let op = Op::Split {
+                    sep: sep.clone(),
+                    max_parts: *max_parts,
+                };
+                let (mm, mn) = (v.may_missing, v.may_null);
+                Some(n(op, t, mm, mn, at, vec![v]))
+            }
+            E::Filter { loss, .. } => {
+                let v = sub(self, 0)?;
+                let Ty::Vector { item, max_len, .. } = v.ty.clone() else {
+                    return self.err("TYPE_MISMATCH", at, "filter requires a vector");
+                };
+                self.declared_loss(loss, "filter", at)?;
+                self.scopes.push((*item.clone(), false));
+                let p = sub(self, 1);
+                self.scopes.pop();
+                let p = p?;
+                if p.ty != Ty::Bool {
+                    return self.err("TYPE_MISMATCH", at, "filter predicate must be boolean");
+                }
+                self.absent_warn(&p, "filter predicate", at);
+                let t = Ty::Vector {
+                    item,
+                    min_len: 0,
+                    max_len,
+                    unique: false,
+                };
+                let (mm, mn) = (v.may_missing, v.may_null);
+                let op = Op::Filter { loss: loss.clone() };
+                Some(n(op, t, mm, mn, at, vec![v, p]))
+            }
+            E::Fold { loss, .. } => {
+                let v = sub(self, 0)?;
+                let Ty::Vector { item, .. } = v.ty.clone() else {
+                    return self.err("TYPE_MISMATCH", at, "fold requires a vector");
+                };
+                self.declared_loss(loss, "fold", at)?;
+                let i = sub(self, 1)?;
+                if i.may_missing || i.may_null {
+                    self.warn(
+                        "TYPE_OPERAND_MAY_BE_ABSENT",
+                        at,
+                        "fold init may be missing/null; evaluation fails then",
+                    );
+                }
+                // The accumulator keeps the init's kind but not its literal range.
+                let acc_ty = match &i.ty {
+                    Ty::Int { .. } => Ty::int(),
+                    Ty::Decimal { scale, .. } => dec_ty(*scale),
+                    Ty::Enum { .. } => Ty::string(),
+                    Ty::Null => {
+                        return self.err("TYPE_MISMATCH", at, "fold init must not be null");
+                    }
+                    t => t.clone(),
+                };
+                self.scopes.push((*item, false));
+                self.scopes.push((acc_ty.clone(), true));
+                let b = sub(self, 2);
+                self.scopes.pop();
+                self.scopes.pop();
+                let b = b?;
+                if let Err(m) = assignable(&b.ty, &acc_ty) {
+                    let m = format!("fold body does not fit the accumulator type: {m}");
+                    return self.err("TYPE_MISMATCH", at, m);
+                }
+                if b.may_missing || b.may_null {
+                    self.warn(
+                        "TYPE_OPERAND_MAY_BE_ABSENT",
+                        at,
+                        "fold body may produce missing/null; evaluation fails then",
+                    );
+                }
+                let (mm, mn) = (v.may_missing, v.may_null);
+                let op = Op::Fold { loss: loss.clone() };
+                Some(n(op, acc_ty, mm, mn, at, vec![v, i, b]))
+            }
         }
+    }
+
+    fn declared_loss(&mut self, loss: &str, op: &str, at: &str) -> Option<()> {
+        if loss.trim().is_empty() {
+            let m = format!("{op} drops information; declare it in 'loss'");
+            self.err("DSL_LOSS_UNDECLARED", at, m);
+            return None;
+        }
+        Some(())
     }
 
     fn check_lit(
@@ -791,6 +917,9 @@ impl<'a> Checker<'a> {
                 }
                 let is_dec = h == Some("decimal") || txt.contains(['.', 'e', 'E']);
                 if is_dec {
+                    if s > crate::decimal::MAX_SCALE {
+                        return self.err("TYPE_LITERAL", at, "literal scale exceeds 18");
+                    }
                     dec_ty(s)
                 } else {
                     Ty::Int {
@@ -815,6 +944,12 @@ impl<'a> Checker<'a> {
                 Ty::Timestamp
             }
             (J::String(s), Some("decimal")) => match parse_decimal(s) {
+                Ok((u, _)) if !crate::decimal::in_i64(u) => {
+                    return self.err("TYPE_LITERAL", at, "literal outside 64-bit range");
+                }
+                Ok((_, sc)) if sc > crate::decimal::MAX_SCALE => {
+                    return self.err("TYPE_LITERAL", at, "literal scale exceeds 18");
+                }
                 Ok((_, sc)) => dec_ty(sc),
                 Err(m) => return self.err("TYPE_LITERAL", at, m),
             },
@@ -826,8 +961,16 @@ impl<'a> Checker<'a> {
                 );
             }
         };
+        // Decimal text accepted by `parse_decimal` (" 2.5", "+1.5", "1.", ".5") is not always
+        // valid JSON number syntax: store the canonical rendering instead.
         let v = match (&t, value) {
-            (Ty::Decimal { .. }, J::String(s)) => J::Number(s.parse().ok()?),
+            (Ty::Decimal { .. }, J::String(s)) => {
+                let canon = parse_decimal(s).map(|(u, sc)| fmt_decimal(u, sc));
+                match canon.ok().and_then(|c| c.parse().ok()) {
+                    Some(num) => J::Number(num),
+                    None => return self.err("TYPE_LITERAL", at, "invalid decimal literal"),
+                }
+            }
             _ => value.clone(),
         };
         let mn = t == Ty::Null;
@@ -850,6 +993,7 @@ impl<'a> Checker<'a> {
             return vec![];
         };
         let mut res = vec![];
+        let mut tags: Vec<(String, UnitTag)> = vec![];
         for (k, e) in outs {
             let at = format!("{base}/{k}");
             let Some(f) = fields.iter().find(|f| &f.name == k) else {
@@ -860,7 +1004,16 @@ impl<'a> Checker<'a> {
                 ));
                 continue;
             };
+            let before = self.diags.len();
             let Some(node) = self.check(e, &at) else {
+                // Never drop an output silently: a failed check must leave an error behind.
+                if !has_errors(&self.diags[before..]) {
+                    self.diags.push(Diagnostic::error(
+                        "TYPE_INTERNAL",
+                        &at,
+                        "expression could not be type-checked",
+                    ));
+                }
                 continue;
             };
             if let Err(m) = assignable(&node.ty, &f.ty) {
@@ -890,11 +1043,14 @@ impl<'a> Checker<'a> {
                     "non-nullable target field may be null (target validity obligation)",
                 );
             }
+            let u = self.check_units_into(&node, f, &at);
+            tags.push((k.clone(), u));
             res.push(Output {
                 name: k.clone(),
                 node,
             });
         }
+        self.check_currencies(&res, &tags, fields, base);
         for f in fields {
             if f.required && !outs.contains_key(&f.name) {
                 self.diags.push(Diagnostic::error(
@@ -905,6 +1061,186 @@ impl<'a> Checker<'a> {
             }
         }
         res
+    }
+}
+
+/// Declared unit, dimension and currency source of a value (CL-FR-08, CL-FR-14). `None`
+/// means "not annotated" and is compatible with anything; there is no implicit conversion.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct UnitTag {
+    unit: Option<String>,
+    dimension: Option<String>,
+    /// Input path of the field that holds this amount's currency.
+    currency: Option<Vec<String>>,
+}
+
+impl Checker<'_> {
+    fn join_units(&mut self, a: UnitTag, b: UnitTag, at: &str) -> UnitTag {
+        let mut pick = |x: Option<String>, y: Option<String>, code: &str, what: &str| match (x, y) {
+            (Some(x), Some(y)) if x != y => {
+                self.diags.push(Diagnostic::error(
+                    code,
+                    at,
+                    format!("operands have different {what}s '{x}' and '{y}'; convert explicitly (scale_ratio) first"),
+                ));
+                None
+            }
+            (x, y) => x.or(y),
+        };
+        let unit = pick(a.unit, b.unit, "TYPE_UNIT_MISMATCH", "unit");
+        let dimension = pick(
+            a.dimension,
+            b.dimension,
+            "TYPE_DIMENSION_MISMATCH",
+            "dimension",
+        );
+        let currency = match (a.currency, b.currency) {
+            (Some(x), Some(y)) if x != y => None,
+            (x, y) => x.or(y),
+        };
+        UnitTag {
+            unit,
+            dimension,
+            currency,
+        }
+    }
+
+    /// Infer the unit tag of a checked node, reporting mixed units inside the expression.
+    fn units(&mut self, n: &Node) -> UnitTag {
+        let of = |f: &Field| UnitTag {
+            unit: f.annotations.unit.clone(),
+            dimension: f.annotations.dimension.clone(),
+            currency: None,
+        };
+        match &n.op {
+            Op::Field { path } => {
+                let input = self.input;
+                let Some(f) = input.field_at(path) else {
+                    return UnitTag::default();
+                };
+                let mut u = of(f);
+                if let Some(c) = &f.annotations.currency_field {
+                    let mut p = path[..path.len() - 1].to_vec();
+                    p.extend(path_of(c));
+                    u.currency = Some(p);
+                }
+                u
+            }
+            Op::Complement { path } => self
+                .complement
+                .and_then(|c| c.field_at(path))
+                .map(of)
+                .unwrap_or_default(),
+            Op::Get { path } => {
+                self.units(&n.args[0]);
+                n.args[0].ty.field_at(path).map(of).unwrap_or_default()
+            }
+            Op::Neg | Op::Rescale { .. } | Op::CastExact { .. } => self.units(&n.args[0]),
+            // Explicit conversions: the unit changes as written by the author, the physical
+            // dimension and the currency do not.
+            Op::ExactMinorUnits { .. } | Op::FromMinorUnits { .. } | Op::ScaleRatio { .. } => {
+                UnitTag {
+                    unit: None,
+                    ..self.units(&n.args[0])
+                }
+            }
+            Op::If => {
+                self.units(&n.args[0]);
+                let a = self.units(&n.args[1]);
+                let b = self.units(&n.args[2]);
+                self.join_units(a, b, &n.at)
+            }
+            Op::Coalesce { .. } | Op::Add | Op::Sub => {
+                let mut acc = self.units(&n.args[0]);
+                for a in &n.args[1..] {
+                    let b = self.units(a);
+                    acc = self.join_units(acc, b, &n.at);
+                }
+                acc
+            }
+            Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                let a = self.units(&n.args[0]);
+                let b = self.units(&n.args[1]);
+                self.join_units(a, b, &n.at);
+                UnitTag::default()
+            }
+            _ => {
+                for a in &n.args {
+                    self.units(a);
+                }
+                UnitTag::default()
+            }
+        }
+    }
+
+    /// Compare the inferred unit of an output with the target field's annotations.
+    fn check_units_into(&mut self, n: &Node, f: &Field, at: &str) -> UnitTag {
+        if let (Op::Record { names }, Ty::Record { fields, .. }) = (&n.op, &f.ty) {
+            for (name, a) in names.iter().zip(&n.args) {
+                match fields.iter().find(|x| &x.name == name) {
+                    Some(sf) => {
+                        self.check_units_into(a, sf, &format!("{at}/{name}"));
+                    }
+                    None => {
+                        self.units(a);
+                    }
+                }
+            }
+            return UnitTag::default();
+        }
+        let u = self.units(n);
+        let t = &f.annotations;
+        if let (Some(su), Some(tu)) = (&u.unit, &t.unit)
+            && su != tu
+        {
+            self.diags.push(Diagnostic::error(
+                "TYPE_UNIT_MISMATCH",
+                at,
+                format!("value in unit '{su}' assigned to a field in unit '{tu}'; implicit unit conversion is not allowed (use scale_ratio)"),
+            ));
+        }
+        if let (Some(sd), Some(td)) = (&u.dimension, &t.dimension)
+            && sd != td
+        {
+            self.diags.push(Diagnostic::error(
+                "TYPE_DIMENSION_MISMATCH",
+                at,
+                format!("value of dimension '{sd}' assigned to a field of dimension '{td}'"),
+            ));
+        }
+        u
+    }
+
+    /// A target amount whose currency lives in a sibling field must take that currency from
+    /// the source amount's own currency field (top-level outputs).
+    fn check_currencies(
+        &mut self,
+        res: &[Output],
+        tags: &[(String, UnitTag)],
+        fields: &[Field],
+        base: &str,
+    ) {
+        for (name, u) in tags {
+            let Some(f) = fields.iter().find(|f| &f.name == name) else {
+                continue;
+            };
+            let (Some(tc), Some(sc)) = (&f.annotations.currency_field, &u.currency) else {
+                continue;
+            };
+            let ok = res
+                .iter()
+                .any(|o| &o.name == tc && matches!(&o.node.op, Op::Field { path } if path == sc));
+            if !ok {
+                self.diags.push(Diagnostic::error(
+                    "TYPE_CURRENCY_MISMATCH",
+                    format!("{base}/{tc}"),
+                    format!(
+                        "'{name}' is an amount in the currency of source field '{}'; target currency field '{tc}' must be assigned from it",
+                        sc.join(".")
+                    ),
+                ));
+            }
+        }
     }
 }
 
@@ -938,10 +1274,12 @@ pub fn apply_domain(
         if r.not_null {
             f.nullable = false;
         }
-        let mut errs: Vec<String> = vec![];
-        if r.max_fraction_digits.is_some() && !matches!(f.ty, Ty::Decimal { .. }) {
-            errs.push("maxFractionDigits applies to decimals only".into());
-        }
+        // A rule key that does not apply to the field's type would be recorded as an approved
+        // assumption without restricting anything; reject it instead of ignoring it.
+        let mut errs: Vec<String> = inapplicable_rule_keys(r, &f.ty)
+            .into_iter()
+            .map(|k| format!("'{k}' does not apply to a {} field", f.ty.kind_name()))
+            .collect();
         match &mut f.ty {
             Ty::Int { min, max } => {
                 if let Some(s) = &r.min {
@@ -1045,6 +1383,36 @@ pub fn apply_domain(
         }
     }
     assumptions
+}
+
+/// Keys of a domain rule that have no effect on a field of type `ty`.
+fn inapplicable_rule_keys(r: &DomainRule, ty: &Ty) -> Vec<&'static str> {
+    let (bounds, fraction, values, len, items) = match ty {
+        Ty::Int { .. } => (true, false, false, false, false),
+        Ty::Decimal { .. } => (true, true, false, false, false),
+        Ty::Enum { .. } => (false, false, true, false, false),
+        Ty::String { .. } | Ty::Identifier { .. } => (false, false, true, true, false),
+        Ty::Vector { .. } => (false, false, false, false, true),
+        _ => (false, false, false, false, false),
+    };
+    let mut out = vec![];
+    let mut chk = |present: bool, allowed: bool, k: &'static str| {
+        if present && !allowed {
+            out.push(k);
+        }
+    };
+    chk(r.min.is_some(), bounds, "min");
+    chk(r.max.is_some(), bounds, "max");
+    chk(
+        r.max_fraction_digits.is_some(),
+        fraction,
+        "maxFractionDigits",
+    );
+    chk(r.values.is_some(), values, "values");
+    chk(r.max_len.is_some(), len, "maxLen");
+    chk(r.min_items.is_some(), items, "minItems");
+    chk(r.max_items.is_some(), items, "maxItems");
+    out
 }
 
 fn int_bound(s: &str) -> Option<i64> {
@@ -1316,6 +1684,38 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
             tolerance: None,
         });
     }
+    // Unmodelled (opaque) source data is never materialized at runtime nor encoded in proofs,
+    // so a collision/round-trip obligation over it would be vacuous (§8.2: an unmodelled
+    // business field is not provable). Refuse to promise its preservation.
+    for (name, p) in &preserve {
+        let opaque = src
+            .field_at(&p.path)
+            .map(|f| f.ty.opaque_parts())
+            .unwrap_or_default();
+        if let Some((sub, reason)) = opaque.first() {
+            let what = if sub.is_empty() {
+                name.clone()
+            } else {
+                format!("{name}.{sub}")
+            };
+            diags.push(Diagnostic::error(
+                "POLICY_OPAQUE_FIELD",
+                "/preserve",
+                format!(
+                    "'{what}' has an unsupported type ({reason}) and cannot be preserved, prohibited from loss or round-tripped; declare its loss (explicit_loss allow) or model the type"
+                ),
+            ));
+        }
+    }
+    if spec.mode == Mode::Lens {
+        for (p, reason) in src.opaque_parts() {
+            diags.push(Diagnostic::error(
+                "POLICY_OPAQUE_FIELD",
+                format!("/source/{p}"),
+                format!("lens put cannot reconstruct unsupported source data at '{p}' ({reason})"),
+            ));
+        }
+    }
     if spec.mode == Mode::PreserveSelected && preserve.is_empty() {
         diags.push(Diagnostic::warning(
             "POLICY_NOTHING_PRESERVED",
@@ -1364,6 +1764,17 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
 
     if has_errors(&diags) {
         return (None, diags);
+    }
+    let all_nodes = outputs
+        .iter()
+        .chain(inverse.iter().flatten())
+        .map(|o| &o.node);
+    for node in all_nodes {
+        node.walk(&mut |x| {
+            if let Op::Filter { loss } | Op::Fold { loss } = &x.op {
+                assumptions.push(format!("declared information loss at {}: {loss}", x.at));
+            }
+        });
     }
     let ir = TransformIr {
         kind: crate::IR_VERSION.into(),

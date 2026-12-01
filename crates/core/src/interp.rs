@@ -3,7 +3,11 @@
 //!
 //! Semantics summary (normative, mirrored by the SMT encoder):
 //! * Unary value ops (`map_enum`, unit conversions, casts, `len`, `index`, `vmap`, `get`,
-//!   `neg`, `parse_int`, `to_string`, `ts_date`) are *lifted*: Missing -> Missing, Null -> Null.
+//!   `neg`, `parse_int`, `to_string`, `ts_date`, `split`, `filter`, `fold`) are *lifted* in their
+//!   (first) operand: Missing -> Missing, Null -> Null.
+//! * `filter`/`fold` evaluate their predicate/body once per item in list order; an absent
+//!   predicate result, fold init or fold body result fails with `E_MISSING` / `E_NULL`.
+//!   `split` fails with `E_SPLIT` when there are more than `max_parts` parts.
 //! * Binary arithmetic, ordering comparisons, boolean connectives, `if` conditions and `concat`
 //!   fail with `E_MISSING` / `E_NULL` on absent operands.
 //! * `eq`/`ne` are structural and total (Missing == Missing, Null == Null, numbers by value).
@@ -63,12 +67,33 @@ fn chk(v: i128, at: &str) -> Result<i128, RtError> {
     if in_i64(v) { Ok(v) } else { Err(ovf(at)) }
 }
 
-/// Numeric equality by value (scale-normalized).
-fn num_cmp(a: (i128, u32), b: (i128, u32)) -> std::cmp::Ordering {
-    let s = a.1.max(b.1);
-    let x = rescale_exact(a.0, a.1, s).expect("rescale within i128");
-    let y = rescale_exact(b.0, b.1, s).expect("rescale within i128");
-    x.cmp(&y)
+/// `(floor(u / 10^k), u is a multiple of 10^k)` for any `k`, without overflow.
+fn floor_div_pow10(mut u: i128, mut k: u32) -> (i128, bool) {
+    let mut exact = true;
+    while k > 0 {
+        let step = k.min(36);
+        let d = pow10(step).expect("10^36 fits i128");
+        exact &= u.rem_euclid(d) == 0;
+        u = u.div_euclid(d);
+        k -= step;
+    }
+    (u, exact)
+}
+
+/// Exact numeric ordering of `a.0 * 10^-a.1` and `b.0 * 10^-b.1`. Total: never rescales
+/// into a common scale (which can overflow i128 for mixed scales).
+pub fn num_cmp(a: (i128, u32), b: (i128, u32)) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if a.1 > b.1 {
+        return num_cmp(b, a).reverse();
+    }
+    // a.1 <= b.1: compare a.0 * 10^d with b.0, i.e. a.0 with b.0 / 10^d.
+    let (q, exact) = floor_div_pow10(b.0, b.1 - a.1);
+    match a.0.cmp(&q) {
+        Ordering::Equal if exact => Ordering::Equal,
+        Ordering::Equal => Ordering::Less,
+        o => o,
+    }
 }
 
 /// Structural equality used by `eq`, collision checks and round-trip comparison.
@@ -570,6 +595,70 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
             }
             Value::List(out)
         }
+        Op::Acc { depth } => env
+            .items
+            .get(*depth as usize)
+            .cloned()
+            .ok_or_else(|| RtError::new("E_INTERNAL", at, "acc out of scope"))?,
+        Op::Split { sep, max_parts } => {
+            let v = lifted!(arg!(0));
+            let Value::Str(s) = v else {
+                return Err(RtError::new("E_TYPE", at, "split on non-string"));
+            };
+            let parts: Vec<Value> = s
+                .split(sep.as_str())
+                .take(*max_parts as usize + 1)
+                .map(|p| Value::Str(p.to_string()))
+                .collect();
+            if parts.len() > *max_parts as usize {
+                return Err(RtError::new(
+                    "E_SPLIT",
+                    at,
+                    format!("more than {max_parts} parts separated by {sep:?}"),
+                ));
+            }
+            Value::List(parts)
+        }
+        Op::Filter { .. } => {
+            let v = lifted!(arg!(0));
+            let Value::List(a) = v else {
+                return Err(RtError::new("E_TYPE", at, "filter on non-vector"));
+            };
+            let mut out = vec![];
+            for x in a {
+                env.items.push(x.clone());
+                let r = eval(&n.args[1], env);
+                env.items.pop();
+                match r? {
+                    Value::Bool(true) => out.push(x),
+                    Value::Bool(false) => {}
+                    other => return Err(absent(&other, at, "filter predicate")),
+                }
+            }
+            Value::List(out)
+        }
+        Op::Fold { .. } => {
+            let v = lifted!(arg!(0));
+            let Value::List(a) = v else {
+                return Err(RtError::new("E_TYPE", at, "fold on non-vector"));
+            };
+            let mut acc = arg!(1);
+            if acc.is_absent() {
+                return Err(absent(&acc, at, "fold init"));
+            }
+            for x in a {
+                env.items.push(x);
+                env.items.push(acc);
+                let r = eval(&n.args[2], env);
+                env.items.pop();
+                env.items.pop();
+                acc = r?;
+                if acc.is_absent() {
+                    return Err(absent(&acc, at, "fold body"));
+                }
+            }
+            acc
+        }
     })
 }
 
@@ -630,7 +719,25 @@ pub fn backward_value(
     Ok(out)
 }
 
+/// Inverse of a bijective mapping. For a lens (an IR with a retained complement) a raw
+/// complement is never accepted: it would not be bound to the entity, mapping revision,
+/// version or integrity hash (§8.4). Use [`lens_put`] / [`lens_put_json`] with a snapshot.
 pub fn backward_json(
+    ir: &TransformIr,
+    target: &serde_json::Value,
+    complement: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, RtError> {
+    if ir.complement.is_some() {
+        return Err(RtError::new(
+            "E_COMPLEMENT_UNBOUND",
+            "/complement",
+            "lens put requires a complement snapshot bound to entity, mapping revision and version (use lens_put)",
+        ));
+    }
+    backward_json_raw(ir, target, complement)
+}
+
+fn backward_json_raw(
     ir: &TransformIr,
     target: &serde_json::Value,
     complement: Option<&serde_json::Value>,
@@ -761,7 +868,7 @@ pub fn lens_put(
         ));
     }
     if let (Some(ttl), Some(now)) = (ir.complement.as_ref().and_then(|c| c.ttl_seconds), now)
-        && now - s.created_at > ttl as i64
+        && now as i128 - s.created_at as i128 > ttl as i128
     {
         return Err(RtError::new(
             "E_COMPLEMENT_EXPIRED",
@@ -769,7 +876,7 @@ pub fn lens_put(
             "snapshot exceeded its retention TTL",
         ));
     }
-    let out = backward_json(ir, view, Some(&s.values))?;
+    let out = backward_json_raw(ir, view, Some(&s.values))?;
     if let Some(k) = ir.complement.as_ref().and_then(|c| c.key.as_ref()) {
         let got = out
             .pointer(&format!("/{}", k.join("/")))
@@ -784,6 +891,66 @@ pub fn lens_put(
         }
     }
     Ok(out)
+}
+
+fn field<'j>(p: &'j serde_json::Value, k: &str) -> Option<&'j serde_json::Value> {
+    p.get(k).filter(|v| !v.is_null())
+}
+
+fn opt_int<T: serde::de::DeserializeOwned>(
+    p: &serde_json::Value,
+    k: &str,
+) -> Result<Option<T>, RtError> {
+    field(p, k)
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|e| RtError::new("E_INPUT", &format!("/{k}"), e.to_string()))
+}
+
+/// JSON envelope of [`lens_get`] (WASM ABI `cl_lens_get`):
+/// `{"source", "version", "createdAt"}` -> `{"view", "snapshot"}`. The snapshot is returned
+/// as an opaque canonical JSON string so that host languages cannot alter its numbers
+/// (e.g. decimals) on the way back to [`lens_put_json`].
+pub fn lens_get_json(
+    ir: &TransformIr,
+    payload: &serde_json::Value,
+) -> Result<serde_json::Value, RtError> {
+    let src = field(payload, "source")
+        .ok_or_else(|| RtError::new("E_INPUT", "/source", "source is required"))?;
+    let version: u64 = opt_int(payload, "version")?
+        .ok_or_else(|| RtError::new("E_INPUT", "/version", "version is required"))?;
+    let created_at: i64 = opt_int(payload, "createdAt")?
+        .ok_or_else(|| RtError::new("E_INPUT", "/createdAt", "createdAt is required"))?;
+    let (view, snap) = lens_get(ir, src, version, created_at)?;
+    let token = crate::value::canonical_json(&serde_json::to_value(&snap).expect("snapshot"));
+    Ok(serde_json::json!({"view": view, "snapshot": token}))
+}
+
+/// JSON envelope of [`lens_put`] (WASM ABI `cl_lens_put`):
+/// `{"view", "snapshot", "expectedVersion"?, "now"?}` -> source. `snapshot` is the token
+/// returned by [`lens_get_json`] (or the snapshot object itself).
+pub fn lens_put_json(
+    ir: &TransformIr,
+    payload: &serde_json::Value,
+) -> Result<serde_json::Value, RtError> {
+    let view = field(payload, "view")
+        .ok_or_else(|| RtError::new("E_INPUT", "/view", "view is required"))?;
+    let snap: Option<ComplementSnapshot> = field(payload, "snapshot")
+        .map(|v| match v {
+            serde_json::Value::String(t) => serde_json::from_str(t),
+            other => serde_json::from_value(other.clone()),
+        })
+        .transpose()
+        .map_err(|e| {
+            RtError::new(
+                "E_COMPLEMENT_INVALID",
+                "/snapshot",
+                format!("malformed complement snapshot: {e}"),
+            )
+        })?;
+    let expected: Option<u64> = opt_int(payload, "expectedVersion")?;
+    let now: Option<i64> = opt_int(payload, "now")?;
+    lens_put(ir, snap.as_ref(), view, expected, now)
 }
 
 #[cfg(test)]
@@ -815,6 +982,22 @@ mod tests {
             }
         ));
         assert!(!val_eq(&Value::Missing, &Value::Null));
+        // Mixed scales whose common scale overflows i128 must not panic.
+        let big = Value::Int(1_000_000_000_000);
+        let tiny = Value::Dec {
+            units: 1,
+            scale: 30,
+        };
+        assert!(!val_eq(&big, &tiny));
+        use std::cmp::Ordering::*;
+        assert_eq!(num_cmp((i64::MAX as i128, 0), (1, 36)), Greater);
+        assert_eq!(num_cmp((i64::MIN as i128, 0), (1, 36)), Less);
+        assert_eq!(num_cmp((0, 0), (1, 36)), Less);
+        assert_eq!(num_cmp((-1, 36), (0, 0)), Less);
+        assert_eq!(num_cmp((5, 1), (50, 2)), Equal);
+        assert_eq!(num_cmp((-5, 1), (-49, 2)), Less);
+        assert_eq!(num_cmp((-5, 1), (-51, 2)), Greater);
+        assert_eq!(num_cmp((7, 0), (7_000_000_000_000_000_000, 18)), Equal);
         assert!(!val_eq(&Value::Str("007".into()), &Value::Str("7".into())));
     }
 }

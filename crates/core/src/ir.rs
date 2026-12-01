@@ -81,6 +81,22 @@ pub enum Op {
         index: u32,
     },
     Vmap,
+    Split {
+        sep: String,
+        max_parts: u32,
+    },
+    /// args: [vector, predicate].
+    Filter {
+        loss: String,
+    },
+    /// args: [vector, init, body].
+    Fold {
+        loss: String,
+    },
+    /// Accumulator of the enclosing `fold` (index into the scope stack, like `item`).
+    Acc {
+        depth: u32,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
