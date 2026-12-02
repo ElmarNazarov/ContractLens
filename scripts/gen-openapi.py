@@ -1,74 +1,445 @@
-"""Regenerate schemas/openapi.json from the axum router in crates/server/src/api.rs."""
+"""Regenerate schemas/openapi.json from the axum router in crates/server/src/api.rs.
+
+Request bodies are derived from the serde request structs the handlers parse (field names,
+types, required fields and `deny_unknown_fields`); success status codes and media types from
+the handler bodies; response schemas from the component table below, which mirrors the JSON
+documents the handlers build. Problem codes come from crates/server/src/problem.rs.
+
+    python scripts/gen-openapi.py          # rewrite schemas/openapi.json
+    python scripts/gen-openapi.py --check  # exit 1 if the committed file is out of date
+"""
 
 import json
 import pathlib
 import re
+import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
-src = (root / "crates/server/src/api.rs").read_text(encoding="utf-8")
-paths = {}
-for m in re.finditer(r'\.route\(\s*"([^"]+)",\s*([^)]+\)(?:\s*\.\w+\([^)]+\))*),?\s*\)', src):
-    p, h = m.group(1), m.group(2)
-    if p == "/openapi.json":
-        continue
-    ops = {}
-    for meth, fn in re.findall(r"(get|post)\((\w+)\)", h):
-        params = [{"name": n, "in": "path", "required": True, "schema": {"type": "string"}} for n in re.findall(r"\{(\w+)\}", p)]
-        op = {
-            "operationId": fn,
-            "parameters": params,
-            "responses": {
-                "200": {"description": "OK"},
-                "default": {
-                    "description": "Problem",
-                    "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}},
-                },
-            },
-        }
-        if meth == "post":
-            op["parameters"].append(
-                {"name": "Idempotency-Key", "in": "header", "required": False, "schema": {"type": "string", "maxLength": 200}}
-            )
-            op["requestBody"] = {"required": False, "content": {"application/json": {"schema": {"type": "object"}}}}
-        if fn == "job_events":
-            op["responses"]["200"] = {"description": "Server-sent events; resume with Last-Event-ID", "content": {"text/event-stream": {}}}
-        ops[meth] = op
-    paths["/v1" + p] = ops
-doc = {
-    "openapi": "3.1.0",
-    "info": {"title": "ContractLens API", "version": "1.0.0"},
-    "security": [{"bearer": []}],
-    "components": {
-        "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
-        "schemas": {
-            "Problem": {
+API = root / "crates/server/src/api.rs"
+SOURCES = [
+    API,
+    root / "crates/verify/src/smt.rs",
+    root / "crates/cli/src/engine.rs",
+]
+OUT = root / "schemas/openapi.json"
+
+
+def camel(name: str) -> str:
+    head, *rest = name.split("_")
+    return head + "".join(w.title() for w in rest)
+
+
+def parse_structs() -> dict:
+    """serde structs by name: fields with type, json name, whether optional, description."""
+    structs = {}
+    pat = re.compile(r"((?:\s*(?:#\[[^\]]*\]|///[^\n]*)\n)+)\s*(?:pub )?struct (\w+) \{(.*?)\n\}", re.S)
+    for path in SOURCES:
+        src = path.read_text(encoding="utf-8")
+        for m in pat.finditer(src):
+            attrs, name, body = m.group(1), m.group(2), m.group(3)
+            if "Deserialize" not in attrs:
+                continue
+            fields, pending, doc = [], [], []
+            for line in body.splitlines():
+                line = line.strip()
+                if line.startswith("///"):
+                    doc.append(line[3:].strip())
+                elif line.startswith("#["):
+                    pending.append(line)
+                elif ":" in line and not line.startswith("//"):
+                    fname, ftype = line.removeprefix("pub ").split(":", 1)
+                    fields.append(
+                        {
+                            "name": camel(fname.strip()) if "camelCase" in attrs else fname.strip(),
+                            "type": ftype.strip().rstrip(","),
+                            "default": any("default" in a for a in pending),
+                            "doc": " ".join(doc),
+                        }
+                    )
+                    pending, doc = [], []
+            structs[name] = {"fields": fields, "closed": "deny_unknown_fields" in attrs}
+    return structs
+
+
+STRUCTS = parse_structs()
+COMPONENTS: dict = {}
+
+
+def type_schema(t: str) -> dict:
+    t = t.replace(" ", "")
+    if t.startswith("Option<"):
+        return type_schema(t[7:-1])
+    if t.startswith("Vec<"):
+        return {"type": "array", "items": type_schema(t[4:-1])}
+    if t.startswith("BTreeMap<String,"):
+        return {"type": "object", "additionalProperties": type_schema(t[16:-1])}
+    if t == "String":
+        return {"type": "string"}
+    if t == "bool":
+        return {"type": "boolean"}
+    if t in ("usize", "u64", "u32"):
+        return {"type": "integer", "minimum": 0}
+    if t.endswith("Value"):
+        return {}
+    name = t.split("::")[-1]
+    if name in STRUCTS:
+        COMPONENTS.setdefault(name, None)
+        if COMPONENTS[name] is None:
+            COMPONENTS[name] = struct_schema(name)
+        return {"$ref": f"#/components/schemas/{name}"}
+    raise SystemExit(f"gen-openapi: no schema for Rust type {t}")
+
+
+def struct_schema(name: str) -> dict:
+    s = STRUCTS[name]
+    props, required = {}, []
+    for f in s["fields"]:
+        sch = type_schema(f["type"])
+        if f["doc"]:
+            sch = {**sch, "description": f["doc"]} if "$ref" not in sch else {"allOf": [sch], "description": f["doc"]}
+        if f["type"].startswith("Option<"):
+            sch = {"anyOf": [sch, {"type": "null"}]}
+        props[f["name"]] = sch
+        if not f["default"] and not f["type"].startswith("Option<"):
+            required.append(f["name"])
+    out = {"type": "object", "properties": props}
+    if required:
+        out["required"] = required
+    if s["closed"]:
+        out["additionalProperties"] = False
+    return out
+
+
+def ref(name: str) -> dict:
+    return {"$ref": f"#/components/schemas/{name}"}
+
+
+def obj(required: list, props: dict | None = None) -> dict:
+    """An open object: documents may carry more fields than listed."""
+    p = {k: {"type": "string"} for k in required}
+    p.update(props or {})
+    return {"type": "object", "required": required, "properties": p}
+
+
+TS = {"type": "integer", "description": "Unix time in milliseconds"}
+NULLABLE_TS = {"anyOf": [TS, {"type": "null"}]}
+RESPONSES = {
+    "Project": obj(
+        ["id", "name", "createdBy"],
+        {
+            "createdAt": TS,
+            "members": {
                 "type": "object",
-                "required": ["type", "title", "status", "code"],
-                "properties": {
-                    "type": {"type": "string"},
-                    "title": {"type": "string"},
-                    "status": {"type": "integer"},
-                    "code": {
-                        "type": "string",
-                        "enum": [
-                            "INVALID_INPUT",
-                            "UNAUTHENTICATED",
-                            "NOT_FOUND",
-                            "POLICY_DENIED",
-                            "CONFLICT",
-                            "APPROVAL_REQUIRED",
-                            "RESOURCE_LIMIT",
-                            "INTERNAL_ERROR",
-                        ],
+                "additionalProperties": {"type": "string", "enum": ["Owner", "Admin", "Reviewer", "Developer", "Operator", "Service"]},
+            },
+            "aiConsent": {"type": "boolean"},
+            "allowSelfApproval": {"type": "boolean"},
+        },
+    ),
+    "Schema": obj(
+        ["id", "projectId", "name"], {"latestRevision": {"type": "integer"}, "latestRevisionId": {"type": "string"}, "createdAt": TS}
+    ),
+    "SchemaRevision": obj(
+        ["id", "projectId", "schemaId", "format", "digest"],
+        {
+            "revision": {"type": "integer"},
+            "createdAt": TS,
+            "ir": {"type": "object"},
+            "diagnostics": {"type": "array"},
+            "unsupported": {"type": "array"},
+        },
+    ),
+    "SchemaWithRevision": {
+        "type": "object",
+        "required": ["schema", "revision"],
+        "properties": {"schema": ref("Schema"), "revision": ref("SchemaRevision")},
+    },
+    "Mapping": obj(
+        ["id", "projectId", "name"], {"latestRevision": {"type": "integer"}, "latestRevisionId": {"type": "string"}, "createdAt": TS}
+    ),
+    "MappingRevision": obj(
+        ["id", "projectId", "mappingId", "text"],
+        {
+            "revision": {"type": "integer"},
+            "ok": {"type": "boolean"},
+            "irDigest": {"type": ["string", "null"]},
+            "diagnostics": {"type": "array"},
+            "createdAt": TS,
+        },
+    ),
+    "MappingWithRevision": {
+        "type": "object",
+        "required": ["mapping", "revision"],
+        "properties": {"mapping": ref("Mapping"), "revision": ref("MappingRevision")},
+    },
+    "MappingVersion": obj(
+        ["id", "projectId", "mappingId", "revisionId", "irDigest", "approvedBy"],
+        {
+            "approvedAt": TS,
+            "immutable": {"const": True},
+            "revokedAt": NULLABLE_TS,
+            "revokedBy": {"type": "string"},
+            "revokeReason": {"type": "string"},
+        },
+    ),
+    "Job": obj(
+        ["id", "projectId", "kind", "state"],
+        {
+            "kind": {"type": "string", "enum": ["verification", "compile"]},
+            "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
+            "input": {"type": "object"},
+            "result": {"type": ["object", "null"]},
+            "error": {"type": ["object", "null"]},
+            "attempts": {"type": "integer"},
+            "cancelRequested": {"type": "boolean"},
+            "createdAt": TS,
+            "staleAt": {**NULLABLE_TS, "description": "Set when a drift check invalidated this result; gates refuse stale jobs"},
+            "staleReason": {"type": "string"},
+        },
+    ),
+    "Composition": obj(
+        ["id", "projectId", "name", "verificationJobId"],
+        {"stages": {"type": "array", "items": {"type": "string"}}, "warnings": {"type": "array", "items": {"type": "string"}}},
+    ),
+    "CompositionWithJob": {
+        "type": "object",
+        "required": ["composition", "job"],
+        "properties": {"composition": ref("Composition"), "job": ref("Job")},
+    },
+    "DriftCheck": obj(
+        ["id", "projectId", "fromRevisionId", "toRevisionId"],
+        {
+            "diff": {},
+            "affectedMappingVersions": {
+                "type": "array",
+                "items": obj(
+                    ["mappingVersionId", "status"],
+                    {
+                        "status": {"type": "string", "enum": ["breaking", "reverify"]},
+                        "staleProof": {"type": "boolean"},
+                        "staleJobs": {"type": "array", "items": {"type": "string"}},
                     },
-                    "detail": {"type": "string"},
-                    "requestId": {"type": "string"},
-                    "errors": {"type": "array", "items": {"type": "object"}},
+                ),
+            },
+        },
+    ),
+    "Bundle": obj(
+        ["id", "projectId", "mappingVersionId", "verificationJobId", "sha256"],
+        {"size": {"type": "integer"}, "signed": {"type": "boolean"}, "createdAt": TS},
+    ),
+    "AuditEvent": obj(["id", "projectId", "principal", "action", "target"], {"at": TS, "details": {"type": "object"}}),
+    "Validation": {"type": "object", "required": ["valid"], "properties": {"valid": {"type": "boolean"}}},
+    "Object": {"type": "object"},
+}
+for item in ["Project", "Schema", "SchemaRevision", "Mapping", "MappingRevision", "MappingVersion", "Job", "Composition", "AuditEvent"]:
+    RESPONSES[item + "Page"] = {
+        "type": "object",
+        "required": ["items", "nextCursor"],
+        "properties": {"items": {"type": "array", "items": ref(item)}, "nextCursor": {"type": ["string", "null"]}},
+    }
+
+# Response document of each handler (component name). Handlers missing here fail generation.
+RESPONSE_OF = {
+    "capabilities": "Object",
+    "toolchains": "Object",
+    "worker_pools": "Object",
+    "create_project": "Project",
+    "list_projects": "ProjectPage",
+    "get_project": "Project",
+    "set_member": "Project",
+    "list_audit": "AuditEventPage",
+    "export_audit": None,
+    "create_schema": "SchemaWithRevision",
+    "list_schemas": "SchemaPage",
+    "get_schema": "Schema",
+    "list_schema_revisions": "SchemaRevisionPage",
+    "add_schema_revision": "SchemaRevision",
+    "validate_schema": "Validation",
+    "get_schema_revision": "SchemaRevision",
+    "schema_revision_diagnostics": "Object",
+    "create_mapping": "MappingWithRevision",
+    "list_mappings": "MappingPage",
+    "get_mapping": "Mapping",
+    "list_mapping_revisions": "MappingRevisionPage",
+    "add_mapping_revision": "MappingRevision",
+    "validate_mapping": "Object",
+    "suggest_mapping": "Object",
+    "approve_mapping": "MappingVersion",
+    "list_versions": "MappingVersionPage",
+    "get_version": "MappingVersion",
+    "create_verification_job": "Job",
+    "plan_obligations": "Object",
+    "revoke_version": "MappingVersion",
+    "list_version_jobs": "JobPage",
+    "create_compile_job": "Job",
+    "test_version": "Object",
+    "create_bundle": "Bundle",
+    "get_job": "Job",
+    "job_events": None,
+    "job_obligations": "Object",
+    "job_witnesses": "Object",
+    "cancel_job": "Job",
+    "compile_diagnostics": "Object",
+    "compile_artifacts": "Object",
+    "download_artifact": None,
+    "create_composition": "CompositionWithJob",
+    "list_compositions": "CompositionPage",
+    "get_composition": "Composition",
+    "composition_obligations": "Object",
+    "create_drift_check": "DriftCheck",
+    "drift_results": "DriftCheck",
+    "get_bundle": "Bundle",
+    "bundle_manifest": "Object",
+    "bundle_download": None,
+    "bundle_verify": "Validation",
+    "webhook": "Object",
+}
+STATUS_TEXT = {"200": "OK", "201": "Created", "202": "Accepted"}
+
+
+def handlers(src: str) -> dict:
+    """Handler source by name (from `async fn name(` to the next top-level item)."""
+    out = {}
+    for m in re.finditer(r"^async fn (\w+)\((.*?)^\}", src, re.S | re.M):
+        out[m.group(1)] = m.group(0)
+    return out
+
+
+def success(fn: str, code: str) -> dict:
+    codes = set()
+    if "created(" in code:
+        codes.add("201")
+    if "enqueue(" in code or "StatusCode::ACCEPTED" in code:
+        codes.add("202")
+    if re.search(r"-> ApiResult<Json<", code) or re.search(r"Ok\(Json\(", code) or not codes:
+        codes.add("200")
+    if fn == "cancel_job":
+        codes = {"200"}
+    media = "application/json"
+    if "text/event-stream" in code or "Sse::new" in code:
+        media = "text/event-stream"
+    for m in ("application/zip", "application/octet-stream", "application/x-ndjson"):
+        if m in code:
+            media = m
+    if fn not in RESPONSE_OF:
+        raise SystemExit(f"gen-openapi: add a response schema for handler {fn} to RESPONSE_OF")
+    comp = RESPONSE_OF[fn]
+    content = {media: {"schema": ref(comp)}} if comp else {media: {}}
+    if fn == "cancel_job":
+        desc = "The job (a state-only view without input, result or error for callers without read access)"
+        return {"200": {"description": desc, "content": content}}
+    return {c: {"description": STATUS_TEXT[c], "content": content} for c in sorted(codes)}
+
+
+def request_body(code: str) -> dict | None:
+    m = re.search(r"let (?:mut )?\w+: (\w+) = ", code)
+    if not m or m.group(1) not in STRUCTS:
+        return None
+    name = m.group(1)
+    COMPONENTS[name] = struct_schema(name)
+    return {
+        "required": "raw.is_empty()" not in code,
+        "content": {"application/json": {"schema": ref(name)}},
+    }
+
+
+def problem_codes() -> list:
+    src = (root / "crates/server/src/problem.rs").read_text(encoding="utf-8")
+    return sorted(set(re.findall(r'"([A-Z][A-Z_]+)"', src)))
+
+
+def build() -> dict:
+    src = API.read_text(encoding="utf-8")
+    hs = handlers(src)
+    paths = {}
+    for m in re.finditer(r'\.route\(\s*"([^"]+)",\s*([^)]+\)(?:\s*\.\w+\([^)]+\))*),?\s*\)', src):
+        p, h = m.group(1), m.group(2)
+        if p == "/openapi.json":
+            continue
+        ops = {}
+        for meth, fn in re.findall(r"(get|post)\((\w+)\)", h):
+            code = hs[fn]
+            params = [{"name": n, "in": "path", "required": True, "schema": {"type": "string"}} for n in re.findall(r"\{(\w+)\}", p)]
+            op = {
+                "operationId": fn,
+                "parameters": params,
+                "responses": {
+                    **success(fn, code),
+                    "default": {
+                        "description": "Problem",
+                        "content": {"application/problem+json": {"schema": ref("Problem")}},
+                    },
                 },
             }
+            if fn == "job_events":
+                op["parameters"].append({"name": "Last-Event-ID", "in": "header", "required": False, "schema": {"type": "string"}})
+                op["parameters"].append({"name": "after", "in": "query", "required": False, "schema": {"type": "integer", "minimum": 0}})
+                op["responses"]["200"]["description"] = "Server-sent events; resume with Last-Event-ID"
+            if "Query(q): Query<Page>" in code:
+                op["parameters"].append({"name": "cursor", "in": "query", "required": False, "schema": {"type": "string"}})
+                op["parameters"].append(
+                    {"name": "limit", "in": "query", "required": False, "schema": {"type": "integer", "minimum": 1, "maximum": 200}}
+                )
+            if meth == "post":
+                if "idem_begin(" in code or "enqueue(" in code:
+                    op["parameters"].append(
+                        {
+                            "name": "Idempotency-Key",
+                            "in": "header",
+                            "required": False,
+                            "schema": {"type": "string", "minLength": 1, "maxLength": 200},
+                        }
+                    )
+                if fn == "webhook":
+                    op["security"] = []
+                    op["requestBody"] = {"required": True, "content": {"application/json": {"schema": {}}}}
+                else:
+                    rb = request_body(code)
+                    if rb:
+                        op["requestBody"] = rb
+            ops[meth] = op
+        paths["/v1" + p] = ops
+    schemas = {
+        "Problem": {
+            "type": "object",
+            "required": ["type", "title", "status", "code"],
+            "properties": {
+                "type": {"type": "string"},
+                "title": {"type": "string"},
+                "status": {"type": "integer"},
+                "code": {"type": "string", "enum": problem_codes()},
+                "detail": {"type": "string"},
+                "requestId": {"type": "string"},
+                "errors": {"type": "array", "items": {"type": "object"}},
+            },
+        }
+    }
+    schemas.update(RESPONSES)
+    schemas.update({k: v for k, v in COMPONENTS.items() if v is not None})
+    return {
+        "openapi": "3.1.0",
+        "info": {"title": "ContractLens API", "version": "1.0.0"},
+        "security": [{"bearer": []}],
+        "components": {
+            "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
+            "schemas": dict(sorted(schemas.items())),
         },
-    },
-    "paths": paths,
-}
-(root / "schemas/openapi.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
-print(f"{len(paths)} paths")
+        "paths": paths,
+    }
+
+
+def main() -> int:
+    text = json.dumps(build(), indent=2) + "\n"
+    if "--check" in sys.argv[1:]:
+        if OUT.read_text(encoding="utf-8") != text:
+            print("schemas/openapi.json is out of date: run python scripts/gen-openapi.py", file=sys.stderr)
+            return 1
+        print("schemas/openapi.json is up to date")
+        return 0
+    OUT.write_text(text, encoding="utf-8", newline="\n")
+    print(f"{text.count('operationId')} operations")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

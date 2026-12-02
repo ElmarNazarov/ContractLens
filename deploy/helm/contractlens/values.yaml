@@ -25,6 +25,9 @@ mcp:
 aiWorker:
   enabled: false
   provider: ""          # off; "heuristic" or "openai-compatible"
+  # Existing secret with key ai-token: the shared bearer token the API presents to the AI
+  # worker (CONTRACTLENS_AI_TOKEN_FILE on both). Empty: the worker accepts any caller in the cluster.
+  tokenSecret: ""
 
 storage:
   # Shared content-addressed store for API and workers (ReadWriteMany).

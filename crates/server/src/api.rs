@@ -1,11 +1,12 @@
 //! REST API /v1 (§9, §17.1).
-use crate::auth::{Perm, Principal, require};
+use crate::auth::{Perm, Principal, Role, require};
 use crate::db::{new_id, now_ms};
 use crate::problem::{ApiResult, Problem};
-use crate::state::St;
-use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use crate::state::{AppState, St};
+use axum::body::{Bytes, HttpBody};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -107,7 +108,87 @@ pub fn router(st: St) -> Router {
     Router::new()
         .route("/health", get(|| async { Json(json!({"status": "ok"})) }))
         .nest("/v1", v1)
+        .layer(axum::middleware::from_fn_with_state(st.clone(), guard))
         .with_state(st)
+}
+
+/// Whether an HTTP authority (`host[:port]`) names the loopback interface.
+fn loopback_authority(a: &str) -> bool {
+    let host = if let Some(rest) = a.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        match a.rsplit_once(':') {
+            Some((h, port)) if port.chars().all(|c| c.is_ascii_digit()) => h,
+            _ => a,
+        }
+    };
+    let host = host.to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn is_json(ct: &str) -> bool {
+    let mime = ct
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    mime == "application/json" || (mime.starts_with("application/") && mime.ends_with("+json"))
+}
+
+/// Request guard. Personal mode treats every request without a token as the local Owner, so
+/// requests a browser makes on behalf of another site are refused: the Host must be a
+/// loopback name (DNS rebinding) and an Origin, when sent, a loopback origin (CSRF). In every
+/// mode a request body must be declared as JSON, so a cross-site "simple" request
+/// (text/plain or a form) is never parsed. Webhooks keep their provider's content types.
+async fn guard(State(st): State<St>, req: Request, next: Next) -> Response {
+    let h = req.headers();
+    if st.auth.personal {
+        if let Some(host) = h.get(header::HOST)
+            && !host.to_str().is_ok_and(loopback_authority)
+        {
+            return Problem::denied(
+                "personal mode only answers requests addressed to a loopback host",
+            )
+            .into_response();
+        }
+        if let Some(origin) = h.get(header::ORIGIN) {
+            let ok = origin
+                .to_str()
+                .ok()
+                .and_then(|o| o.split_once("://"))
+                .is_some_and(|(scheme, rest)| {
+                    (scheme == "http" || scheme == "https") && loopback_authority(rest)
+                });
+            if !ok {
+                return Problem::denied("cross-origin requests are refused in personal mode")
+                    .into_response();
+            }
+        }
+    }
+    let empty = req.body().size_hint().exact() == Some(0)
+        || h.get(header::CONTENT_LENGTH)
+            .is_some_and(|v| v.as_bytes() == b"0");
+    if req.method() == Method::POST
+        && !empty
+        && !req.uri().path().starts_with("/v1/webhooks/")
+        && !h
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(is_json)
+    {
+        return Problem::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "INVALID_INPUT",
+            "request bodies must be sent as application/json",
+        )
+        .into_response();
+    }
+    next.run(req).await
 }
 
 // ------------------------------------------------------------------ helpers
@@ -223,18 +304,35 @@ fn body<T: serde::de::DeserializeOwned>(b: &Bytes) -> ApiResult<T> {
     serde_json::from_slice(b).map_err(|e| Problem::invalid(format!("invalid request body: {e}")))
 }
 
+/// A reserved `Idempotency-Key`, released again when the creation it guards fails.
+struct IdemKey {
+    scope: String,
+    reference: String,
+}
+
+enum Idem {
+    /// Create the object (under the reserved key, if one was sent).
+    New(Option<IdemKey>),
+    /// The same request was already served: its object, as stored now.
+    Replay(Value),
+}
+
 /// Idempotent creation: `Idempotency-Key` scoped by principal + route; same body returns the
-/// same logical object, a different body under the same key is 409.
-async fn idempotent(
+/// same logical object, a different body under the same key is 409. The key is reserved for
+/// `new_ref` before the object is created and released with [`idem_release`] if creating it
+/// fails, so a failed request (429, validation, storage) can be retried with the same key.
+#[allow(clippy::too_many_arguments)]
+async fn idem_begin(
     st: &St,
     p: &Principal,
     h: &HeaderMap,
     route: &str,
     raw: &Bytes,
+    kind: &str,
     new_ref: &str,
-) -> ApiResult<Option<String>> {
+) -> ApiResult<Idem> {
     let Some(key) = h.get("idempotency-key").and_then(|v| v.to_str().ok()) else {
-        return Ok(None);
+        return Ok(Idem::New(None));
     };
     if key.is_empty() || key.len() > 200 {
         return Err(Problem::invalid(
@@ -243,16 +341,49 @@ async fn idempotent(
     }
     let scope = format!("{}|{route}|{key}", p.id);
     let hash = contractlens_core::digest::sha256(raw);
+    let reserved = |scope: String| {
+        Ok(Idem::New(Some(IdemKey {
+            scope,
+            reference: new_ref.to_string(),
+        })))
+    };
     match st
         .db
         .idempotency(&scope, &hash, new_ref)
         .await
         .map_err(Problem::internal)?
     {
-        Ok(r) => Ok(r),
+        Ok(None) => reserved(scope),
+        Ok(Some(r)) => match st.db.get(kind, &r).await.map_err(Problem::internal)? {
+            Some(v) => Ok(Idem::Replay(v)),
+            // A reservation whose object was never stored (the server stopped in between):
+            // take it over and create the object now.
+            None => {
+                if st
+                    .db
+                    .idempotency_replace(&scope, &r, new_ref)
+                    .await
+                    .map_err(Problem::internal)?
+                {
+                    reserved(scope)
+                } else {
+                    Err(Problem::conflict(
+                        "a request with this Idempotency-Key is in progress; retry",
+                    ))
+                }
+            }
+        },
         Err(()) => Err(Problem::conflict(
             "Idempotency-Key reused with a different request body",
         )),
+    }
+}
+
+async fn idem_release(st: &St, key: Option<IdemKey>) {
+    if let Some(k) = key
+        && let Err(e) = st.db.idempotency_release(&k.scope, &k.reference).await
+    {
+        eprintln!("idempotency release {}: {e}", k.scope);
     }
 }
 
@@ -277,6 +408,7 @@ async fn capabilities(State(st): State<St>, h: HeaderMap) -> ApiResult<Json<Valu
         },
         "compileTargets": ["wasm", "python", "typescript"],
         "defaultProfile": contractlens_verify::Profile::default(),
+        "profileCeiling": PROFILE_CEILING,
         "limits": {"maxBodyBytes": st.cfg.max_body_bytes, "maxQueuedJobsPerProject": st.cfg.max_queued_jobs_per_project, "schema": Limits::for_schema_documents(), "mapping": Limits::for_mappings()},
         "modelProvider": if st.cfg.ai_worker_url.is_some() { "configured (per-project consent required)" } else { "off" },
     })))
@@ -340,12 +472,20 @@ async fn create_project(State(st): State<St>, h: HeaderMap, raw: Bytes) -> ApiRe
         return Err(Problem::invalid("name must be 1..100 characters"));
     }
     let id = new_id("prj");
-    if let Some(r) = idempotent(&st, &p, &h, "projects", &raw, &id).await? {
-        return Ok(Json(load(&st, "project", &r).await?).into_response());
-    }
+    let key = match idem_begin(&st, &p, &h, "projects", &raw, "project", &id).await? {
+        Idem::Replay(proj) => {
+            // The replay returns the project as it is now: only to a current member.
+            require(&proj, &p, Perm::Read)?;
+            return Ok(created(proj));
+        }
+        Idem::New(k) => k,
+    };
     let doc = json!({"id": id, "projectId": id, "name": b.name, "createdAt": now_ms(), "createdBy": p.id, "members": {p.id.clone(): "Owner"},
                      "aiConsent": b.ai_consent, "allowSelfApproval": b.allow_self_approval});
-    save(&st, "project", &doc).await?;
+    if let Err(e) = save(&st, "project", &doc).await {
+        idem_release(&st, key).await;
+        return Err(e);
+    }
     st.audit(&id, &p, "project.create", &id, json!({})).await?;
     Ok(created(doc))
 }
@@ -391,13 +531,24 @@ async fn set_member(
 ) -> ApiResult<Json<Value>> {
     let p = who(&st, &h)?;
     let mut proj = project_with(&st, &p, &id, Perm::Manage).await?;
+    let caller = require(&proj, &p, Perm::Manage)?;
     let m: Member = body(&raw)?;
-    match &m.role {
-        Some(r) if crate::auth::Role::parse(r).is_some() => {
-            proj["members"][&m.principal] = json!(r)
+    let new = match &m.role {
+        Some(r) => {
+            Some(Role::parse(r).ok_or_else(|| Problem::invalid(format!("unknown role '{r}'")))?)
         }
-        Some(r) => return Err(Problem::invalid(format!("unknown role '{r}'"))),
-        None => {
+        None => None,
+    };
+    let current = proj["members"][&m.principal].as_str().and_then(Role::parse);
+    let manager = |r: Option<Role>| matches!(r, Some(Role::Owner | Role::Admin));
+    if (manager(current) || manager(new)) && caller != Role::Owner {
+        return Err(Problem::denied(
+            "only an Owner may grant, change or revoke the Owner and Admin roles",
+        ));
+    }
+    match (&m.role, new) {
+        (Some(r), Some(_)) => proj["members"][&m.principal] = json!(r),
+        _ => {
             if m.principal == p.id {
                 return Err(Problem::invalid("you cannot remove yourself"));
             }
@@ -405,6 +556,15 @@ async fn set_member(
                 .as_object_mut()
                 .map(|o| o.remove(&m.principal));
         }
+    }
+    let owners = proj["members"]
+        .as_object()
+        .map(|o| o.values().filter(|r| *r == "Owner").count())
+        .unwrap_or(0);
+    if owners == 0 {
+        return Err(Problem::conflict(
+            "a project keeps at least one Owner; make someone else Owner first",
+        ));
     }
     save(&st, "project", &proj).await?;
     st.audit(
@@ -959,13 +1119,14 @@ async fn suggest_mapping(
         }
         // Only names, types and annotations leave the service: never sample values.
         let req = json!({"source": {"ref": b.source, "type": src}, "target": {"ref": b.target, "type": tgt}});
-        let r = st
+        let mut call = st
             .http
             .post(format!("{}/v1/suggest", url.trim_end_matches('/')))
-            .json(&req)
-            .send()
-            .await
-            .map_err(Problem::internal)?;
+            .json(&req);
+        if let Some(tok) = &st.ai_worker_token {
+            call = call.bearer_auth(tok);
+        }
+        let r = call.send().await.map_err(Problem::internal)?;
         if !r.status().is_success() {
             return Err(Problem::new(
                 StatusCode::BAD_GATEWAY,
@@ -1188,6 +1349,7 @@ struct VerifyReq {
     samples: Option<usize>,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn enqueue(
     st: &St,
     p: &Principal,
@@ -1199,9 +1361,28 @@ async fn enqueue(
     input: Value,
 ) -> ApiResult<Response> {
     let id = new_id("job");
-    if let Some(r) = idempotent(st, p, h, route, raw, &id).await? {
-        return Ok(Json(load(st, "job", &r).await?).into_response());
+    let key = match idem_begin(st, p, h, route, raw, "job", &id).await? {
+        Idem::Replay(j) => return Ok((StatusCode::ACCEPTED, Json(j)).into_response()),
+        Idem::New(k) => k,
+    };
+    match create_job(st, p, &id, pid, kind, input).await {
+        Ok(doc) => Ok((StatusCode::ACCEPTED, Json(doc)).into_response()),
+        Err(e) => {
+            idem_release(st, key).await;
+            Err(e)
+        }
     }
+}
+
+/// Queue a job, enforcing the per-project queue limit.
+async fn create_job(
+    st: &St,
+    p: &Principal,
+    id: &str,
+    pid: &str,
+    kind: &str,
+    input: Value,
+) -> ApiResult<Value> {
     let active = st
         .db
         .list("job", Some(pid), None, 100_000)
@@ -1219,10 +1400,51 @@ async fn enqueue(
                      "attempts": 0, "cancelRequested": false, "result": null, "error": null});
     save(st, "job", &doc).await?;
     st.db
-        .append_event(&id, json!({"type": "queued", "at": now_ms()}))
+        .append_event(id, json!({"type": "queued", "at": now_ms()}))
         .await
         .map_err(Problem::internal)?;
-    Ok((StatusCode::ACCEPTED, Json(doc)).into_response())
+    Ok(doc)
+}
+
+/// Server ceilings for client-chosen proof profiles (CL-NFR-03): a client may spend less
+/// effort than the default, never unbounded effort.
+pub const PROFILE_CEILING: contractlens_verify::Profile = contractlens_verify::Profile {
+    max_vector_items: 64,
+    timeout_ms: 10 * 60 * 1000,
+    memory_mb: 8 * 1024,
+    max_obligations: 1_000,
+    total_budget_ms: 2 * 60 * 60 * 1000,
+};
+
+fn bounded_profile(
+    p: Option<contractlens_verify::Profile>,
+) -> ApiResult<contractlens_verify::Profile> {
+    let p = p.unwrap_or_default();
+    let c = &PROFILE_CEILING;
+    for (name, v, max) in [
+        (
+            "maxVectorItems",
+            u64::from(p.max_vector_items),
+            u64::from(c.max_vector_items),
+        ),
+        ("timeoutMs", p.timeout_ms, c.timeout_ms),
+        ("memoryMb", p.memory_mb, c.memory_mb),
+        (
+            "maxObligations",
+            p.max_obligations as u64,
+            c.max_obligations as u64,
+        ),
+        ("totalBudgetMs", p.total_budget_ms, c.total_budget_ms),
+    ] {
+        if v > max {
+            return Err(Problem::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "RESOURCE_LIMIT",
+                format!("profile.{name} must be at most {max} on this server"),
+            ));
+        }
+    }
+    Ok(p)
 }
 
 async fn create_verification_job(
@@ -1239,7 +1461,7 @@ async fn create_verification_job(
     } else {
         body(&raw)?
     };
-    let input = json!({"versionIds": [id], "profile": b.profile.unwrap_or_default(), "samples": b.samples.unwrap_or(2000).min(20_000)});
+    let input = json!({"versionIds": [id], "profile": bounded_profile(b.profile)?, "samples": b.samples.unwrap_or(2000).min(20_000)});
     enqueue(
         &st,
         &p,
@@ -1266,18 +1488,82 @@ fn all_targets() -> Vec<String> {
     vec!["wasm".into(), "python".into(), "typescript".into()]
 }
 
+/// Why a verification result no longer stands for its inputs: invalidated by a drift check,
+/// or proved by a different verifier semantics, compiler or solver than this server runs.
+pub(crate) fn staleness(st: &AppState, job: &Value) -> Option<String> {
+    if job.get("staleAt").is_some_and(|x| !x.is_null()) {
+        return Some(
+            job["staleReason"]
+                .as_str()
+                .unwrap_or("invalidated")
+                .to_string(),
+        );
+    }
+    let r = &job["result"]["report"];
+    if r["semantics"] != contractlens_core::SEMANTICS_VERSION {
+        return Some(format!(
+            "proved under semantics {} but this server implements {}",
+            r["semantics"],
+            contractlens_core::SEMANTICS_VERSION
+        ));
+    }
+    if r["compiler"] != contractlens_core::COMPILER_VERSION {
+        return Some(format!(
+            "proved by compiler {} but this server runs {}",
+            r["compiler"],
+            contractlens_core::COMPILER_VERSION
+        ));
+    }
+    if let Some(s) = &st.solver
+        && r["solver"].is_object()
+        && (r["solver"]["name"] != json!(s.info.name)
+            || r["solver"]["version"] != json!(s.info.version))
+    {
+        return Some(format!(
+            "proved with solver {} {} but this server uses {} {}",
+            r["solver"]["name"], r["solver"]["version"], s.info.name, s.info.version
+        ));
+    }
+    None
+}
+
+/// Whether a verification job may gate compilation and bundle export: it succeeded with
+/// verdict `verified`, is not stale, and was proved over at least the default vector bound
+/// (a smaller `maxVectorItems` narrows the proved domain; the other bounds can only turn
+/// results into UNKNOWN, never into PROVED).
+pub(crate) fn proof_gate(st: &AppState, job: &Value) -> Result<(), String> {
+    if job["kind"] != "verification" || job["state"] != "succeeded" {
+        return Err("the verification job has not succeeded".into());
+    }
+    if job["result"]["verdict"] != "verified" {
+        return Err(format!("its verdict is {}", job["result"]["verdict"]));
+    }
+    if let Some(why) = staleness(st, job) {
+        return Err(format!("the result is stale: {why}"));
+    }
+    let used = job["result"]["report"]["profile"]["maxVectorItems"]
+        .as_u64()
+        .or_else(|| job["input"]["profile"]["maxVectorItems"].as_u64())
+        .unwrap_or(0);
+    let default = u64::from(contractlens_verify::Profile::default().max_vector_items);
+    if used < default {
+        return Err(format!(
+            "it was proved with maxVectorItems {used}, below the default {default}"
+        ));
+    }
+    Ok(())
+}
+
 async fn verified_job_for(st: &St, pid: &str, vid: &str) -> ApiResult<Option<Value>> {
     let jobs = st
         .db
         .list("job", Some(pid), None, 100_000)
         .await
         .map_err(Problem::internal)?;
-    Ok(jobs.into_iter().rev().find(|j| {
-        j["kind"] == "verification"
-            && j["input"]["versionIds"] == json!([vid])
-            && j["state"] == "succeeded"
-            && j["result"]["verdict"] == "verified"
-    }))
+    Ok(jobs
+        .into_iter()
+        .rev()
+        .find(|j| j["input"]["versionIds"] == json!([vid]) && proof_gate(st, j).is_ok()))
 }
 
 async fn create_compile_job(
@@ -1304,7 +1590,7 @@ async fn create_compile_job(
     if verified.is_none() {
         if !b.allow_unverified {
             return Err(Problem::approval(
-                "compile requires a succeeded verification job with verdict `verified` (or allowUnverified by an approver)",
+                "compile requires a current succeeded verification job with verdict `verified` over the default profile (or allowUnverified by an approver)",
             ));
         }
         require(&proj, &p, Perm::Approve)?;
@@ -1357,15 +1643,20 @@ async fn job_events(
         .and_then(|v| v.parse().ok())
         .or(q.after)
         .unwrap_or(0u64);
-    let stream =
-        futures_util::stream::unfold((st, id, start, false), |(st, id, after, done)| async move {
+    const TERMINAL: [&str; 3] = ["succeeded", "failed", "cancelled"];
+    let is_terminal = |e: &Value| TERMINAL.contains(&e["type"].as_str().unwrap_or(""));
+    let stream = futures_util::stream::unfold(
+        (st, id, start, false, false),
+        move |(st, id, after, done, mut seen)| async move {
             if done {
                 return None;
             }
             let mut waited = 0u64;
+            let mut grace = 0u64;
             loop {
                 let evs = st.db.events(&id, after).await.unwrap_or_default();
                 if !evs.is_empty() {
+                    let seen = seen || evs.iter().any(is_terminal);
                     let last = evs.last().and_then(|e| e["seq"].as_u64()).unwrap_or(after);
                     let batch: Vec<Result<Event, std::convert::Infallible>> = evs
                         .iter()
@@ -1376,25 +1667,44 @@ async fn job_events(
                                 .data(e.to_string()))
                         })
                         .collect();
-                    return Some((futures_util::stream::iter(batch), (st, id, last, false)));
+                    return Some((
+                        futures_util::stream::iter(batch),
+                        (st, id, last, false, seen),
+                    ));
                 }
                 let job = st.db.get("job", &id).await.ok().flatten();
-                let terminal = job.as_ref().is_some_and(|j| {
-                    ["succeeded", "failed", "cancelled"]
-                        .contains(&j["state"].as_str().unwrap_or(""))
-                });
-                if terminal || waited > 600_000 {
+                let terminal = job
+                    .as_ref()
+                    .is_some_and(|j| TERMINAL.contains(&j["state"].as_str().unwrap_or("")));
+                // The worker appends the terminal event right after it stores the terminal
+                // state: end the stream only once that event was delivered (here or in an
+                // earlier connection), or after a grace period for jobs that have none.
+                if terminal && !seen {
+                    seen = st
+                        .db
+                        .events(&id, 0)
+                        .await
+                        .unwrap_or_default()
+                        .iter()
+                        .take(after as usize)
+                        .any(is_terminal);
+                }
+                if (terminal && (seen || grace >= 3_000)) || waited > 600_000 {
                     return Some((
                         futures_util::stream::iter(vec![Ok(Event::default()
                             .event("end")
                             .data("{}"))]),
-                        (st, id, after, true),
+                        (st, id, after, true, seen),
                     ));
+                }
+                if terminal {
+                    grace += 300;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 waited += 300;
             }
-        });
+        },
+    );
     use futures_util::StreamExt;
     Ok(Sse::new(stream.flatten())
         .keep_alive(KeepAlive::default())
@@ -1446,35 +1756,63 @@ async fn cancel_job(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let p = who(&st, &h)?;
-    let (mut j, _) = scoped(&st, &p, "job", &id, Perm::Operate).await?;
-    match j["state"].as_str().unwrap_or("") {
-        "queued" => {
-            j["state"] = json!("cancelled");
-            j["finishedAt"] = now_ms().into();
-        }
-        "running" => j["cancelRequested"] = json!(true),
-        _ => return Ok(Json(j)), // idempotent on terminal jobs
-    }
-    save(&st, "job", &j).await?;
-    if let Some(flag) = st.cancels.lock().await.get(&id) {
-        flag.store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-    st.db
-        .append_event(
-            &id,
-            json!({"type": "cancel_requested", "at": now_ms(), "by": p.id}),
-        )
+    let (_, proj) = scoped(&st, &p, "job", &id, Perm::Operate).await?;
+    // Atomic against the worker: a job that finished meanwhile stays finished.
+    let updated = st
+        .db
+        .update("job", &id, |j| match j["state"].as_str().unwrap_or("") {
+            "queued" => {
+                j["state"] = json!("cancelled");
+                j["finishedAt"] = now_ms().into();
+                true
+            }
+            "running" if j["cancelRequested"] != json!(true) => {
+                j["cancelRequested"] = json!(true);
+                true
+            }
+            _ => false, // idempotent on terminal and already cancelled jobs
+        })
         .await
         .map_err(Problem::internal)?;
-    st.audit(
-        j["projectId"].as_str().unwrap_or(""),
-        &p,
-        "job.cancel",
-        &id,
-        json!({}),
-    )
-    .await?;
-    Ok(Json(j))
+    let j = match updated {
+        Some(j) => {
+            if let Some(flag) = st.cancels.lock().await.get(&id) {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            st.db
+                .append_event(
+                    &id,
+                    json!({"type": "cancel_requested", "at": now_ms(), "by": p.id}),
+                )
+                .await
+                .map_err(Problem::internal)?;
+            if j["state"] == "cancelled" {
+                st.db
+                    .append_event(&id, json!({"type": "cancelled", "at": now_ms()}))
+                    .await
+                    .map_err(Problem::internal)?;
+            }
+            st.audit(
+                j["projectId"].as_str().unwrap_or(""),
+                &p,
+                "job.cancel",
+                &id,
+                json!({}),
+            )
+            .await?;
+            j
+        }
+        None => load(&st, "job", &id).await?,
+    };
+    if require(&proj, &p, Perm::Read).is_ok() {
+        return Ok(Json(j));
+    }
+    // Operators run jobs without reading project data: state only, never input or results.
+    Ok(Json(json!({
+        "id": j["id"], "projectId": j["projectId"], "kind": j["kind"], "state": j["state"],
+        "cancelRequested": j["cancelRequested"], "attempts": j["attempts"],
+        "createdAt": j["createdAt"], "startedAt": j["startedAt"], "finishedAt": j["finishedAt"],
+    })))
 }
 
 async fn compile_diagnostics(
@@ -1594,6 +1932,7 @@ async fn create_composition(
         if v["projectId"] != json!(pid) {
             return Err(Problem::not_found());
         }
+        not_revoked(&v)?;
         if let Some(pv) = &prev
             && pv["targetSchemaRevisionId"] != v["sourceSchemaRevisionId"]
         {
@@ -1605,28 +1944,36 @@ async fn create_composition(
         prev = Some(v);
     }
     let id = new_id("cmp");
-    let input = json!({"versionIds": b.stages, "profile": contractlens_verify::Profile::default(), "samples": 2000, "compositionId": id});
-    let job = enqueue(
+    // The key guards the composition itself; a replay returns it with its job.
+    let key = match idem_begin(
         &st,
         &p,
         &h,
-        &raw,
         &format!("compose:{pid}"),
-        &pid,
-        "verification",
-        input,
+        &raw,
+        "composition",
+        &id,
     )
-    .await?;
-    let (_, bytes) = (
-        job.status(),
-        axum::body::to_bytes(job.into_body(), usize::MAX)
-            .await
-            .map_err(Problem::internal)?,
-    );
-    let jobv: Value = serde_json::from_slice(&bytes).map_err(Problem::internal)?;
-    let doc = json!({"id": id, "projectId": pid, "name": b.name, "stages": b.stages, "warnings": warnings, "verificationJobId": jobv["id"], "createdAt": now_ms(), "createdBy": p.id});
-    save(&st, "composition", &doc).await?;
-    Ok(created(json!({"composition": doc, "job": jobv})))
+    .await?
+    {
+        Idem::Replay(c) => {
+            let job = load(&st, "job", c["verificationJobId"].as_str().unwrap_or("")).await?;
+            return Ok(created(json!({"composition": c, "job": job})));
+        }
+        Idem::New(k) => k,
+    };
+    let made = async {
+        let input = json!({"versionIds": b.stages, "profile": contractlens_verify::Profile::default(), "samples": 2000, "compositionId": id});
+        let jobv = create_job(&st, &p, &new_id("job"), &pid, "verification", input).await?;
+        let doc = json!({"id": id, "projectId": pid, "name": b.name, "stages": b.stages, "warnings": warnings, "verificationJobId": jobv["id"], "createdAt": now_ms(), "createdBy": p.id});
+        save(&st, "composition", &doc).await?;
+        Ok(created(json!({"composition": doc, "job": jobv})))
+    }
+    .await;
+    if made.is_err() {
+        idem_release(&st, key).await;
+    }
+    made
 }
 
 async fn list_compositions(
@@ -1695,6 +2042,12 @@ async fn create_drift_check(
     let old: SchemaIr = serde_json::from_value(a["ir"].clone()).map_err(Problem::internal)?;
     let new: SchemaIr = serde_json::from_value(c["ir"].clone()).map_err(Problem::internal)?;
     let overall = contractlens_engine::drift_check(&old, &new, None);
+    let id = new_id("drf");
+    let jobs = st
+        .db
+        .list("job", Some(&pid), None, 100_000)
+        .await
+        .map_err(Problem::internal)?;
     let mut affected = vec![];
     for v in st
         .db
@@ -1710,11 +2063,46 @@ async fn create_drift_check(
         let ir = version_ir(&v)?;
         let r = contractlens_engine::drift_check(&old, &new, Some(&ir));
         if !r.affected.is_empty() {
+            let status = if r.exit == contractlens_engine::exit::VIOLATION {
+                "breaking"
+            } else {
+                "reverify"
+            };
+            // Invalidate the linked results (CL-NFR-17): the compile and bundle gates refuse
+            // stale verification jobs until the version is verified again.
+            let reason = format!(
+                "drift check {id}: schema revision {} -> {} is {status} for this mapping version",
+                b.from_revision_id, b.to_revision_id
+            );
+            let mut stale = vec![];
+            for j in jobs.iter().filter(|j| {
+                j["input"]["versionId"] == v["id"]
+                    || j["input"]["versionIds"]
+                        .as_array()
+                        .is_some_and(|a| a.contains(&v["id"]))
+            }) {
+                let jid = j["id"].as_str().unwrap_or("");
+                let marked = st
+                    .db
+                    .update("job", jid, |j| {
+                        if j.get("staleAt").is_some_and(|x| !x.is_null()) {
+                            return false;
+                        }
+                        j["staleAt"] = now_ms().into();
+                        j["staleReason"] = json!(reason);
+                        j["staleDriftCheckId"] = json!(id);
+                        true
+                    })
+                    .await
+                    .map_err(Problem::internal)?;
+                if marked.is_some() {
+                    stale.push(json!(jid));
+                }
+            }
             affected.push(json!({"mappingVersionId": v["id"], "mapping": v["mappingName"], "changes": r.affected,
-                                 "status": if r.exit == contractlens_engine::exit::VIOLATION { "breaking" } else { "reverify" }, "staleProof": true}));
+                                 "status": status, "staleProof": true, "staleJobs": stale}));
         }
     }
-    let id = new_id("drf");
     let doc = json!({"id": id, "projectId": pid, "fromRevisionId": b.from_revision_id, "toRevisionId": b.to_revision_id, "diff": overall.diff,
                      "affectedMappingVersions": affected, "createdAt": now_ms(), "createdBy": p.id});
     save(&st, "drift_check", &doc).await?;
@@ -1775,11 +2163,18 @@ async fn create_bundle(
             Problem::approval("no verified verification job for this mapping version")
         })?,
     };
-    if job["result"]["verdict"] != "verified" {
+    // A stale result is never exported, not even by an approver: it no longer describes the
+    // contract. Verify the mapping version again.
+    if let Some(why) = staleness(&st, &job) {
+        return Err(Problem::approval(format!(
+            "the verification result is stale ({why}); verify the mapping version again"
+        )));
+    }
+    if let Err(why) = proof_gate(&st, &job) {
         if !b.allow_unverified {
-            return Err(Problem::approval(
-                "bundle export requires verdict `verified` (or allowUnverified by an approver)",
-            ));
+            return Err(Problem::approval(format!(
+                "bundle export requires a verification with verdict `verified` over the default profile (or allowUnverified by an approver): {why}"
+            )));
         }
         require(&proj, &p, Perm::Approve)?;
     }
@@ -1941,7 +2336,9 @@ async fn bundle_verify(
 /// Signed webhook receiver (read-only: records the event, never writes elsewhere).
 /// `X-ContractLens-Signature: sha256=<hex HMAC of "<timestamp>.<body>">`,
 /// `X-ContractLens-Timestamp` within 5 minutes and a unique `X-ContractLens-Delivery`;
-/// GitHub-style `X-Hub-Signature-256` + `X-GitHub-Delivery` are accepted too.
+/// GitHub-style `X-Hub-Signature-256` + `X-GitHub-Delivery` are accepted too. Each signed
+/// message is accepted once whatever its delivery id; GitHub-style signatures carry no
+/// timestamp, so their replay protection rests on that record alone.
 async fn webhook(
     State(st): State<St>,
     h: HeaderMap,
@@ -1982,6 +2379,17 @@ async fn webhook(
     mac.verify_slice(&want)
         .map_err(|_| Problem::denied("invalid signature"))?;
     let delivery = delivery.ok_or_else(|| Problem::denied("missing delivery id"))?;
+    // The delivery id is chosen by the sender and not signed, so a captured request could be
+    // replayed under a fresh id (or another provider path). The signature is bound to the
+    // body (and, natively, the timestamp): each signed message is accepted once.
+    if !st
+        .db
+        .record_delivery(&format!("sig:{}", hex::encode(&want)))
+        .await
+        .map_err(Problem::internal)?
+    {
+        return Err(Problem::conflict("duplicate delivery (replay)"));
+    }
     if !st
         .db
         .record_delivery(&format!("{provider}:{delivery}"))
