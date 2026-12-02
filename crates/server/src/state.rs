@@ -34,6 +34,9 @@ pub struct Config {
     /// AI worker base URL (provider off unless set and the project consents).
     #[serde(default)]
     pub ai_worker_url: Option<String>,
+    /// File holding the AI worker's shared bearer token (its `CONTRACTLENS_AI_TOKEN_FILE`).
+    #[serde(default)]
+    pub ai_worker_token_file: Option<String>,
     /// Shared secret for signed webhooks (read from a secret file, not inline).
     #[serde(default)]
     pub webhook_secret_file: Option<String>,
@@ -81,6 +84,8 @@ pub struct AppState {
     pub cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub signing_key: Option<contractlens_compile::bundle::SigningKey>,
     pub webhook_secret: Option<Vec<u8>>,
+    /// Bearer token sent to the AI worker (None: no Authorization header).
+    pub ai_worker_token: Option<String>,
     pub worker_id: String,
     pub solver: Option<contractlens_verify::Solver>,
     pub http: reqwest::Client,
@@ -127,6 +132,16 @@ impl AppState {
             ),
             None => None,
         };
+        let ai_worker_token = match &cfg.ai_worker_token_file {
+            Some(f) => Some(
+                std::fs::read_to_string(f)
+                    .map_err(|e| format!("{f}: {e}"))?
+                    .trim()
+                    .to_string(),
+            )
+            .filter(|t| !t.is_empty()),
+            None => None,
+        };
         let cas = data.join("cas");
         std::fs::create_dir_all(&cas).map_err(|e| e.to_string())?;
         Ok(AppState {
@@ -136,6 +151,7 @@ impl AppState {
             cancels: Mutex::new(HashMap::new()),
             signing_key,
             webhook_secret,
+            ai_worker_token,
             worker_id: new_id("wrk"),
             solver: contractlens_engine::solver(),
             http: reqwest::Client::builder()

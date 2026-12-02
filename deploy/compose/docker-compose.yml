@@ -1,5 +1,7 @@
 # Team profile on one host: PostgreSQL, API, networkless solver worker, web UI.
 # Optional profiles: `ai` (suggestion worker, provider off unless configured), `mcp` (HTTP MCP bridge).
+# With the `ai` profile set CONTRACTLENS_AI_WORKER_URL=http://ai-worker:8090 and a random
+# CONTRACTLENS_AI_TOKEN in .env: the API then authenticates to the AI worker with that token.
 # First run: ./deploy/compose/init.sh  (creates .env with a random API token)
 name: contractlens
 services:
@@ -17,11 +19,14 @@ services:
   api:
     build: {context: ../.., dockerfile: deploy/docker/server.Dockerfile}
     image: contractlens/server:local
-    environment: &server-env
-      CONTRACTLENS_MODE: team
-      CONTRACTLENS_DATABASE_URL: postgres://contractlens:${PG_PASSWORD}@postgres/contractlens
-      CONTRACTLENS_TOKENS: ${CONTRACTLENS_TOKENS}
-      CONTRACTLENS_AI_WORKER_URL: ${CONTRACTLENS_AI_WORKER_URL:-}
+    environment:
+      <<: &server-env
+        CONTRACTLENS_MODE: team
+        CONTRACTLENS_DATABASE_URL: postgres://contractlens:${PG_PASSWORD}@postgres/contractlens
+        CONTRACTLENS_TOKENS: ${CONTRACTLENS_TOKENS}
+        CONTRACTLENS_AI_WORKER_URL: ${CONTRACTLENS_AI_WORKER_URL:-}
+      CONTRACTLENS_AI_TOKEN_FILE: /run/secrets/ai_token
+    configs: [{source: ai_token, target: /run/secrets/ai_token, mode: 0444}]
     command: ["--role", "api"]
     volumes: [data:/var/lib/contractlens]
     ports: ["127.0.0.1:8080:8080"]
@@ -62,7 +67,10 @@ services:
     build: {context: ../.., dockerfile: deploy/docker/python.Dockerfile, args: {PKG: services/ai-worker}}
     image: contractlens/ai-worker:local
     command: ["contractlens-ai-worker", "--host", "0.0.0.0"]
-    environment: {CONTRACTLENS_AI_PROVIDER: "${CONTRACTLENS_AI_PROVIDER:-}"}
+    environment:
+      CONTRACTLENS_AI_PROVIDER: "${CONTRACTLENS_AI_PROVIDER:-}"
+      CONTRACTLENS_AI_TOKEN_FILE: /run/secrets/ai_token
+    configs: [{source: ai_token, target: /run/secrets/ai_token, mode: 0444}]
     networks: [backend]
 
   mcp:
@@ -79,3 +87,7 @@ networks:
   frontend: {}
 secrets:
   pg_password: {file: ./.pg_password}
+configs:
+  # Shared API <-> AI worker token (empty: the worker accepts unauthenticated calls). The
+  # trailing newline keeps the file a file when the token is unset; both sides trim it.
+  ai_token: {content: "${CONTRACTLENS_AI_TOKEN:-}\n"}

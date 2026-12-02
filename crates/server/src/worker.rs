@@ -1,6 +1,8 @@
 //! Durable job worker: claims jobs with a lease, runs verification or compilation in a
 //! blocking task, streams per-obligation progress events and honours cancellation.
-//! Jobs whose lease expires (worker crash) are reclaimed by any worker.
+//! Jobs whose lease expires (worker crash) are reclaimed by any worker. Every write a worker
+//! makes to a job is fenced by its lease: once another worker holds the job, the old one
+//! stops and its results are dropped.
 use crate::db::now_ms;
 use crate::state::St;
 use contractlens_core::ir::TransformIr;
@@ -36,18 +38,45 @@ async fn event(st: &St, id: &str, v: Value) {
     }
 }
 
-async fn finish(st: &St, id: &str, state: &str, result: Value, error: Value) {
-    let Ok(Some(mut j)) = st.db.get("job", id).await else {
-        return;
-    };
-    j["state"] = json!(state);
-    j["result"] = result;
-    j["error"] = error.clone();
-    j["finishedAt"] = now_ms().into();
-    j["lease"] = Value::Null;
-    let pid = j["projectId"].as_str().unwrap_or("").to_string();
-    if let Err(e) = st.db.put("job", id, &pid, &j).await {
-        eprintln!("job {id}: {e}");
+fn owned_by(j: &Value, owner: &str) -> bool {
+    j["state"] == "running" && j["lease"]["owner"] == owner
+}
+
+/// Write the terminal state of a job this worker still holds the lease of, then append the
+/// terminal event. Returns false (and writes nothing) when the lease was lost.
+pub async fn finish(
+    st: &St,
+    id: &str,
+    owner: &str,
+    state: &str,
+    result: Value,
+    error: Value,
+) -> bool {
+    let err = error.clone();
+    let written = st
+        .db
+        .update("job", id, |j| {
+            if !owned_by(j, owner) {
+                return false;
+            }
+            j["state"] = json!(state);
+            j["result"] = result;
+            j["error"] = err;
+            j["finishedAt"] = now_ms().into();
+            j["lease"] = Value::Null;
+            true
+        })
+        .await;
+    match written {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            eprintln!("job {id}: lease lost; result of {owner} dropped");
+            return false;
+        }
+        Err(e) => {
+            eprintln!("job {id}: {e}");
+            return false;
+        }
     }
     event(
         st,
@@ -55,19 +84,37 @@ async fn finish(st: &St, id: &str, state: &str, result: Value, error: Value) {
         json!({"type": state, "at": now_ms(), "error": error}),
     )
     .await;
+    true
 }
 
-async fn load_irs(st: &St, ids: &[Value]) -> Result<Vec<(TransformIr, Value)>, String> {
+fn failure(code: &str, message: impl std::fmt::Display) -> Value {
+    json!({"code": code, "message": message.to_string()})
+}
+
+/// Load the mapping versions of a job, re-checking at run time that their approval still
+/// stands (a revocation after enqueueing stops the job) and that the stored IR is intact.
+async fn load_irs(st: &St, ids: &[Value]) -> Result<Vec<(TransformIr, Value)>, Value> {
     let mut out = vec![];
     for id in ids {
         let v = st
             .db
             .get("mapping_version", id.as_str().unwrap_or(""))
-            .await?
-            .ok_or("mapping version disappeared")?;
-        let ir: TransformIr = serde_json::from_value(v["ir"].clone()).map_err(|e| e.to_string())?;
+            .await
+            .map_err(|e| failure("INTERNAL_ERROR", e))?
+            .ok_or_else(|| failure("INTERNAL_ERROR", "mapping version disappeared"))?;
+        if v.get("revokedAt").is_some_and(|x| !x.is_null()) {
+            return Err(failure(
+                "APPROVAL_REQUIRED",
+                format!("the approval of mapping version {} was revoked", v["id"]),
+            ));
+        }
+        let ir: TransformIr =
+            serde_json::from_value(v["ir"].clone()).map_err(|e| failure("INTERNAL_ERROR", e))?;
         if json!(ir.digest()) != v["irDigest"] {
-            return Err("stored IR does not match its digest".into());
+            return Err(failure(
+                "INTERNAL_ERROR",
+                "stored IR does not match its digest",
+            ));
         }
         out.push((ir, v));
     }
@@ -76,10 +123,12 @@ async fn load_irs(st: &St, ids: &[Value]) -> Result<Vec<(TransformIr, Value)>, S
 
 async fn run(st: &St, job: Value) {
     let id = job["id"].as_str().unwrap_or("").to_string();
+    let owner = job["lease"]["owner"].as_str().unwrap_or("").to_string();
     if job["attempts"].as_u64().unwrap_or(0) > MAX_ATTEMPTS {
         finish(
             st,
             &id,
+            &owner,
             "failed",
             Value::Null,
             json!({"code": "INTERNAL_ERROR", "message": "job exceeded its retry budget"}),
@@ -88,7 +137,7 @@ async fn run(st: &St, job: Value) {
         return;
     }
     if job["cancelRequested"] == json!(true) {
-        finish(st, &id, "cancelled", Value::Null, Value::Null).await;
+        finish(st, &id, &owner, "cancelled", Value::Null, Value::Null).await;
         return;
     }
     let cancel = Arc::new(AtomicBool::new(false));
@@ -100,18 +149,30 @@ async fn run(st: &St, job: Value) {
     )
     .await;
 
-    // Lease heartbeat and cancellation watcher.
+    // Lease heartbeat and cancellation watcher. It only extends this worker's own lease
+    // (never rewrites the rest of the job, so a concurrent cancel is kept); when the lease
+    // is gone the run is stopped and its result dropped.
+    let lost = Arc::new(AtomicBool::new(false));
     let hb = {
         let st = st.clone();
         let id = id.clone();
+        let owner = owner.clone();
         let cancel = cancel.clone();
+        let lost = lost.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                let Ok(Some(mut j)) = st.db.get("job", &id).await else {
-                    return;
+                let j = match st.db.get("job", &id).await {
+                    Ok(Some(j)) => j,
+                    Ok(None) => return,
+                    Err(e) => {
+                        eprintln!("job {id}: heartbeat: {e}");
+                        continue;
+                    }
                 };
-                if j["state"] != "running" {
+                if !owned_by(&j, &owner) {
+                    lost.store(true, Ordering::SeqCst);
+                    cancel.store(true, Ordering::SeqCst);
                     return;
                 }
                 if j["cancelRequested"] == json!(true) {
@@ -119,9 +180,25 @@ async fn run(st: &St, job: Value) {
                 }
                 let exp = j["lease"]["expiresAt"].as_u64().unwrap_or(0);
                 if exp < now_ms() + LEASE_MS / 2 {
-                    j["lease"]["expiresAt"] = (now_ms() + LEASE_MS).into();
-                    let pid = j["projectId"].as_str().unwrap_or("").to_string();
-                    let _ = st.db.put("job", &id, &pid, &j).await;
+                    let renewed = st
+                        .db
+                        .update("job", &id, |j| {
+                            if !owned_by(j, &owner) {
+                                return false;
+                            }
+                            j["lease"]["expiresAt"] = (now_ms() + LEASE_MS).into();
+                            true
+                        })
+                        .await;
+                    match renewed {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            lost.store(true, Ordering::SeqCst);
+                            cancel.store(true, Ordering::SeqCst);
+                            return;
+                        }
+                        Err(e) => eprintln!("job {id}: lease renewal: {e}"),
+                    }
                 }
             }
         })
@@ -134,12 +211,16 @@ async fn run(st: &St, job: Value) {
     };
     hb.abort();
     st.cancels.lock().await.remove(&id);
+    if lost.load(Ordering::SeqCst) {
+        eprintln!("job {id}: lease lost; result of {owner} dropped");
+        return;
+    }
     let cancelled = cancel.load(Ordering::SeqCst);
     match outcome {
-        Ok(r) if cancelled => finish(st, &id, "cancelled", r, Value::Null).await,
-        Ok(r) => finish(st, &id, "succeeded", r, Value::Null).await,
-        Err(e) => finish(st, &id, "failed", Value::Null, e).await,
-    }
+        Ok(r) if cancelled => finish(st, &id, &owner, "cancelled", r, Value::Null).await,
+        Ok(r) => finish(st, &id, &owner, "succeeded", r, Value::Null).await,
+        Err(e) => finish(st, &id, &owner, "failed", Value::Null, e).await,
+    };
 }
 
 async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Result<Value, Value> {
@@ -147,9 +228,7 @@ async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Resu
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let irs = load_irs(st, &ids)
-        .await
-        .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e}))?;
+    let irs = load_irs(st, &ids).await?;
     let profile: contractlens_verify::Profile =
         serde_json::from_value(job["input"]["profile"].clone()).unwrap_or_default();
     let samples = job["input"]["samples"].as_u64().unwrap_or(2000) as usize;
@@ -197,10 +276,22 @@ async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Resu
 
 async fn compile(st: &St, _id: &str, job: &Value) -> Result<Value, Value> {
     let vid = job["input"]["versionId"].clone();
-    let (ir, v) = load_irs(st, &[vid])
-        .await
-        .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e}))?
-        .remove(0);
+    let (ir, v) = load_irs(st, &[vid]).await?.remove(0);
+    // The proof the compile was gated on must still hold when the job runs.
+    if let Some(vj) = job["input"]["verificationJobId"].as_str() {
+        let proof = st
+            .db
+            .get("job", vj)
+            .await
+            .map_err(|e| failure("INTERNAL_ERROR", e))?
+            .ok_or_else(|| failure("APPROVAL_REQUIRED", "the verification job disappeared"))?;
+        if let Err(why) = crate::api::proof_gate(st, &proof) {
+            return Err(failure(
+                "APPROVAL_REQUIRED",
+                format!("verification job {vj} no longer gates compilation: {why}"),
+            ));
+        }
+    }
     let name = v["mappingName"].as_str().unwrap_or("mapping").to_string();
     let targets: Vec<String> = job["input"]["targets"]
         .as_array()
