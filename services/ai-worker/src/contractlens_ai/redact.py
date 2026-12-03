@@ -4,6 +4,11 @@ Only structure leaves the service: field names, kinds, bounds, enum labels and r
 annotations (unit, dimension, meaning). PII-annotated fields are reduced to their kind,
 defaults/examples/descriptions/source locations are dropped, and string constants that
 look like secrets or personal data are masked. Sample values are never accepted.
+
+The input follows the serde serialization of ``Ty`` in ``crates/core/src/schema.rs``
+(tag ``kind``, snake_case variants, camelCase keys). Free-text strings inside a type
+(identifier namespace, string format, ref name, opaque reason) are masked; regex patterns
+are dropped because masking cannot reliably find personal data inside a regex.
 """
 
 from __future__ import annotations
@@ -19,6 +24,10 @@ SECRETISH = [
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
 ]
 KEEP_ANNOTATIONS = {"unit", "dimension", "meaning", "identity"}
+# Structural keys of Rust `Ty` variants (decimal bounds are serialized as strings).
+STRUCTURAL_KEYS = ("min", "max", "precision", "scale", "maxFractionDigits", "minLen", "maxLen", "unique", "closed")
+# Free-text keys of Rust `Ty` variants; masked before they leave the service.
+TEXT_KEYS = ("namespace", "format", "name", "reason")
 MAX_DEPTH = 16
 MAX_FIELDS = 2000
 
@@ -52,9 +61,16 @@ class Redactor:
             raise RedactionError("invalid schema type")
         k = t["kind"]
         out: dict[str, Any] = {"kind": k}
-        for key in ("min", "max", "precision", "scale", "minLen", "maxLen", "maxItems", "minItems", "namespace", "format"):
-            if key in t:
+        for key in STRUCTURAL_KEYS:
+            if isinstance(t.get(key), (bool, int, float)):
                 out[key] = t[key]
+            elif isinstance(t.get(key), str):
+                out[key] = self.text(t[key])
+        for key in TEXT_KEYS:
+            if isinstance(t.get(key), str):
+                out[key] = self.text(t[key])
+        if "pattern" in t:
+            self.count += 1
         if k == "enum":
             out["values"] = [self.text(str(v)) for v in t.get("values", [])][:500]
         if k == "record":
@@ -83,7 +99,6 @@ class Redactor:
                 if kept:
                     field["annotations"] = kept
                 out["fields"].append(field)
-        for key in ("items", "values_type", "value"):
-            if isinstance(t.get(key), dict):
-                out[key] = self.ty(t[key], depth + 1)
+        if k == "vector":
+            out["item"] = self.ty(t.get("item"), depth + 1)
         return out

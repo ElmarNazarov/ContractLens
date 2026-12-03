@@ -25,12 +25,12 @@ mapping:
 """
 
 
-def seed(url: str) -> dict[str, str]:
+def seed(url: str, mapping: str = LOSSY) -> dict[str, str]:
     c = httpx.Client(base_url=url)
     pid = c.post("/v1/projects", json={"name": "mcp"}).json()["id"]
     c.post(f"/v1/projects/{pid}/schemas", json={"name": "erp", "format": "jsonschema", "text": ORDER}).raise_for_status()
     c.post(f"/v1/projects/{pid}/schemas", json={"name": "acc", "format": "jsonschema", "text": INVOICE}).raise_for_status()
-    m = c.post(f"/v1/projects/{pid}/mappings", json={"text": LOSSY}).json()
+    m = c.post(f"/v1/projects/{pid}/mappings", json={"text": mapping}).json()
     v = c.post(f"/v1/mappings/{m['mapping']['id']}/approve", json={"revisionId": m["revision"]["id"]}).json()
     return {"project": pid, "mapping": m["mapping"]["id"], "version": v["id"]}
 
@@ -75,6 +75,9 @@ def test_tools_lifecycle(api_url: str) -> None:
                 assert tools[required].output_schema is not None, required
             assert tools["inspect_schema"].annotations.read_only_hint is True
             assert tools["verify_mapping"].annotations.read_only_hint is False
+            # use_model=True reaches an external model provider and writes an audit event.
+            assert tools["suggest_mapping"].annotations.read_only_hint is False
+            assert tools["suggest_mapping"].annotations.open_world_hint is True
 
             plan = await call(client, "generate_obligations", {"mapping_version_id": ids["version"]})
             assert "collision:status" in plan["obligations"]
@@ -111,6 +114,31 @@ def test_tools_lifecycle(api_url: str) -> None:
             c = await call(client, "cancel_job", {"job_id": job2["jobId"]})
             assert c["jobId"] == job2["jobId"]
             assert (await wait(client, job2["jobId"]))["state"] in ("cancelled", "succeeded")
+
+    asyncio.run(run())
+
+
+def test_evidence_ignores_compile_jobs_and_shows_revocation(api_url: str) -> None:
+    # Only `id` is preserved, so the many-to-one enum mapping is not a collision: verifiable.
+    ids = seed(api_url, LOSSY.replace("preserve: [id, status]", "preserve: [id]"))
+    base = f"contractlens://project/{ids['project']}/mapping/{ids['version']}"
+
+    async def run() -> None:
+        async with Client(build(Api(api_url))) as client:
+            job = await call(client, "verify_mapping", {"mapping_version_id": ids["version"], "samples": 100})
+            assert (await wait(client, job["jobId"]))["verdict"] == "verified"
+            comp = await call(client, "compile_adapter", {"mapping_version_id": ids["version"], "targets": ["python"]})
+            assert "jobId" in comp, comp
+            await wait(client, comp["jobId"])
+            text = (await client.read_resource(f"{base}/evidence")).contents[0].text
+            assert job["jobId"] in text and comp["jobId"] not in text
+            assert "verdict: **verified**" in text and "None" not in text
+
+            httpx.post(f"{api_url}/v1/mapping-versions/{ids['version']}/revoke", json={"reason": "wrong rounding"}).raise_for_status()
+            summary = (await client.read_resource(f"{base}/summary")).contents[0].text
+            assert "REVOKED" in summary and "wrong rounding" in summary
+            evidence = (await client.read_resource(f"{base}/evidence")).contents[0].text
+            assert "REVOKED" in evidence and "wrong rounding" in evidence
 
     asyncio.run(run())
 

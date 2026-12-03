@@ -33,6 +33,8 @@ ID = re.compile(r"^[a-z]{2,5}_[0-9a-f]{20}$")
 
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 JOB = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+# May reach an external model provider (when use_model is set) and records an audit event.
+SUGGEST = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True)
 
 _api_token: contextvars.ContextVar[str | None] = contextvars.ContextVar("api_token", default=None)
 
@@ -130,9 +132,13 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
             "unsupported": rev["unsupported"],
         }
 
-    @mcp.tool(annotations=READ)
+    @mcp.tool(annotations=SUGGEST)
     async def suggest_mapping(mapping_id: str, source: str, target: str, use_model: bool = False) -> dict[str, Any]:
-        """Draft a mapping (deterministic by default). Drafts are untrusted and need human review and approval."""
+        """Draft a mapping (deterministic by default). Drafts are untrusted and need human review and approval.
+
+        With use_model=true the redacted schema structure is sent to the configured external model
+        provider (only if the server enables one and the project consented) and an audit event is written.
+        """
         mid = _id(mapping_id, "mapping_id")
         return dict(await api.call("POST", f"/v1/mappings/{mid}/suggestions", {"source": source, "target": target, "useModel": use_model}))
 
@@ -237,13 +243,18 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
             raise ResourceNotFoundError("not found: object not found")
         return dict(v)
 
+    def _revoked(v: dict[str, Any]) -> list[str]:
+        if not v.get("revokedAt"):
+            return []
+        return [f"- status: **REVOKED** by {v.get('revokedBy')}: {v.get('revokeReason')} (compile and bundle export are refused)"]
+
     @mcp.resource("contractlens://project/{project_id}/mapping/{rev}/summary", mime_type="text/markdown")
     async def mapping_summary(project_id: str, rev: str) -> str:
         """Human-readable summary of an immutable mapping version."""
         v = await _version(project_id, rev)
         return (
             f"# {v['mappingName']} (revision {v['revision']})\n\n- mapping version: `{v['id']}`\n- IR digest: `{v['irDigest']}`\n"
-            f"- approved by: {v['approvedBy']}\n\n```yaml\n{v['text']}\n```\n"
+            f"- approved by: {v['approvedBy']}\n" + "".join(f"{x}\n" for x in _revoked(v)) + f"\n```yaml\n{v['text']}\n```\n"
         )
 
     @mcp.resource("contractlens://project/{project_id}/mapping/{rev}/evidence", mime_type="text/markdown")
@@ -253,22 +264,29 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         jobs: list[dict[str, Any]] = []
         cursor = None
         while True:
-            # Jobs are listed through the obligations of the latest job referenced by the version.
             q = await api.call("GET", f"/v1/mapping-versions/{v['id']}/jobs" + (f"?cursor={cursor}" if cursor else ""))
             jobs.extend(q["items"])
             cursor = q.get("nextCursor")
             if not cursor:
                 break
+        # The list also holds compile jobs (and is ordered oldest first): only verification jobs are evidence.
+        jobs = [j for j in jobs if j.get("kind") == "verification"]
+        head = [f"# Evidence for `{v['id']}`", "", *_revoked(v)]
         if not jobs:
-            return f"# Evidence for `{v['id']}`\n\nNo verification has run. Status: **not verified**.\n"
+            return "\n".join(head + ([""] if len(head) > 2 else []) + ["No verification has run. Status: **not verified**."]) + "\n"
         j = jobs[-1]
         o = await api.call("GET", f"/v1/verification-jobs/{j['id']}/obligations")
+        done = [x for x in jobs if x.get("state") == "succeeded"]
         lines = [
-            f"# Evidence for `{v['id']}`",
-            "",
+            *head,
             f"- job: `{j['id']}` ({o['state']})",
             f"- verdict: **{o.get('verdict')}**",
             f"- solver: {o.get('solver')}",
+            *(
+                [f"- latest completed verification: `{done[-1]['id']}` (verdict {done[-1].get('verdict')})"]
+                if done and done[-1]["id"] != j["id"]
+                else []
+            ),
             "",
             "| obligation | status | empirical | detail |",
             "|---|---|---|---|",
