@@ -108,6 +108,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: BundleCmd,
     },
+    /// Regression fixtures derived from validated witnesses.
+    Fixtures {
+        #[command(subcommand)]
+        cmd: FixturesCmd,
+    },
     /// CI gate on a stored result.
     Gate {
         result: String,
@@ -144,6 +149,24 @@ enum MappingCmd {
         /// Ask the configured AI worker instead (opt-in; never approves anything).
         #[arg(long)]
         model: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum FixturesCmd {
+    /// Turn the validated, minimized witnesses of a stored result into a versioned fixture
+    /// file for `contractlens test`. Expectations are recorded from a mapping with a
+    /// `verified` result (by default the result's own mapping), never from a rejected one.
+    Export {
+        result: String,
+        /// Mapping whose behaviour on the witness inputs is pinned (usually the repair).
+        #[arg(long)]
+        mapping: Option<PathBuf>,
+        #[arg(long, default_value = "witness-fixtures.yaml")]
+        out: PathBuf,
+        /// Pin the behaviour of a mapping without a `verified` result (recorded in the file).
+        #[arg(long)]
+        allow_unverified: bool,
     },
 }
 
@@ -777,6 +800,15 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
             Ok(r.exit)
         }
         Cmd::Bundle { cmd } => bundle_cmd(cli, out, cmd),
+        Cmd::Fixtures {
+            cmd:
+                FixturesCmd::Export {
+                    result,
+                    mapping,
+                    out: dst,
+                    allow_unverified,
+                },
+        } => export_witness_fixtures(cli, out, result, mapping.as_deref(), dst, *allow_unverified),
         Cmd::Gate { result, strict } => {
             let p = project(cli)?;
             let s = store::load(&p.store_dir(), result)?;
@@ -796,6 +828,203 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
             Ok(g.exit)
         }
     }
+}
+
+/// Format tag of the files written by `fixtures export` (bumped on incompatible changes).
+const WITNESS_FIXTURES_FORMAT: &str = "contractlens.io/v1 WitnessFixtures";
+
+/// Remove the `{"$missing": true}` markers of witness JSON: absent fields are left out.
+fn strip_missing(v: &serde_json::Value) -> Option<serde_json::Value> {
+    match v {
+        serde_json::Value::Object(m) if m.len() == 1 && m.get("$missing") == Some(&true.into()) => {
+            None
+        }
+        serde_json::Value::Object(m) => Some(serde_json::Value::Object(
+            m.iter()
+                .filter_map(|(k, x)| strip_missing(x).map(|x| (k.clone(), x)))
+                .collect(),
+        )),
+        serde_json::Value::Array(a) => Some(serde_json::Value::Array(
+            a.iter()
+                .map(|x| strip_missing(x).unwrap_or(serde_json::Value::Null))
+                .collect(),
+        )),
+        other => Some(other.clone()),
+    }
+}
+
+/// Indices of a witness's inputs that are source values (the others are target values,
+/// which a forward fixture cannot run).
+fn source_inputs(kind: &str, n: usize) -> Option<Vec<usize>> {
+    match kind {
+        "totality" | "target_validity" | "collision" | "roundtrip_left" | "lens_get_put" => {
+            Some((0..n).collect())
+        }
+        "lens_put_get" => Some(vec![0]),
+        // roundtrip_right witnesses are target values; unknown kinds are not guessed.
+        _ => None,
+    }
+}
+
+fn export_witness_fixtures(
+    cli: &Cli,
+    out: &Out,
+    result: &str,
+    mapping: Option<&Path>,
+    dst: &Path,
+    allow_unverified: bool,
+) -> Res<u8> {
+    use contractlens_engine::Fixture;
+    let p = project(cli)?;
+    let s = store::load(&p.store_dir(), result)?;
+    let mpath = match mapping {
+        Some(m) => m.to_path_buf(),
+        None => match s.meta.mapping_paths.as_slice() {
+            [one] => p.root.join(one),
+            _ => {
+                return Err(Failure::invalid(format!(
+                    "result {} covers {} mappings; pass --mapping to choose the one whose behaviour is pinned",
+                    s.meta.id,
+                    s.meta.mapping_paths.len()
+                )));
+            }
+        },
+    };
+    let c = contractlens_engine::check(&p, &mpath)?;
+    let ir = c.ir()?;
+    let digest = ir.digest();
+    // Pinning the outputs of a rejected mapping would freeze the violation as "expected", so
+    // a verified result for this exact IR is required regardless of the project policy.
+    let verified = store::list(&p.store_dir())
+        .into_iter()
+        .find(|m| m.ir_digests == vec![digest.clone()] && m.verdict == "verified")
+        .map(|m| m.id);
+    if verified.is_none() && !allow_unverified {
+        return Err(Failure::new(
+            exit::INVALID,
+            "APPROVAL_REQUIRED",
+            format!(
+                "{} has no `verified` result; repair and verify it first (or pass --allow-unverified to pin unverified behaviour)",
+                mpath.display()
+            ),
+        ));
+    }
+    let mut fixtures: Vec<Fixture> = vec![];
+    let mut skipped: Vec<String> = vec![];
+    let mut seen = std::collections::BTreeSet::new();
+    for o in &s.report.results {
+        let w = match (&o.witness, &o.empirical) {
+            (Some(w), _) if o.status == Status::Counterexample && w.validated => w,
+            (_, Some(e))
+                if e.status == contractlens_verify::EmpiricalStatus::TestedFail
+                    && e.witness.as_ref().is_some_and(|w| w.validated) =>
+            {
+                e.witness.as_ref().expect("witness")
+            }
+            _ => continue,
+        };
+        let Some(idx) = source_inputs(&o.kind, w.inputs.len()) else {
+            skipped.push(format!(
+                "{} ({}): witness inputs are not source values",
+                o.id, o.kind
+            ));
+            continue;
+        };
+        for i in idx {
+            let Some(input) = strip_missing(&w.inputs[i]) else {
+                continue;
+            };
+            if !seen.insert(contractlens_core::value::canonical_json(&input)) {
+                continue;
+            }
+            let (expect, expect_error) = match contractlens_core::interp::forward_json(ir, &input) {
+                Ok(y) => (Some(y), None),
+                Err(e) => (None, Some(e.code.to_string())),
+            };
+            fixtures.push(Fixture {
+                name: format!("witness {} input{} (result {})", o.id, i + 1, s.meta.id),
+                input,
+                expect,
+                expect_error,
+            });
+        }
+    }
+    if fixtures.is_empty() {
+        return Err(Failure::invalid(format!(
+            "result {} has no validated witness with source inputs",
+            s.meta.id
+        )));
+    }
+    let rel = |q: &Path| {
+        std::fs::canonicalize(q)
+            .ok()
+            .and_then(|a| {
+                std::fs::canonicalize(&p.root)
+                    .ok()
+                    .and_then(|r| a.strip_prefix(r).ok().map(Path::to_path_buf))
+            })
+            .unwrap_or_else(|| q.to_path_buf())
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    };
+    let mut text = format!(
+        "# {WITNESS_FIXTURES_FORMAT}\n# generated-by: contractlens {}\n# from-result: {} (verdict {}, IR {})\n# pinned-mapping: {} (IR {}, verified result {})\n# Inputs are the validated, minimized witnesses of the result above; expectations are the\n# outputs of the pinned mapping on them. Run with `contractlens test <mapping> --fixtures <file>`.\n",
+        env!("CARGO_PKG_VERSION"),
+        s.meta.id,
+        s.report.verdict,
+        s.meta.ir_digests.join(","),
+        rel(&mpath),
+        digest,
+        verified.as_deref().unwrap_or("NONE (--allow-unverified)")
+    );
+    // JSON is valid YAML flow syntax; keep each value canonical and on one line.
+    text.push_str("fixtures:\n");
+    for f in &fixtures {
+        let j = |v: &serde_json::Value| contractlens_core::value::canonical_json(v);
+        text.push_str(&format!(
+            "  - name: {}\n    input: {}\n",
+            serde_json::Value::String(f.name.clone()),
+            j(&f.input)
+        ));
+        match (&f.expect, &f.expect_error) {
+            (Some(y), _) => text.push_str(&format!("    expect: {}\n", j(y))),
+            (None, Some(code)) => text.push_str(&format!(
+                "    expectError: {}\n",
+                serde_json::Value::String(code.clone())
+            )),
+            (None, None) => {}
+        }
+    }
+    // Round-trip through the fixture parser so a written file is always runnable.
+    contractlens_engine::project::parse_config::<contractlens_engine::FixtureFile>(
+        &text,
+        &dst.display().to_string(),
+    )?;
+    if let Some(d) = dst.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(d).map_err(|e| Failure::infra(format!("{}: {e}", d.display())))?;
+    }
+    std::fs::write(dst, &text).map_err(|e| Failure::infra(format!("{}: {e}", dst.display())))?;
+    out.emit(
+        serde_json::json!({"fixtures": dst.display().to_string(), "format": WITNESS_FIXTURES_FORMAT,
+            "fromResult": s.meta.id, "pinnedIrDigest": digest, "verifiedResult": verified,
+            "count": fixtures.len(), "skipped": skipped}),
+        || {
+            let mut t = vec![format!(
+                "wrote {} ({} fixture(s) from result {}, pinned to IR {})",
+                dst.display(),
+                fixtures.len(),
+                s.meta.id,
+                digest
+            )];
+            if verified.is_none() {
+                t.push("note: pinned mapping has no verified result (--allow-unverified)".into());
+            }
+            t.extend(skipped.iter().map(|x| format!("skipped: {x}")));
+            t.join("\n")
+        },
+    );
+    Ok(exit::OK)
 }
 
 fn keys(p: &Project, files: &[PathBuf]) -> Res<Vec<bundle::VerifyingKey>> {

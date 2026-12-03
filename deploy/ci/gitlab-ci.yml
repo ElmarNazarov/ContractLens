@@ -3,8 +3,10 @@
 #
 #   include: {local: deploy/ci/gitlab-ci.yml}
 #
-# Requires an image with the contractlens CLI and z3 (for example one built from
-# deploy/docker/server.Dockerfile plus the CLI binary).
+# Requires an image with the contractlens CLI, git and z3 (for example
+# contractlens/server built from deploy/docker/server.Dockerfile, which ships both binaries).
+# Exit codes: 2 invalid input or policy, 3 validated violation or breaking drift,
+# 4 inconclusive (unknown proof or non-breaking drift that needs re-verification).
 contractlens:gate:
   image: ${CONTRACTLENS_IMAGE}
   stage: test
@@ -19,7 +21,11 @@ contractlens:gate:
     # Compare each changed schema with the default branch and report affected mappings.
     - git fetch --depth=1 origin "$CI_DEFAULT_BRANCH"
     - |
-      for s in $(git diff --name-only "origin/$CI_DEFAULT_BRANCH" -- schemas/); do
-        git show "origin/$CI_DEFAULT_BRANCH:$s" > /tmp/old-schema 2>/dev/null || continue
-        for m in mappings/*.yaml; do contractlens drift /tmp/old-schema "$s" --mapping "$m" || exit $?; done
+      old_dir="$(mktemp -d)"
+      for s in $(git diff --name-only --diff-filter=M "origin/$CI_DEFAULT_BRANCH" -- schemas/); do
+        # Keep the original relative path so the format is detected from the file name
+        # (and the schema name from its stem) exactly as for the new revision.
+        mkdir -p "$old_dir/$(dirname "$s")"
+        git show "origin/$CI_DEFAULT_BRANCH:$s" > "$old_dir/$s" || exit 5
+        for m in mappings/*.yaml; do contractlens drift "$old_dir/$s" "$s" --mapping "$m" || exit $?; done
       done

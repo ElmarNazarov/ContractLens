@@ -32,6 +32,13 @@ expect 2 "compile blocked by policy" "$CL" compile mappings/order-to-invoice.yam
 expect 0 "approved equivalence verifies" "$CL" verify mappings/order-to-invoice.explicit-loss.yaml
 expect 0 "gate passes" "$CL" gate latest
 expect 0 "fixtures + differential test" "$CL" test mappings/order-to-invoice.explicit-loss.yaml --fixtures fixtures.yaml
+REJ=$("$CL" --json results | python3 -c 'import json,sys; print(next(r["id"] for r in json.load(sys.stdin) if r["verdict"] == "rejected"))')
+expect 2 "witness fixtures refuse to pin a rejected mapping" "$CL" fixtures export "$REJ" --out witness-fixtures.yaml
+grep_last "APPROVAL_REQUIRED"
+expect 0 "witness -> versioned regression fixtures" "$CL" fixtures export "$REJ" --mapping mappings/order-to-invoice.explicit-loss.yaml --out witness-fixtures.yaml
+grep -q "contractlens.io/v1 WitnessFixtures" witness-fixtures.yaml || { echo "FAIL witness fixtures lack the format version"; FAIL=1; }
+expect 0 "witness regression fixtures run" "$CL" test mappings/order-to-invoice.explicit-loss.yaml --fixtures witness-fixtures.yaml
+grep_last "0 failed"
 expect 0 "keygen" "$CL" bundle keygen keys/team
 expect 0 "bundle export (signed)" "$CL" bundle export latest --key keys/team.key --out bundle.zip
 expect 0 "bundle verify" "$CL" bundle verify bundle.zip --trusted keys/team.pub
@@ -103,6 +110,14 @@ expect 0 "odata inspect" "$CL" schema inspect --file schemas/metadata.xml --form
 grep_last "NavigationProperty"
 expect 0 "odata bijective verifies" "$CL" verify mappings/invoice.yaml
 expect 0 "fixtures" "$CL" test mappings/invoice.yaml --fixtures fixtures.yaml
+expect 0 "compile odata adapter (python)" "$CL" compile mappings/invoice.yaml --target python --out out
+if python3 -c "import wasmtime" 2>/dev/null; then
+  expect 0 "adaptation demo: fixture OData gateway -> adapter -> sandbox target" python3 gateway/demo.py --adapter out/python
+  grep_last "2 accepted, 1 rejected by the adapter, 0 rejected by the target"
+  grep_last "E_DOMAIN"
+else
+  echo "skip adaptation demo (pip install wasmtime)"
+fi
 
 cd "$WORK/examples/multi-hop"
 expect 0 "hop 1 verifies" "$CL" verify mappings/shop-to-hub.yaml
@@ -110,6 +125,35 @@ expect 0 "hop 2 verifies" "$CL" verify mappings/hub-to-bi.yaml
 expect 3 "composition loses channel" "$CL" compose chain.yaml
 grep_last "COUNTEREXAMPLE   collision:channel"
 grep_last "PROVED           collision:amount"
+
+# CI gate template (deploy/ci/gitlab-ci.yml): run its script on a downstream repository whose
+# merge request changes a schema, exactly as the GitLab job would.
+GATE="$WORK/gate"
+mkdir -p "$GATE" && cp -r "$ROOT/examples/odata-mock/." "$GATE/" && rm -rf "$GATE/.contractlens" "$GATE/out"
+git -C "$GATE" init -q -b main && git -C "$GATE" add -A && git -C "$GATE" -c user.email=e2e@localhost -c user.name=e2e commit -qm base
+git clone -q --bare "$GATE" "$WORK/gate-origin.git" && git -C "$GATE" remote add origin "$WORK/gate-origin.git"
+python3 - "$ROOT/deploy/ci/gitlab-ci.yml" > "$WORK/gate.sh" <<'PY'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+i, out = lines.index("  script:") + 1, []
+while i < len(lines) and (lines[i].startswith("    ") or not lines[i].strip()):
+    if lines[i].startswith("    - |"):
+        i, block = i + 1, []
+        while i < len(lines) and (lines[i].startswith("      ") or not lines[i].strip()):
+            block.append(lines[i][6:])
+            i += 1
+        out.append("\n".join(block))
+        continue
+    if lines[i].startswith("    - "):
+        out.append(lines[i][6:])
+    i += 1
+print("\n".join(out))
+PY
+cd "$GATE"
+sed -i 's/"format": "date"}/"format": "date", "description": "posting date"}/' schemas/portal.schema.json
+expect 0 "gitlab gate: changed schema without semantic impact passes" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
+sed -i 's/"maxLength": 11}/"maxLength": 8}/' schemas/portal.schema.json
+expect 3 "gitlab gate: narrowed target field fails the pipeline" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
 
 cd "$WORK" && mkdir fresh && cd fresh
 expect 0 "init" "$CL" init . --name fresh
