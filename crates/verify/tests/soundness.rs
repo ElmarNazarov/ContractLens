@@ -122,11 +122,31 @@ fn opaque_preserved_fields_are_unknown() {
         ],
     );
     let tgt = schema("ot", vec![req("y", Ty::int())]);
+    // The type checker rejects preserving an opaque field (POLICY_OPAQUE_FIELD) ...
     let y = format!(
         "{}preserve: [x, meta]\nmapping:\n  y: {{op: field, path: x}}\n",
         head("os", "ot", "preserve_selected")
     );
-    let ir = build(&y, &src, &tgt);
+    let (spec, _) = parse_mapping(&y, &Limits::for_mappings()).expect("parse");
+    let (ir, d) = compile(&CompileInput {
+        spec: &spec,
+        source: &src,
+        target: &tgt,
+    });
+    assert!(
+        ir.is_none() && d.iter().any(|x| x.code == "POLICY_OPAQUE_FIELD"),
+        "{d:#?}"
+    );
+    // ... and the verifier still answers UNKNOWN for an IR that carries one anyway
+    // (defence in depth: IR loaded from an older store or another producer).
+    let y = format!(
+        "{}preserve: [x]\nmapping:\n  y: {{op: field, path: x}}\n",
+        head("os", "ot", "preserve_selected")
+    );
+    let mut ir = build(&y, &src, &tgt);
+    let mut extra = ir.preserve[0].clone();
+    extra.path = vec!["meta".into()];
+    ir.preserve.push(extra);
     let r = Verifier::new(Some(&s)).verify(&ir);
     assert_eq!(status(&r, "collision:x"), Status::Proved);
     let m = r.result("collision:meta").unwrap();
