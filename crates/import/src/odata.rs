@@ -1,13 +1,31 @@
 //! OData v3/v4 CSDL `$metadata` subset (CL-FR-06). The document is supplied by the caller
 //! (never fetched). DTDs/entities are rejected. Entity, complex and enum types are modeled;
-//! navigation properties, unknown EDM types, v4 collections with nullable items and Validation
-//! vocabulary annotations are retained as unsupported.
+//! navigation properties, unknown EDM types, v4 collections with nullable items and every
+//! annotation term other than documentation-only Core terms are retained as unsupported. Term
+//! aliases declared by `edmx:Include` or `Schema` are resolved to their vocabulary namespace.
 use crate::ImportOptions;
 use contractlens_core::diag::Diagnostic;
 use contractlens_core::schema::{Field, OpaqueConstraint, SchemaIr, SourceLoc, Ty};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::BTreeMap;
+
+/// Core vocabulary terms that only document a model element and never constrain values.
+const DOCUMENTATION_TERMS: &[&str] = &[
+    "Org.OData.Core.V1.Description",
+    "Org.OData.Core.V1.LongDescription",
+];
+
+/// Resolve the alias of a qualified term name (`Alias.Term`) to its namespace.
+fn resolve_term(term: &str, aliases: &BTreeMap<String, String>) -> String {
+    match term.rsplit_once('.') {
+        Some((prefix, local)) => match aliases.get(prefix) {
+            Some(ns) => format!("{ns}.{local}"),
+            None => term.to_string(),
+        },
+        None => term.to_string(),
+    }
+}
 
 fn attrs(e: &BytesStart) -> BTreeMap<String, String> {
     let mut m = BTreeMap::new();
@@ -124,6 +142,8 @@ pub fn import(
     let mut enums: Vec<String> = vec![];
     let mut complex: Vec<String> = vec![];
     let mut version = String::new();
+    // Namespace aliases from edmx:Include and Schema, for resolving annotation terms.
+    let mut aliases: BTreeMap<String, String> = BTreeMap::new();
     {
         let mut r = Reader::from_str(text);
         let mut nodes = 0usize;
@@ -150,6 +170,11 @@ pub fn import(
                         "Edmx" => version = a.get("Version").cloned().unwrap_or_default(),
                         "EnumType" => enums.extend(a.get("Name").cloned()),
                         "EntityType" | "ComplexType" => complex.extend(a.get("Name").cloned()),
+                        "Include" | "Schema" => {
+                            if let (Some(ns), Some(al)) = (a.get("Namespace"), a.get("Alias")) {
+                                aliases.insert(al.clone(), ns.clone());
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -308,9 +333,10 @@ pub fn import(
                 cur_target = a.get("Target").cloned();
             }
             "Annotation" => {
-                let term = a.get("Term").cloned().unwrap_or_default();
-                // Validation vocabulary terms constrain values; none of them is modeled.
-                if term.contains("Validation.") {
+                let term = resolve_term(a.get("Term").map(|t| t.as_str()).unwrap_or(""), &aliases);
+                // No annotation term is modeled: Validation terms constrain values, and terms
+                // of other or unknown vocabularies may too. Only documentation is ignored.
+                if !DOCUMENTATION_TERMS.contains(&term.as_str()) {
                     let path = cur_prop
                         .clone()
                         .or_else(|| cur_target.clone())
@@ -321,11 +347,16 @@ pub fn import(
                         .filter(|(k, _)| k.as_str() != "Term")
                         .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
                         .collect();
+                    let reason = if term.contains("Validation.") {
+                        "validation annotation not modeled"
+                    } else {
+                        "annotation term not modeled"
+                    };
                     s.unsupported.push(OpaqueConstraint {
                         path,
                         keyword: term,
                         value: serde_json::Value::Object(value),
-                        reason: "validation annotation not modeled".into(),
+                        reason: reason.into(),
                     });
                 }
             }
