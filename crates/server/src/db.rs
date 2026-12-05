@@ -43,7 +43,8 @@ pub struct FileDb {
 struct FileState {
     objects: BTreeMap<(String, String), (String, Value)>,
     events: BTreeMap<String, Vec<Value>>,
-    idem: BTreeMap<String, (String, String)>,
+    /// scope -> (request hash, reserved object id, reserved at in ms).
+    idem: BTreeMap<String, (String, String, u64)>,
     deliveries: BTreeMap<String, u64>,
 }
 
@@ -107,7 +108,14 @@ impl FileDb {
             }
         }
         if let Ok(b) = std::fs::read(root.join("idempotency.json")) {
-            st.idem = serde_json::from_slice(&b).unwrap_or_default();
+            st.idem = serde_json::from_slice(&b).unwrap_or_else(|_| {
+                // Records written before reservations carried a time: treat them as old.
+                serde_json::from_slice::<BTreeMap<String, (String, String)>>(&b)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(k, (h, r))| (k, (h, r, 0)))
+                    .collect()
+            });
         }
         if let Ok(b) = std::fs::read(root.join("deliveries.json")) {
             st.deliveries = serde_json::from_slice(&b).unwrap_or_default();
@@ -385,25 +393,26 @@ impl Db {
         }
     }
 
-    /// Idempotency: returns Ok(Some(ref)) for a replay with the same hash, Err on a different
-    /// body under the same key, Ok(None) after recording a new key.
+    /// Idempotency: returns Ok(Some((ref, age in ms))) for a replay with the same hash, Err on
+    /// a different body under the same key, Ok(None) after recording a new key.
     pub async fn idempotency(
         &self,
         scope: &str,
         hash: &str,
         new_ref: &str,
-    ) -> DbResult<Result<Option<String>, ()>> {
+    ) -> DbResult<Result<Option<(String, u64)>, ()>> {
         match self {
             Db::File(f) => {
                 let mut st = f.state.lock().await;
-                if let Some((h, r)) = st.idem.get(scope) {
+                if let Some((h, r, at)) = st.idem.get(scope) {
                     return Ok(if h == hash {
-                        Ok(Some(r.clone()))
+                        Ok(Some((r.clone(), now_ms().saturating_sub(*at))))
                     } else {
                         Err(())
                     });
                 }
-                st.idem.insert(scope.into(), (hash.into(), new_ref.into()));
+                st.idem
+                    .insert(scope.into(), (hash.into(), new_ref.into(), now_ms()));
                 write_atomic(
                     &f.root.join("idempotency.json"),
                     &serde_json::to_vec(&st.idem).map_err(|e| e.to_string())?,
@@ -422,13 +431,18 @@ impl Db {
                 if ins.rows_affected() == 1 {
                     return Ok(Ok(None));
                 }
-                let (h, r): (String, String) =
-                    sqlx::query_as("SELECT hash, ref FROM cl_idempotency WHERE scope = $1")
-                        .bind(scope)
-                        .fetch_one(&p.pool)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                Ok(if h == hash { Ok(Some(r)) } else { Err(()) })
+                let (h, r, age): (String, String, i64) = sqlx::query_as(
+                    "SELECT hash, ref, GREATEST(0, (EXTRACT(EPOCH FROM (now() - created_at)) * 1000)::bigint) FROM cl_idempotency WHERE scope = $1",
+                )
+                .bind(scope)
+                .fetch_one(&p.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(if h == hash {
+                    Ok(Some((r, age as u64)))
+                } else {
+                    Err(())
+                })
             }
         }
     }
@@ -439,7 +453,7 @@ impl Db {
         match self {
             Db::File(f) => {
                 let mut st = f.state.lock().await;
-                if st.idem.get(scope).is_some_and(|(_, r)| r == reference) {
+                if st.idem.get(scope).is_some_and(|(_, r, _)| r == reference) {
                     st.idem.remove(scope);
                     write_atomic(
                         &f.root.join("idempotency.json"),
@@ -462,18 +476,27 @@ impl Db {
     }
 
     /// Re-point a dangling idempotency record (its object was never created) from `old` to
-    /// `new`; false if another request changed it first.
-    pub async fn idempotency_replace(&self, scope: &str, old: &str, new: &str) -> DbResult<bool> {
+    /// `new`, reserving it again from now. Only a reservation at least `min_age_ms` old is
+    /// taken over (a younger one may belong to a request still in flight); false if the
+    /// record is younger or another request changed it first.
+    pub async fn idempotency_replace(
+        &self,
+        scope: &str,
+        old: &str,
+        new: &str,
+        min_age_ms: u64,
+    ) -> DbResult<bool> {
         match self {
             Db::File(f) => {
                 let mut st = f.state.lock().await;
-                let Some((h, r)) = st.idem.get(scope).cloned() else {
+                let Some((h, r, at)) = st.idem.get(scope).cloned() else {
                     return Ok(false);
                 };
-                if r != old {
+                let now = now_ms();
+                if r != old || now.saturating_sub(at) < min_age_ms {
                     return Ok(false);
                 }
-                st.idem.insert(scope.into(), (h, new.into()));
+                st.idem.insert(scope.into(), (h, new.into(), now));
                 write_atomic(
                     &f.root.join("idempotency.json"),
                     &serde_json::to_vec(&st.idem).map_err(|e| e.to_string())?,
@@ -482,14 +505,16 @@ impl Db {
             }
             #[cfg(feature = "postgres")]
             Db::Pg(p) => {
-                let r =
-                    sqlx::query("UPDATE cl_idempotency SET ref = $3 WHERE scope = $1 AND ref = $2")
-                        .bind(scope)
-                        .bind(old)
-                        .bind(new)
-                        .execute(&p.pool)
-                        .await
-                        .map_err(|e| e.to_string())?;
+                let r = sqlx::query(
+                    "UPDATE cl_idempotency SET ref = $3, created_at = now() WHERE scope = $1 AND ref = $2 AND created_at <= now() - $4::bigint * interval '1 millisecond'",
+                )
+                .bind(scope)
+                .bind(old)
+                .bind(new)
+                .bind(min_age_ms as i64)
+                .execute(&p.pool)
+                .await
+                .map_err(|e| e.to_string())?;
                 Ok(r.rows_affected() == 1)
             }
         }

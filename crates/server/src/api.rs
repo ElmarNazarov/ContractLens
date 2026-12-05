@@ -317,6 +317,10 @@ enum Idem {
     Replay(Value),
 }
 
+/// How long a reservation whose object is not stored yet counts as in flight; after that it
+/// is taken to be left behind by a stopped server and a retry takes it over.
+const IDEM_GRACE_MS: u64 = 60_000;
+
 /// Idempotent creation: `Idempotency-Key` scoped by principal + route; same body returns the
 /// same logical object, a different body under the same key is 409. The key is reserved for
 /// `new_ref` before the object is created and released with [`idem_release`] if creating it
@@ -354,22 +358,29 @@ async fn idem_begin(
         .map_err(Problem::internal)?
     {
         Ok(None) => reserved(scope),
-        Ok(Some(r)) => match st.db.get(kind, &r).await.map_err(Problem::internal)? {
+        Ok(Some((r, age))) => match st.db.get(kind, &r).await.map_err(Problem::internal)? {
             Some(v) => Ok(Idem::Replay(v)),
-            // A reservation whose object was never stored (the server stopped in between):
-            // take it over and create the object now.
+            // No object yet: either the reserving request is still in flight (a concurrent
+            // retry must not create a second object) or it died before storing (the server
+            // stopped in between). Only a reservation older than the grace period is
+            // taken over and the object created now.
             None => {
+                let in_progress = |wait_ms: u64| {
+                    Problem::conflict("a request with this Idempotency-Key is in progress; retry")
+                        .with_retry_after(wait_ms.div_ceil(1000).clamp(1, IDEM_GRACE_MS / 1000))
+                };
+                if age < IDEM_GRACE_MS {
+                    return Err(in_progress(IDEM_GRACE_MS - age));
+                }
                 if st
                     .db
-                    .idempotency_replace(&scope, &r, new_ref)
+                    .idempotency_replace(&scope, &r, new_ref, IDEM_GRACE_MS)
                     .await
                     .map_err(Problem::internal)?
                 {
                     reserved(scope)
                 } else {
-                    Err(Problem::conflict(
-                        "a request with this Idempotency-Key is in progress; retry",
-                    ))
+                    Err(in_progress(1000))
                 }
             }
         },
