@@ -92,7 +92,11 @@ def lens_put(
     now: Optional[int] = None,
 ) -> {src}:
     """Lens put: rebuild the source from an updated view and the snapshot from lens_get.
+    `now` (Unix seconds, the unit of created_at and ttlSeconds) defaults to the current time
+    so that the complement TTL is always enforced; pass it explicitly to override.
     Raises ContractLensError (E_COMPLEMENT_MISSING / _STALE / _TAMPERED / _EXPIRED)."""
+    if now is None:
+        now = int(time.time())
     payload = {{"view": view, "snapshot": snapshot, "expectedVersion": expected_version, "now": now}}
     return _rt().call("cl_lens_put", payload)
 "#
@@ -113,6 +117,7 @@ Semantics: {sem}
 from __future__ import annotations
 
 import json
+import time
 from decimal import Decimal
 from importlib import resources
 from typing import Any, Literal, NotRequired, Optional, TypedDict
@@ -288,7 +293,7 @@ export declare function forward(value: Source): Target;
         src = ts_ty(&ir.source, 0),
         tgt = ts_ty(&ir.target, 0),
         bwd = if lens {
-            "/** Lens get: the view and an opaque complement snapshot bound to entity key, mapping revision and version. */\nexport declare function lensGet(value: Source, version: number, createdAt: number): { view: Target; snapshot: string };\n/** Lens put: fails with E_COMPLEMENT_MISSING / _STALE / _TAMPERED / _EXPIRED. */\nexport declare function lensPut(view: Target, snapshot: string | null, expectedVersion?: number, now?: number): Source;\n"
+            "/** Lens get: the view and an opaque complement snapshot bound to entity key, mapping revision and version. */\nexport declare function lensGet(value: Source, version: number, createdAt: number): { view: Target; snapshot: string };\n/** Lens put: fails with E_COMPLEMENT_MISSING / _STALE / _TAMPERED / _EXPIRED. `now` (Unix seconds) defaults to the current time, so the complement TTL is always enforced. */\nexport declare function lensPut(view: Target, snapshot: string | null, expectedVersion?: number, now?: number): Source;\n"
         } else if has_inv {
             "export declare function backward(value: Target): Source;\n"
         } else {
@@ -454,7 +459,7 @@ export function forward(value) {{
         mib = crate::runtime::MAX_MEMORY_PAGES / 16,
         shapes = shapes,
         backward = if lens {
-            "\nexport function lensGet(value, version, createdAt) {\n  return call(\"cl_lens_get\", { source: value, version, createdAt }, { in: \"lensGet\", out: \"lensView\" });\n}\n\nexport function lensPut(view, snapshot, expectedVersion, now) {\n  return call(\"cl_lens_put\", { view, snapshot: snapshot ?? null, expectedVersion: expectedVersion ?? null, now: now ?? null }, { in: \"lensPut\", out: \"source\" });\n}\n"
+            "\nexport function lensGet(value, version, createdAt) {\n  return call(\"cl_lens_get\", { source: value, version, createdAt }, { in: \"lensGet\", out: \"lensView\" });\n}\n\nexport function lensPut(view, snapshot, expectedVersion, now) {\n  return call(\"cl_lens_put\", { view, snapshot: snapshot ?? null, expectedVersion: expectedVersion ?? null, now: now ?? Math.floor(Date.now() / 1000) }, { in: \"lensPut\", out: \"source\" });\n}\n"
         } else if has_inv {
             "\nexport function backward(value) {\n  return call(\"cl_backward\", { target: value }, { in: \"backward\", out: \"source\" });\n}\n"
         } else {
