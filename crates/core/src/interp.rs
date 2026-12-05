@@ -867,7 +867,17 @@ pub fn lens_put(
             format!("snapshot version {} != expected {ev}", s.version),
         ));
     }
-    if let (Some(ttl), Some(now)) = (ir.complement.as_ref().and_then(|c| c.ttl_seconds), now)
+    // A declared TTL is always enforced: without the current time the snapshot's age cannot
+    // be checked, so `put` fails closed instead of skipping expiry.
+    let ttl = ir.complement.as_ref().and_then(|c| c.ttl_seconds);
+    if let (Some(_), None) = (ttl, now) {
+        return Err(RtError::new(
+            "E_INPUT",
+            "/now",
+            "now is required: the complement declares ttlSeconds",
+        ));
+    }
+    if let (Some(ttl), Some(now)) = (ttl, now)
         && now as i128 - s.created_at as i128 > ttl as i128
     {
         return Err(RtError::new(
@@ -928,7 +938,8 @@ pub fn lens_get_json(
 
 /// JSON envelope of [`lens_put`] (WASM ABI `cl_lens_put`):
 /// `{"view", "snapshot", "expectedVersion"?, "now"?}` -> source. `snapshot` is the token
-/// returned by [`lens_get_json`] (or the snapshot object itself).
+/// returned by [`lens_get_json`] (or the snapshot object itself). `now` (Unix seconds, the
+/// unit of `createdAt` and `ttlSeconds`) is required when the complement declares a TTL.
 pub fn lens_put_json(
     ir: &TransformIr,
     payload: &serde_json::Value,

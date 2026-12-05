@@ -604,6 +604,10 @@ fn lens_put_never_accepts_an_unbound_complement() {
         code(put(got["view"].clone(), snap.clone(), json!(null), 2000)),
         "E_COMPLEMENT_EXPIRED"
     );
+    // A declared TTL cannot be skipped by leaving out `now`.
+    let no_now = lens_put_json(&ir, &json!({"view": got["view"], "snapshot": snap}));
+    let e = no_now.unwrap_err();
+    assert_eq!((e.code.as_str(), e.at.as_str()), ("E_INPUT", "/now"));
     // TTL arithmetic must not overflow on hostile timestamps.
     let ancient = lens_get_json(
         &ir,

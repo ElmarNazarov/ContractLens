@@ -363,6 +363,92 @@ fn python_wrapper_is_exact_for_64_bit_integers() {
     assert!(out.status.success() && text.contains("py ok"), "{text}");
 }
 
+/// Lens with a 60 s complement TTL: `id` is kept, `warehouse` is retained in the complement.
+fn ttl_lens_ir() -> TransformIr {
+    let a = schema(
+        "lsrc",
+        vec![
+            Field::new("id", Ty::string(), true, false),
+            Field::new("warehouse", Ty::string(), true, false),
+        ],
+    );
+    let b = schema("ltgt", vec![Field::new("id", Ty::string(), true, false)]);
+    let y = "apiVersion: contractlens.io/v1\nsource: lsrc#Order\ntarget: ltgt#Order\nmode: lens\ncomplement: {fields: [warehouse], key: id, ttlSeconds: 60}\nlossPolicy: {complement: enabled}\nmapping:\n  id: {op: field, path: id}\ninverse:\n  id: {op: field, path: id}\n  warehouse: {op: complement, path: warehouse}\n";
+    let (spec, _) = parse_mapping(y, &Limits::for_mappings()).unwrap();
+    let (ir, d) = compile(&CompileInput {
+        spec: &spec,
+        source: &a,
+        target: &b,
+    });
+    ir.unwrap_or_else(|| panic!("{d:?}"))
+}
+
+/// Generated lens wrappers enforce the complement TTL by default: `now` defaults to the
+/// current time (Unix seconds) and an explicit `now` still overrides it.
+#[test]
+fn lens_wrappers_enforce_ttl_by_default() {
+    let ir = ttl_lens_ir();
+    let have_node = std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if have_node {
+        let dir = write_artifacts(&ir, "ttl-ts");
+        let script = r#"
+import { lensGet, lensPut, ContractLensError } from "./ts/index.mjs";
+import assert from "node:assert/strict";
+const code = (f) => { try { f(); return "none"; } catch (e) { assert.ok(e instanceof ContractLensError, String(e)); return e.code; } };
+const src = { id: "A1", warehouse: "W9" };
+const now = Math.floor(Date.now() / 1000);
+const old = lensGet(src, 1, now - 3600);
+assert.equal(code(() => lensPut(old.view, old.snapshot)), "E_COMPLEMENT_EXPIRED");
+assert.deepEqual(lensPut(old.view, old.snapshot, 1, now - 3599), src);
+const fresh = lensGet(src, 1, now);
+assert.deepEqual(lensPut(fresh.view, fresh.snapshot), src);
+console.log("ts ok");
+"#;
+        std::fs::write(dir.join("check.mjs"), script).unwrap();
+        let out = std::process::Command::new("node")
+            .arg(dir.join("check.mjs"))
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(out.status.success() && text.contains("ts ok"), "{text}");
+    } else {
+        eprintln!("skipping TS: node not installed");
+    }
+    let py = std::env::var("CONTRACTLENS_TEST_PYTHON").unwrap_or_else(|_| "python3".into());
+    let have_py = std::process::Command::new(&py)
+        .args(["-c", "import wasmtime"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !have_py {
+        eprintln!("skipping Python: python3 with wasmtime not available");
+        return;
+    }
+    let dir = write_artifacts(&ir, "ttl-py");
+    let out = std::process::Command::new(&py)
+        .current_dir(dir.join("python"))
+        .args([
+            "-c",
+            "import time\nimport contractlens_big as m\nsrc={'id': 'A1', 'warehouse': 'W9'}\nnow=int(time.time())\nview, snap = m.lens_get(src, 1, now - 3600)\ntry:\n    m.lens_put(view, snap)\n    raise SystemExit('expired snapshot accepted')\nexcept m.ContractLensError as e:\n    assert e.code == 'E_COMPLEMENT_EXPIRED', e\nassert m.lens_put(view, snap, 1, now - 3599) == src\nview, snap = m.lens_get(src, 1, now)\nassert m.lens_put(view, snap) == src\nprint('py ok')",
+        ])
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(out.status.success() && text.contains("py ok"), "{text}");
+}
+
 fn files() -> Vec<(String, Vec<u8>)> {
     vec![
         ("ir.json".into(), b"{}".to_vec()),
