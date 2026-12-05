@@ -32,7 +32,11 @@ async fn app(name: &str, extra: Value) -> T {
 
 /// An app whose jobs stay queued until a worker is spawned explicitly.
 async fn app_idle(name: &str, extra: Value) -> T {
-    let d = tmp(name);
+    app_idle_in(tmp(name), extra).await
+}
+
+/// An idle app over an existing data directory.
+async fn app_idle_in(d: std::path::PathBuf, extra: Value) -> T {
     let mut cfg = json!({"dataDir": d.to_string_lossy(), "workers": 2});
     for (k, v) in extra.as_object().unwrap() {
         cfg[k] = v.clone();
@@ -1484,4 +1488,146 @@ async fn a_worker_that_lost_its_lease_cannot_finish_the_job() {
         !raw.contains("event: succeeded") && raw.contains("event: failed"),
         "{raw}"
     );
+}
+
+/// Jobs of one mapping version (all states).
+async fn version_jobs(t: &T, vid: &str) -> Vec<Value> {
+    let v = t
+        .ok("GET", &format!("/v1/mapping-versions/{vid}/jobs"), None)
+        .await;
+    v["items"].as_array().unwrap().clone()
+}
+
+/// A 409 for a request whose key is still reserved by an in-flight request.
+fn assert_in_progress(s: StatusCode, v: &Value, h: &axum::http::HeaderMap) {
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["code"], "CONFLICT", "{v}");
+    let after: u64 = h
+        .get("retry-after")
+        .and_then(|x| x.to_str().ok())
+        .and_then(|x| x.parse().ok())
+        .expect("Retry-After");
+    assert!((1..=60).contains(&after), "{after}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_retries_with_one_idempotency_key_create_one_object() {
+    let t = app_idle("idemrace", json!({})).await;
+    let (pid, mid) = setup(&t).await;
+    let vid = approve_first(&t, &mid).await;
+    for (uri, body) in [
+        (
+            format!("/v1/projects/{pid}/compositions"),
+            json!({"name": "c", "stages": [vid, vid]}),
+        ),
+        (
+            format!("/v1/mapping-versions/{vid}/verification-jobs"),
+            json!({}),
+        ),
+    ] {
+        let tasks: Vec<_> = (0..16)
+            .map(|_| {
+                let app = t.app.clone();
+                let (uri, body) = (uri.clone(), body.to_string());
+                tokio::spawn(async move {
+                    let r = Request::builder()
+                        .method("POST")
+                        .uri(uri)
+                        .header("content-type", "application/json")
+                        .header("idempotency-key", "race")
+                        .body(Body::from(body))
+                        .unwrap();
+                    let r = app.oneshot(r).await.unwrap();
+                    let (s, h) = (r.status(), r.headers().clone());
+                    let b = r.into_body().collect().await.unwrap().to_bytes();
+                    (s, serde_json::from_slice::<Value>(&b).unwrap(), h)
+                })
+            })
+            .collect();
+        let mut ids = std::collections::BTreeSet::new();
+        for task in tasks {
+            let (s, v, h) = task.await.unwrap();
+            if s.is_success() {
+                let id = if v["composition"].is_object() {
+                    &v["composition"]["id"]
+                } else {
+                    &v["id"]
+                };
+                ids.insert(id.as_str().unwrap().to_string());
+            } else {
+                assert_in_progress(s, &v, &h);
+            }
+        }
+        assert_eq!(ids.len(), 1, "{uri}: {ids:?}");
+    }
+    let list = t
+        .ok("GET", &format!("/v1/projects/{pid}/compositions"), None)
+        .await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+    // One composition job and one verification job.
+    assert_eq!(version_jobs(&t, &vid).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn in_flight_idempotency_reservations_are_not_taken_over() {
+    let t = app_idle("idemflight", json!({})).await;
+    let (_, mid) = setup(&t).await;
+    let vid = approve_first(&t, &mid).await;
+    let uri = format!("/v1/mapping-versions/{vid}/verification-jobs");
+    let scope = format!("local|verify:{vid}|k");
+    let hash = contractlens_core::digest::sha256(b"");
+    // Another request reserved the key just now and has not stored its job yet.
+    assert_eq!(
+        t.st.db
+            .idempotency(&scope, &hash, "job_000000000000inflight")
+            .await
+            .unwrap(),
+        Ok(None)
+    );
+    let k = [("idempotency-key", "k")];
+    let (s, v, h) = t.req("POST", &uri, None, &k).await;
+    assert_in_progress(s, &v, &h);
+    assert!(version_jobs(&t, &vid).await.is_empty());
+    // The first request then fails and releases the key: a retry creates the job once.
+    t.st.db
+        .idempotency_release(&scope, "job_000000000000inflight")
+        .await
+        .unwrap();
+    let (s, a, _) = t.req("POST", &uri, None, &k).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{a}");
+    let (s, b, _) = t.req("POST", &uri, None, &k).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+    assert_eq!(a["id"], b["id"]);
+    assert_eq!(version_jobs(&t, &vid).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stale_idempotency_reservations_are_taken_over() {
+    let d = tmp("idemstale");
+    let t = app_idle_in(d.clone(), json!({})).await;
+    let (_, mid) = setup(&t).await;
+    let vid = approve_first(&t, &mid).await;
+    let uri = format!("/v1/mapping-versions/{vid}/verification-jobs");
+    // A reservation left behind two minutes ago by a server that stopped before storing.
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        - 120_000;
+    let scope = format!("local|verify:{vid}|k");
+    let hash = contractlens_core::digest::sha256(b"");
+    std::fs::write(
+        d.join("meta/idempotency.json"),
+        json!({scope: [hash, "job_000000000000dangling", at]}).to_string(),
+    )
+    .unwrap();
+    drop(t);
+    let t = app_idle_in(d, json!({})).await;
+    let k = [("idempotency-key", "k")];
+    let (s, a, _) = t.req("POST", &uri, None, &k).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{a}");
+    let (s, b, _) = t.req("POST", &uri, None, &k).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+    assert_eq!(a["id"], b["id"]);
+    assert_eq!(version_jobs(&t, &vid).await.len(), 1);
 }
