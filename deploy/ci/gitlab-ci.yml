@@ -3,12 +3,16 @@
 #
 #   include: {local: deploy/ci/gitlab-ci.yml}
 #
-# Requires an image with the contractlens CLI, git and z3 (for example
-# contractlens/server built from deploy/docker/server.Dockerfile, which ships both binaries).
+# Requires an image with the contractlens CLI, git and z3: build deploy/docker/ci.Dockerfile
+# (the server image plus git) and set CONTRACTLENS_IMAGE to it. The server image alone has no
+# git. The entrypoint is overridden so that any image whose ENTRYPOINT is a server still runs
+# the script in a shell.
 # Exit codes: 2 invalid input or policy, 3 validated violation or breaking drift,
 # 4 inconclusive (unknown proof or non-breaking drift that needs re-verification).
 contractlens:gate:
-  image: ${CONTRACTLENS_IMAGE}
+  image:
+    name: ${CONTRACTLENS_IMAGE}
+    entrypoint: [""]
   stage: test
   variables:
     CONTRACTLENS_SOLVER: z3
