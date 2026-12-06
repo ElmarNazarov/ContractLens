@@ -152,8 +152,15 @@ PY
 cd "$GATE"
 sed -i 's/"format": "date"}/"format": "date", "description": "posting date"}/' schemas/portal.schema.json
 expect 0 "gitlab gate: changed schema without semantic impact passes" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
+# A source constraint the importer retains as unsupported only over-approximates the source
+# domain, so verify still passes; only the gate's drift step can fail the pipeline here.
+sed -i 's|MaxLength="11" Nullable="false"/>|MaxLength="11" Nullable="false"><Annotation Term="Org.OData.Validation.V1.Pattern" String="^[0-9]+$"/></Property>|' schemas/metadata.xml
+expect 0 "gitlab gate: verify alone passes the unmodeled source constraint" "$CL" verify mappings/invoice.yaml
+expect 3 "gitlab gate: drift fails the pipeline on an added unmodeled constraint" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
+grep_last "unsupported_added"
+grep_last "mapping affected by"
 sed -i 's/"maxLength": 11}/"maxLength": 8}/' schemas/portal.schema.json
-expect 3 "gitlab gate: narrowed target field fails the pipeline" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
+expect 3 "gitlab gate: narrowed target field fails the pipeline at verify" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
 
 cd "$WORK" && mkdir fresh && cd fresh
 expect 0 "init" "$CL" init . --name fresh
