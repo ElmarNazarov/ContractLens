@@ -138,6 +138,9 @@ pub enum Ob {
     InverseTotality,
     LensGetPut,
     LensPutGet,
+    /// A law (`roundtrip_*`, `lens_*` or `inverse_totality`) that hop `k` of a mixed
+    /// composition declares; it is not checked end to end and is always UNKNOWN.
+    HopLaw(usize, &'static str),
 }
 
 impl Ob {
@@ -152,6 +155,7 @@ impl Ob {
             Ob::InverseTotality => "inverse_totality",
             Ob::LensGetPut => "lens_get_put",
             Ob::LensPutGet => "lens_put_get",
+            Ob::HopLaw(_, kind) => kind,
         }
     }
 }
@@ -182,6 +186,17 @@ fn obligations_for(stages: &[TransformIr]) -> Vec<Ob> {
         .all(|s| matches!(s.mode, Mode::Bijective | Mode::Lens))
     {
         obs.extend([Ob::LensGetPut, Ob::LensPutGet]);
+    } else {
+        // A mixed chain makes no end-to-end claim, but the laws its invertible hops declare
+        // are listed (UNKNOWN, see `precondition`) instead of being silently left out.
+        for (k, st) in stages.iter().enumerate() {
+            let laws: &[&'static str] = match st.mode {
+                Mode::Bijective => &["roundtrip_left", "roundtrip_right", "inverse_totality"],
+                Mode::Lens => &["lens_get_put", "lens_put_get", "inverse_totality"],
+                _ => &[],
+            };
+            obs.extend(laws.iter().map(|l| Ob::HopLaw(k, l)));
+        }
     }
     obs
 }
@@ -193,6 +208,7 @@ fn ob_id(stages: &[TransformIr], ob: &Ob) -> String {
             "collision@stage{k}:{}",
             path_str(&stages[*k].preserve[*i].path)
         ),
+        Ob::HopLaw(k, kind) => format!("{kind}@stage{k}"),
         o => o.kind().to_string(),
     }
 }
@@ -787,6 +803,18 @@ impl<'s> Ctx<'s> {
                 | Ob::InverseTotality
         );
         match ob {
+            Ob::HopLaw(k, _) => Some(unknown(
+                id,
+                ob,
+                &format!(
+                    "hop {k} declares {} mode, but its laws are not checked inside a composition with hops that are not invertible (verify the hop on its own)",
+                    if self.stages[*k].mode == Mode::Lens {
+                        "lens"
+                    } else {
+                        "bijective"
+                    }
+                ),
+            )),
             Ob::Collision(k, i) => {
                 let st = &self.stages[*k];
                 let p = &st.preserve[*i].path;
@@ -974,6 +1002,12 @@ impl<'s> Ctx<'s> {
         let mut smt = Smt::new(self.strings.clone(), profile.clone());
         let mut inputs = vec![];
         match ob {
+            Ob::HopLaw(k, _) => {
+                return Err(Unsupported {
+                    at: format!("stage{k}"),
+                    reason: "the laws of a hop are not encoded inside a composition".into(),
+                });
+            }
             Ob::DomainSat => {
                 let x = Self::declare_input(&mut smt, &ir.source, "")?;
                 inputs.push((x, ir.source.clone()));
@@ -1105,7 +1139,7 @@ impl<'s> Ctx<'s> {
         let in_d = |x: &Value| check_value(x, &ir.source, "").is_ok();
         let in_e = |y: &Value| check_value(y, &ir.target, "").is_ok();
         match ob {
-            Ob::DomainSat => None,
+            Ob::DomainSat | Ob::HopLaw(..) => None,
             Ob::Totality => {
                 let x = &inputs[0];
                 if !in_d(x) {
