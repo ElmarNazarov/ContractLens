@@ -1631,3 +1631,209 @@ async fn stale_idempotency_reservations_are_taken_over() {
     assert_eq!(a["id"], b["id"]);
     assert_eq!(version_jobs(&t, &vid).await.len(), 1);
 }
+
+/// A GitHub-style delivery (`X-Hub-Signature-256` over the body).
+async fn hub_delivery(
+    t: &T,
+    provider: &str,
+    secret: &[u8],
+    delivery: &str,
+    body: &Value,
+) -> (StatusCode, Value) {
+    use hmac::{KeyInit, Mac};
+    let body = body.to_string();
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret).unwrap();
+    mac.update(body.as_bytes());
+    let sig = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+    let r = Request::builder()
+        .method("POST")
+        .uri(format!("/v1/webhooks/{provider}"))
+        .header("x-hub-signature-256", sig)
+        .header("x-github-delivery", delivery)
+        .header("x-github-event", "push")
+        .body(Body::from(body))
+        .unwrap();
+    let r = t.app.clone().oneshot(r).await.unwrap();
+    let s = r.status();
+    let b = r.into_body().collect().await.unwrap().to_bytes();
+    (
+        s,
+        serde_json::from_slice(&b).unwrap_or_else(|_| json!({"raw": String::from_utf8_lossy(&b)})),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn webhooks_are_scoped_to_the_bound_project() {
+    let d = tmp("hookscope");
+    let secrets = d.join("secrets");
+    std::fs::create_dir_all(&secrets).unwrap();
+    std::fs::write(secrets.join("acme-app"), "p1secret\n").unwrap();
+    let t = app(
+        "hookscope",
+        json!({"webhookSecretsDir": secrets.to_string_lossy()}),
+    )
+    .await;
+    let (pid, mid) = setup(&t).await;
+    let vid = approve_first(&t, &mid).await;
+    let other = t
+        .ok("POST", "/v1/projects", Some(json!({"name": "other"})))
+        .await;
+    let oid = other["id"].as_str().unwrap();
+    let hooks = format!("/v1/projects/{pid}/webhooks");
+    let bind = |repo: &str, secret: &str| json!({"provider": "github", "repository": repo, "secretRef": secret});
+    for bad in [
+        bind("acme/app", "../acme-app"),
+        bind("acme/app", "missing"),
+        bind("", "acme-app"),
+    ] {
+        let (s, v, _) = t.req("POST", &hooks, Some(bad), &[]).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    }
+    let (s, b, _) = t
+        .req("POST", &hooks, Some(bind("acme/app", "acme-app")), &[])
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    assert_eq!(b["projectId"], json!(pid));
+    assert!(b.get("secret").is_none(), "{b}");
+    let (s, v, _) = t
+        .req("POST", &hooks, Some(bind("acme/app", "acme-app")), &[])
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let list = t.ok("GET", &hooks, None).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+
+    // Routed by repository to the bound project, verified with that binding's secret.
+    let push = json!({"ref": "refs/heads/main", "repository": {"full_name": "acme/app"}});
+    let (s, v) = hub_delivery(&t, "github", b"p1secret", "g1", &push).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let events =
+        t.st.db
+            .list("webhook_event", Some(&pid), None, 100)
+            .await
+            .unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["bindingId"], b["id"]);
+    for p in [oid, "_webhooks"] {
+        assert!(
+            t.st.db
+                .list("webhook_event", Some(p), None, 100)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    // Another secret, an unbound repository, another provider: refused alike (which
+    // repositories are bound is not revealed).
+    let push2 = json!({"ref": "refs/heads/dev", "repository": {"full_name": "acme/app"}});
+    let (s, _) = hub_delivery(&t, "github", b"other", "g2", &push2).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let unbound = json!({"repository": {"full_name": "acme/other"}});
+    let (s, _) = hub_delivery(&t, "github", b"p1secret", "g3", &unbound).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = hub_delivery(&t, "gitlab", b"p1secret", "g4", &push2).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // Replay protections still hold.
+    let (s, _) = hub_delivery(&t, "github", b"p1secret", "g5", &push).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // A reported schema change enqueues a drift check in the bound project.
+    let schemas = t
+        .ok("GET", &format!("/v1/projects/{pid}/schemas"), None)
+        .await;
+    let erp = schemas["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "erp")
+        .unwrap()
+        .clone();
+    let from = erp["latestRevisionId"].as_str().unwrap().to_string();
+    let changed = ORDER.replace(r#""void"]"#, r#""void","refunded"]"#);
+    let rev = t
+        .ok(
+            "POST",
+            &format!("/v1/schemas/{}/revisions", erp["id"].as_str().unwrap()),
+            Some(json!({"name": "erp", "format": "jsonschema", "text": changed})),
+        )
+        .await;
+    let to = rev["id"].as_str().unwrap().to_string();
+    let change = json!({"repository": {"full_name": "acme/app"},
+                        "schemaChange": {"fromRevisionId": from, "toRevisionId": to}});
+    let (s, v) = hub_delivery(&t, "github", b"p1secret", "g6", &change).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let jid = v["driftJobs"][0].as_str().expect("drift job").to_string();
+    let job = t.wait(&jid).await;
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert_eq!(job["projectId"], json!(pid));
+    let drf = job["result"]["driftCheckId"].as_str().unwrap();
+    let check = t
+        .ok("GET", &format!("/v1/drift-checks/{drf}/results"), None)
+        .await;
+    assert_eq!(check["projectId"], json!(pid));
+    assert_eq!(
+        check["affectedMappingVersions"][0]["mappingVersionId"],
+        json!(vid),
+        "{check}"
+    );
+    // Revisions of another project are not drift-checked from this binding.
+    let foreign = t
+        .ok(
+            "POST",
+            &format!("/v1/projects/{oid}/schemas"),
+            Some(json!({"name": "erp", "format": "jsonschema", "text": ORDER})),
+        )
+        .await;
+    let fr = foreign["revision"]["id"].as_str().unwrap();
+    let change = json!({"repository": {"full_name": "acme/app"},
+                        "schemaChange": {"fromRevisionId": fr, "toRevisionId": to}});
+    let (s, v) = hub_delivery(&t, "github", b"p1secret", "g7", &change).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    assert_eq!(v["driftJobs"], json!([]), "{v}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_managers_bind_webhooks() {
+    let d = tmp("hookperm");
+    std::fs::write(d.join("s"), "x").unwrap();
+    let t = app_idle(
+        "hookperm",
+        json!({"mode": "team", "auth": team_tokens(&["alice", "bob", "eve"]),
+               "webhookSecretsDir": d.to_string_lossy()}),
+    )
+    .await;
+    let (alice, bob, eve) = (bearer("alice"), bearer("bob"), bearer("eve"));
+    let a = [("authorization", alice.as_str())];
+    let (_, p, _) = t
+        .req("POST", "/v1/projects", Some(json!({"name": "p"})), &a)
+        .await;
+    let pid = p["id"].as_str().unwrap();
+    t.req(
+        "POST",
+        &format!("/v1/projects/{pid}/members"),
+        Some(json!({"principal": "bob", "role": "Developer"})),
+        &a,
+    )
+    .await;
+    let hooks = format!("/v1/projects/{pid}/webhooks");
+    let body = json!({"provider": "github", "repository": "acme/app", "secretRef": "s"});
+    let (s, _, _) = t
+        .req(
+            "POST",
+            &hooks,
+            Some(body.clone()),
+            &[("authorization", bob.as_str())],
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _, _) = t
+        .req(
+            "POST",
+            &hooks,
+            Some(body.clone()),
+            &[("authorization", eve.as_str())],
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, v, _) = t.req("POST", &hooks, Some(body), &a).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+}

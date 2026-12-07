@@ -679,6 +679,7 @@ pub fn kind_prefix(kind: &str) -> &str {
         "bundle" => "bdl",
         "audit" => "aud",
         "webhook_event" => "whk",
+        "webhook_binding" => "whb",
         other => other,
     }
 }
