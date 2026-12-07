@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client, ContractLensError, isVerified, counterexamples } from "../dist/index.js";
+import { Client, ContractLensError, isVerified, counterexamples, narrowedScope } from "../dist/index.js";
 
 const ORDER = '{"title":"Order","type":"object","required":["id","status"],"properties":{"id":{"type":"string","maxLength":20},"status":{"type":"string","enum":["new","paid","void"]}}}';
 const INVOICE = '{"title":"Invoice","type":"object","required":["ref","state"],"properties":{"ref":{"type":"string","maxLength":20},"state":{"type":"string","enum":["open","done"]}}}';
@@ -54,4 +54,13 @@ test("sdk lifecycle against a real server", async (t) => {
   let n = 0;
   for await (const _ of c.paginate(`/v1/projects/${p.id}/audit`, 2)) n++;
   assert.ok(n >= 3);
+});
+
+test("narrowedScope lists the narrowings an inconclusive proof relies on", () => {
+  const job = (scope) => ({ id: "job_1", projectId: "p", kind: "verification", state: "succeeded", error: null,
+    result: { verdict: "inconclusive", report: { results: [], assumptions: [], ...(scope ? { narrowedScope: scope } : {}) } } });
+  assert.deepEqual(narrowedScope(job(["items: at most 8 items"])), ["items: at most 8 items"]);
+  assert.equal(isVerified(job(["items: at most 8 items"])), false);
+  assert.deepEqual(narrowedScope(job()), []);
+  assert.deepEqual(narrowedScope({ ...job(), result: null }), []);
 });

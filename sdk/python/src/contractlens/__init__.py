@@ -90,6 +90,9 @@ class JobResult:
     summary: dict[str, Any] | None
     obligations: list[Obligation] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
+    # Narrowings of the legal domain by the proof profile that PROVED results rely on; when
+    # non-empty the verdict is "inconclusive": the proofs hold only within that subset.
+    narrowed_scope: list[str] = field(default_factory=list)
 
     @property
     def proved(self) -> bool:
@@ -102,11 +105,12 @@ class JobResult:
 
 def _job(j: dict[str, Any]) -> JobResult:
     r = j.get("result") or {}
+    report = r.get("report") or {}
     obs = [
         Obligation(o["id"], o["status"], o.get("reason"), (o.get("empirical") or {}).get("status"), o.get("witness"))
-        for o in (r.get("report") or {}).get("results", [])
+        for o in report.get("results", [])
     ]
-    return JobResult(j["id"], j["kind"], j["state"], r.get("verdict"), r.get("summary"), obs, j)
+    return JobResult(j["id"], j["kind"], j["state"], r.get("verdict"), r.get("summary"), obs, j, list(report.get("narrowedScope") or []))
 
 
 class Client:
