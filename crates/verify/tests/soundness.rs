@@ -489,3 +489,55 @@ fn unmodeled_target_constraints_keep_target_validity_unknown() {
     assert_eq!(status(&rep, "target_validity"), Status::Proved);
     assert_eq!(rep.verdict, "verified");
 }
+
+/// A mixed chain lists the laws every invertible hop declares (UNKNOWN, not checked end to
+/// end) instead of silently leaving them out.
+#[test]
+fn mixed_composition_lists_every_hop_law() {
+    let s = solver();
+    let p = schema("p", vec![req("a", int(0, 5))]);
+    let q = schema("q", vec![req("b", int(0, 5))]);
+    let r_ = schema("r", vec![req("c", int(0, 5))]);
+    let pq = build(
+        &format!(
+            "{}mapping:\n  b: {{op: field, path: a}}\n",
+            head("p", "q", "bijective")
+        ),
+        &p,
+        &q,
+    );
+    let qr = build(
+        &format!(
+            "{}preserve: [b]\nmapping:\n  c: {{op: field, path: b}}\n",
+            head("q", "r", "preserve_selected")
+        ),
+        &q,
+        &r_,
+    );
+    let rp = build(
+        &format!(
+            "{}mapping:\n  a: {{op: field, path: c}}\n",
+            head("r", "p", "bijective")
+        ),
+        &r_,
+        &p,
+    );
+    for (chain, k) in [(vec![pq.clone(), qr.clone()], 0), (vec![qr, rp], 1)] {
+        let plan = contractlens_verify::plan(&chain);
+        let rep = Verifier::new(Some(&s)).verify_chain(&chain);
+        for law in ["roundtrip_left", "roundtrip_right", "inverse_totality"] {
+            let id = format!("{law}@stage{k}");
+            assert!(plan.contains(&id), "{plan:?}");
+            let o = rep.result(&id).unwrap_or_else(|| panic!("{id}: {rep:#?}"));
+            assert_eq!(o.status, Status::Unknown, "{o:#?}");
+            assert_eq!(o.kind, law);
+            assert!(o.empirical.is_none());
+            assert!(
+                o.reason.as_deref().unwrap().contains("composition"),
+                "{o:#?}"
+            );
+            assert!(rep.result(law).is_none());
+        }
+        assert_eq!(rep.verdict, "inconclusive");
+    }
+}
