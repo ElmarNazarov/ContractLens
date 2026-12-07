@@ -50,6 +50,8 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 .list li { padding: 10px 0; border-bottom: 1px solid var(--rule); display: flex; gap: 12px; align-items: baseline; justify-content: space-between; }
 .error { border-left: 4px solid var(--cx); background: var(--panel); padding: 10px 14px; margin: 12px 0; }
 .error ul { margin: 6px 0 0; padding-left: 18px; }
+.scope { border-left: 4px solid var(--unknown); background: var(--panel); padding: 10px 14px; margin: 12px 0; }
+.scope ul { margin: 6px 0; padding-left: 18px; }
 .ok { border-left: 4px solid var(--proved); background: var(--panel); padding: 10px 14px; margin: 12px 0; }
 .split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 32px; }
 
