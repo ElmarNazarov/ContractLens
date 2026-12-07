@@ -59,3 +59,16 @@ def test_sdk_lifecycle(api_url: str) -> None:
             c.job("job_00000000000000000000")
         with pytest.raises(cl.InvalidInput):
             c.add_mapping(p["id"], "not: [valid")
+
+
+def test_job_result_exposes_narrowed_scope() -> None:
+    raw = {
+        "id": "job_1",
+        "kind": "verification",
+        "state": "succeeded",
+        "result": {"verdict": "inconclusive", "summary": {}, "report": {"results": [], "narrowedScope": ["items: at most 8 items"]}},
+    }
+    r = cl._job(raw)
+    assert r.narrowed_scope == ["items: at most 8 items"] and not r.proved
+    raw["result"]["report"].pop("narrowedScope")
+    assert cl._job(raw).narrowed_scope == []
