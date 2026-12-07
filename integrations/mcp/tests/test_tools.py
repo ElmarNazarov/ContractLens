@@ -25,11 +25,25 @@ mapping:
 """
 
 
-def seed(url: str, mapping: str = LOSSY) -> dict[str, str]:
+# An unbounded source list proved only within the proof profile's item bound (docs/proof-scope.md).
+LIST_SRC = '{"title":"S","type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"integer"}}}}'
+LIST_TGT = '{"title":"T","type":"object","required":["v"],"properties":{"v":{"type":"array","maxItems":8,"items":{"type":"integer"}}}}'
+NARROWED = """apiVersion: contractlens.io/v1
+name: list-copy
+source: erp#S
+target: acc#T
+mode: explicit_loss
+lossPolicy: {allow: [items]}
+mapping:
+  v: {op: field, path: items}
+"""
+
+
+def seed(url: str, mapping: str = LOSSY, src: str = ORDER, tgt: str = INVOICE) -> dict[str, str]:
     c = httpx.Client(base_url=url)
     pid = c.post("/v1/projects", json={"name": "mcp"}).json()["id"]
-    c.post(f"/v1/projects/{pid}/schemas", json={"name": "erp", "format": "jsonschema", "text": ORDER}).raise_for_status()
-    c.post(f"/v1/projects/{pid}/schemas", json={"name": "acc", "format": "jsonschema", "text": INVOICE}).raise_for_status()
+    c.post(f"/v1/projects/{pid}/schemas", json={"name": "erp", "format": "jsonschema", "text": src}).raise_for_status()
+    c.post(f"/v1/projects/{pid}/schemas", json={"name": "acc", "format": "jsonschema", "text": tgt}).raise_for_status()
     m = c.post(f"/v1/projects/{pid}/mappings", json={"text": mapping}).json()
     v = c.post(f"/v1/mappings/{m['mapping']['id']}/approve", json={"revisionId": m["revision"]["id"]}).json()
     return {"project": pid, "mapping": m["mapping"]["id"], "version": v["id"]}
@@ -126,7 +140,8 @@ def test_evidence_ignores_compile_jobs_and_shows_revocation(api_url: str) -> Non
     async def run() -> None:
         async with Client(build(Api(api_url))) as client:
             job = await call(client, "verify_mapping", {"mapping_version_id": ids["version"], "samples": 100})
-            assert (await wait(client, job["jobId"]))["verdict"] == "verified"
+            done = await wait(client, job["jobId"])
+            assert done["verdict"] == "verified" and done["narrowedScope"] == []
             comp = await call(client, "compile_adapter", {"mapping_version_id": ids["version"], "targets": ["python"]})
             assert "jobId" in comp, comp
             await wait(client, comp["jobId"])
@@ -139,6 +154,23 @@ def test_evidence_ignores_compile_jobs_and_shows_revocation(api_url: str) -> Non
             assert "REVOKED" in summary and "wrong rounding" in summary
             evidence = (await client.read_resource(f"{base}/evidence")).contents[0].text
             assert "REVOKED" in evidence and "wrong rounding" in evidence
+
+    asyncio.run(run())
+
+
+def test_job_summary_reports_narrowed_scope(api_url: str) -> None:
+    ids = seed(api_url, NARROWED, LIST_SRC, LIST_TGT)
+
+    async def run() -> None:
+        async with Client(build(Api(api_url))) as client:
+            job = await call(client, "verify_mapping", {"mapping_version_id": ids["version"], "samples": 0})
+            j = await wait(client, job["jobId"])
+            assert j["verdict"] == "inconclusive", j
+            assert j["narrowedScope"], j
+            text = (
+                (await client.read_resource(f"contractlens://project/{ids['project']}/mapping/{ids['version']}/evidence")).contents[0].text
+            )
+            assert "Proved only within a narrowed scope" in text and j["narrowedScope"][0] in text
 
     asyncio.run(run())
 
