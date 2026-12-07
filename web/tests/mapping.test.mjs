@@ -32,3 +32,11 @@ test("mapping page: revoked versions, authenticated bundle download, newest jobs
   assert.match(src, /allItems(<[^>]*>)?\(/);
   assert.doesNotMatch(src, /jobs\?limit=50`\)\)\.items/);
 });
+
+test("job page shows the narrowed proof scope of an inconclusive report", () => {
+  const src = readFileSync(new URL("../app/jobs/[id]/page.tsx", import.meta.url), "utf8");
+  const messages = JSON.parse(readFileSync(new URL("../lib/messages.json", import.meta.url)));
+  assert.match(src, /report\?\.narrowedScope/);
+  assert.match(src, /t\("job\.narrowedScope"\)/);
+  for (const lang of ["en", "ru"]) assert.ok(messages[lang]["job.narrowedScope"], lang);
+});

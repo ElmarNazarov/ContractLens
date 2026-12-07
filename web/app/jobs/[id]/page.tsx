@@ -45,6 +45,8 @@ export default function Job() {
   const report = job.result?.report;
   const results: any[] = report?.results ?? [];
   const verdict = job.result?.verdict;
+  // Proofs that rely on a narrowing of the legal domain by the proof profile (docs/proof-scope.md).
+  const narrowed: string[] = report?.narrowedScope ?? [];
   const liveIds = Object.keys(live);
   const strip = results.length ? results.map((r) => ({ id: r.id, s: r.status })) : liveIds.map((k) => ({ id: k, s: live[k] }));
   const artifacts: any[] = job.result?.artifacts ?? [];
@@ -55,6 +57,13 @@ export default function Job() {
       {job.kind === "verification" && (
         <section aria-label={t("job.verdict")}>
           <p className={`verdict v-${verdict ?? ""}`}>{verdict ? t(`verdict.${verdict}`) : job.state === "queued" ? t("job.waiting") : job.state}</p>
+          {narrowed.length > 0 && (
+            <div className="scope" role="note">
+              <strong>{t("job.narrowedScope")}</strong>
+              <ul>{narrowed.map((n, i) => <li key={i}><code>{n}</code></li>)}</ul>
+              <span className="muted">{t("job.narrowedScopeHelp")}</span>
+            </div>
+          )}
           <div className="strip" role="img" aria-label={strip.map((x) => `${x.id}: ${t(`status.${x.s}`)}`).join(", ")}>
             {strip.map((x) => <a key={x.id} href={`#ob-${x.id}`} className={`s-${x.s}`} title={`${x.id}: ${t(`status.${x.s}`)}`} />)}
             {strip.length === 0 && <span className="s-pending" style={{ flex: 1 }} />}
