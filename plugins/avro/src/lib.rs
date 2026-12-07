@@ -76,7 +76,11 @@ fn entity_names(
     let mut owner = std::collections::BTreeMap::<String, &str>::new();
     for f in records {
         let s = short(f);
-        let n = if count[&s] == 1 { s } else { f.replace('.', "_") };
+        let n = if count[&s] == 1 {
+            s
+        } else {
+            f.replace('.', "_")
+        };
         if let Some(other) = owner.insert(n.clone(), f) {
             return Err(format!(
                 "Avro names '{other}' and '{f}' both map to entity name '{n}'"
@@ -91,7 +95,10 @@ fn rename_refs(v: &mut Value, names: &std::collections::BTreeMap<String, String>
     match v {
         Value::Object(o) => {
             if o.get("kind").and_then(Value::as_str) == Some("ref")
-                && let Some(n) = o.get("name").and_then(Value::as_str).and_then(|n| names.get(n))
+                && let Some(n) = o
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .and_then(|n| names.get(n))
             {
                 o.insert("name".into(), Value::String(n.clone()));
             }
