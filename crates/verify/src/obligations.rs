@@ -290,6 +290,18 @@ impl<'a> Verifier<'a> {
             } else {
                 self.check(&ctx, ob, &id)
             };
+            // Target constraints the importer could not model are not part of the encoded
+            // target validity: a proof of it says nothing about them (CL-FR-03).
+            if *ob == Ob::TargetValidity && r.status == Status::Proved {
+                let unmodeled = target_unmodeled(stages);
+                if !unmodeled.is_empty() {
+                    r.status = Status::Unknown;
+                    r.reason = Some(format!(
+                        "outside the certified fragment: the target has constraints the proof does not model: {}",
+                        unmodeled.join("; ")
+                    ));
+                }
+            }
             // Obligations outside the model (see `precondition`) get no empirical run: the
             // interpreter sees the same gap (or the property is not encoded at all).
             if r.status == Status::Unknown && *ob != Ob::DomainSat && !cancelled && pre.is_none() {
@@ -585,6 +597,25 @@ impl<'a> Verifier<'a> {
             witness: None,
         })
     }
+}
+
+/// Unmodeled schema constraints (recorded by the compiler as assumptions) that may concern a
+/// target. On a source they only widen the domain, which is sound; on a target they make the
+/// encoded validity weaker than the real one. The assumption text does not always say which
+/// side a constraint is on, so only those explicitly marked `source` are left out.
+fn target_unmodeled(stages: &[TransformIr]) -> Vec<String> {
+    const MARK: &str = "unmodeled constraint ";
+    const SUFFIX: &str = " is over-approximated in proofs";
+    dedup(
+        stages
+            .iter()
+            .flat_map(|s| &s.assumptions)
+            .filter_map(|a| {
+                let a = a.strip_prefix("target ").unwrap_or(a).strip_prefix(MARK)?;
+                Some(a.strip_suffix(SUFFIX).unwrap_or(a).to_string())
+            })
+            .collect(),
+    )
 }
 
 fn dedup(mut v: Vec<String>) -> Vec<String> {

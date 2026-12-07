@@ -443,3 +443,49 @@ fn solver_timeout_or_unknown_is_never_proved() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A target constraint the importer could not model (here a UNIQUE-like keyword) is not part of
+/// the encoded target validity: `target_validity` must not be PROVED while it may be violated.
+#[test]
+fn unmodeled_target_constraints_keep_target_validity_unknown() {
+    let s = solver();
+    let p = schema("p", vec![req("a", int(0, 5))]);
+    let mut q = schema("q", vec![req("b", int(0, 5))]);
+    let y = format!(
+        "{}mapping:\n  b: {{op: field, path: a}}\n",
+        head("p", "q", "preserve_selected")
+    );
+    let rep = Verifier::new(Some(&s)).verify(&build(&y, &p, &q));
+    assert_eq!(status(&rep, "target_validity"), Status::Proved);
+    assert_eq!(rep.verdict, "verified");
+
+    q.unsupported
+        .push(contractlens_core::schema::OpaqueConstraint {
+            path: "/properties/b".into(),
+            keyword: "x-unique".into(),
+            value: serde_json::json!(true),
+            reason: "keyword not modeled; retained".into(),
+        });
+    let ir = build(&y, &p, &q);
+    let rep = Verifier::new(Some(&s)).verify(&ir);
+    let t = rep.result("target_validity").unwrap();
+    assert_eq!(t.status, Status::Unknown, "{t:#?}");
+    let why = t.reason.as_deref().unwrap();
+    assert!(
+        why.contains("x-unique") && why.contains("/properties/b"),
+        "{why}"
+    );
+    assert_eq!(status(&rep, "totality"), Status::Proved);
+    assert_never_proved_unscoped(&rep);
+
+    // A constraint known to be on the source side stays a sound over-approximation.
+    let mut src_side = ir.clone();
+    for a in &mut src_side.assumptions {
+        if a.starts_with("unmodeled constraint") {
+            *a = format!("source {a}");
+        }
+    }
+    let rep = Verifier::new(Some(&s)).verify(&src_side);
+    assert_eq!(status(&rep, "target_validity"), Status::Proved);
+    assert_eq!(rep.verdict, "verified");
+}
