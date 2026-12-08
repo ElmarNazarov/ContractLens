@@ -511,6 +511,191 @@ fn currency_of_an_amount_must_come_from_its_currency_field() {
     }
 }
 
+fn vec_of(item: Ty) -> Ty {
+    Ty::Vector {
+        item: Box::new(item),
+        min_len: 0,
+        max_len: Some(10),
+        unique: false,
+    }
+}
+
+fn rec(fields: Vec<Field>) -> Ty {
+    Ty::Record {
+        fields,
+        closed: true,
+    }
+}
+
+fn warnings(d: &[Diagnostic]) -> Vec<String> {
+    d.iter()
+        .filter(|x| x.severity == Severity::Warning)
+        .map(|x| x.code.clone())
+        .collect()
+}
+
+/// Units inside nested records and vectors: whole-record and whole-vector copies, `vmap`
+/// bodies and vectors of scalars are compared field by field; nested data whose units cannot
+/// be traced to a source field is reported as UNIT_UNCHECKED instead of passing silently.
+#[test]
+fn nested_units_are_checked_through_records_and_vectors() {
+    let len = |u: &str| annotated("len", dec(3), unit(Some(u), Some("length")));
+    let src = schema(
+        "s",
+        vec![
+            Field::new("r", rec(vec![len("cm")]), true, false),
+            Field::new("xs", vec_of(rec(vec![len("cm")])), true, false),
+            annotated("ns", vec_of(dec(3)), unit(Some("cm"), Some("length"))),
+        ],
+    );
+    let tgt = |name: &str, u: &str| {
+        let f = match name {
+            "r" => Field::new("r", rec(vec![len(u)]), true, false),
+            "xs" => Field::new("xs", vec_of(rec(vec![len(u)])), true, false),
+            _ => annotated("ns", vec_of(dec(3)), unit(Some(u), Some("length"))),
+        };
+        schema("t", vec![f])
+    };
+    let vmap_xs = "{op: vmap, value: {op: field, path: xs}, body: {op: record, fields: {len: {op: get, value: {op: item}, path: len}}}}";
+    let cases = [
+        ("r", "{op: field, path: r}".to_string()),
+        ("xs", "{op: field, path: xs}".to_string()),
+        ("xs", vmap_xs.to_string()),
+        (
+            "ns",
+            "{op: vmap, value: {op: field, path: ns}, body: {op: item}}".to_string(),
+        ),
+        (
+            "r",
+            "{op: record, fields: {len: {op: get, value: {op: field, path: r}, path: len}}}"
+                .to_string(),
+        ),
+        (
+            "xs",
+            "{op: vmap, value: {op: field, path: xs}, body: {op: item}}".to_string(),
+        ),
+    ];
+    for (out, e) in &cases {
+        let y = format!("{}mapping:\n  {out}: {e}\n", head("preserve_selected"));
+        let (ir, d) = build(&y, &src, &tgt(out, "m"));
+        assert!(ir.is_none(), "{e}");
+        assert!(
+            errors(&d).contains(&"TYPE_UNIT_MISMATCH".to_string()),
+            "{e}: {d:?}"
+        );
+        let (ir, d) = build(&y, &src, &tgt(out, "cm"));
+        ok(ir, &d);
+        assert!(
+            !warnings(&d).contains(&"UNIT_UNCHECKED".to_string()),
+            "{e}: {d:?}"
+        );
+    }
+    // A dimension mismatch inside a copied record is reported as well.
+    let y = format!(
+        "{}mapping:\n  r: {{op: field, path: r}}\n",
+        head("preserve_selected")
+    );
+    let t = schema(
+        "t",
+        vec![Field::new(
+            "r",
+            rec(vec![annotated(
+                "len",
+                dec(3),
+                unit(Some("cm"), Some("mass")),
+            )]),
+            true,
+            false,
+        )],
+    );
+    let (ir, d) = build(&y, &src, &t);
+    assert!(ir.is_none());
+    assert!(
+        errors(&d).contains(&"TYPE_DIMENSION_MISMATCH".to_string()),
+        "{d:?}"
+    );
+    // Not determinable (the filtered vector is computed, not a source field): a warning.
+    let y = format!(
+        "{}mapping:\n  xs: {{op: filter, value: {vmap_xs}, pred: {{op: lit, value: true}}, loss: drops none}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&y, &src, &tgt("xs", "m"));
+    ok(ir, &d);
+    assert!(
+        warnings(&d).contains(&"UNIT_UNCHECKED".to_string()),
+        "{d:?}"
+    );
+}
+
+#[test]
+fn nested_amounts_take_their_currency_from_their_own_currency_field() {
+    let cur = |c: &str| Annotations {
+        currency_field: Some(c.into()),
+        ..Default::default()
+    };
+    let line = rec(vec![
+        annotated("amount", dec(2), cur("currency")),
+        Field::new("currency", en(&["EUR", "USD"]), true, false),
+        Field::new("other", en(&["EUR", "USD"]), true, false),
+    ]);
+    let s = schema("s", vec![Field::new("lines", vec_of(line), true, false)]);
+    let t = schema(
+        "t",
+        vec![Field::new(
+            "lines",
+            vec_of(rec(vec![
+                annotated("total", dec(2), cur("cur")),
+                Field::new("cur", en(&["EUR", "USD"]), true, false),
+            ])),
+            true,
+            false,
+        )],
+    );
+    let y = |c: &str| {
+        format!(
+            "{}mapping:\n  lines: {{op: vmap, value: {{op: field, path: lines}}, body: {{op: record, fields: {{total: {{op: get, value: {{op: item}}, path: amount}}, cur: {{op: get, value: {{op: item}}, path: {c}}}}}}}}}\n",
+            head("preserve_selected")
+        )
+    };
+    let (ir, d) = build(&y("currency"), &s, &t);
+    ok(ir, &d);
+    let (ir, d) = build(&y("other"), &s, &t);
+    assert!(ir.is_none());
+    assert!(
+        errors(&d).contains(&"TYPE_CURRENCY_MISMATCH".to_string()),
+        "{d:?}"
+    );
+    // Copying whole lines keeps each field's value, so the target amount must name the same
+    // currency field as the source amount.
+    let copy = |c: &str| {
+        schema(
+            "t",
+            vec![Field::new(
+                "lines",
+                vec_of(rec(vec![
+                    annotated("amount", dec(2), cur(c)),
+                    Field::new("currency", en(&["EUR", "USD"]), true, false),
+                    Field::new("other", en(&["EUR", "USD"]), true, false),
+                ])),
+                true,
+                false,
+            )],
+        )
+    };
+    let y = format!(
+        "{}mapping:\n  lines: {{op: field, path: lines}}\n",
+        head("preserve_selected")
+    );
+    let (ir, d) = build(&y, &s, &copy("currency"));
+    ok(ir, &d);
+    let (ir, d) = build(&y, &s, &copy("other"));
+    assert!(ir.is_none());
+    assert!(
+        errors(&d).contains(&"TYPE_CURRENCY_MISMATCH".to_string()),
+        "{d:?}"
+    );
+}
+
 // --- lens complement binding --------------------------------------------------------------
 
 fn lens_ir() -> TransformIr {

@@ -30,6 +30,9 @@ pub struct Checker<'a> {
     /// Iteration scopes (`vmap`/`filter`/`fold` items and `fold` accumulators), innermost
     /// last; mirrors the runtime `Env::items` stack. `true` marks an accumulator.
     scopes: Vec<(Ty, bool)>,
+    /// Unit tags of the iteration scopes during the unit check, mirroring `scopes`; `true`
+    /// marks a scope whose items are source data with traceable nested annotations.
+    unit_scopes: Vec<(UnitTag, bool)>,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -181,6 +184,7 @@ impl<'a> Checker<'a> {
             input,
             complement,
             scopes: vec![],
+            unit_scopes: vec![],
             diags: vec![],
         }
     }
@@ -1050,7 +1054,8 @@ impl<'a> Checker<'a> {
                 node,
             });
         }
-        self.check_currencies(&res, &tags, fields, base);
+        let produced: Vec<(&str, &Node)> = res.iter().map(|o| (o.name.as_str(), &o.node)).collect();
+        self.check_currencies(&produced, &tags, fields, base);
         for f in fields {
             if f.required && !outs.contains_key(&f.name) {
                 self.diags.push(Diagnostic::error(
@@ -1070,8 +1075,34 @@ impl<'a> Checker<'a> {
 struct UnitTag {
     unit: Option<String>,
     dimension: Option<String>,
-    /// Input path of the field that holds this amount's currency.
-    currency: Option<Vec<String>>,
+    /// Where this amount's currency lives (see [`CurSrc`]).
+    currency: Option<CurSrc>,
+}
+
+/// A value read straight from the data: an input path (`None`) or a path inside the item of
+/// the iteration scope at the given depth (`Some(depth)`).
+type CurSrc = (Option<u32>, Vec<String>);
+
+/// Whether a type has unit, dimension or currency annotations below its top level.
+fn nested_annotated(t: &Ty) -> bool {
+    match t {
+        Ty::Record { fields, .. } => fields.iter().any(|f| {
+            let a = &f.annotations;
+            a.unit.is_some()
+                || a.dimension.is_some()
+                || a.currency_field.is_some()
+                || nested_annotated(&f.ty)
+        }),
+        Ty::Vector { item, .. } => nested_annotated(item),
+        _ => false,
+    }
+}
+
+fn cur_name((d, p): &CurSrc) -> String {
+    match d {
+        Some(_) => format!("item.{}", p.join(".")),
+        None => p.join("."),
+    }
 }
 
 impl Checker<'_> {
@@ -1105,7 +1136,33 @@ impl Checker<'_> {
         }
     }
 
+    /// The data location a node reads unchanged, if any.
+    fn currency_src(&self, n: &Node) -> Option<CurSrc> {
+        match &n.op {
+            Op::Field { path } => Some((None, path.clone())),
+            Op::Item { depth } => Some((Some(*depth), vec![])),
+            Op::Get { path } => self.currency_src(&n.args[0]).map(|(d, mut p)| {
+                p.extend(path.iter().cloned());
+                (d, p)
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether the annotations inside `n.ty` are those of the source data it reads, i.e. the
+    /// value is a (part of a) source field rather than something computed.
+    fn traced(&self, n: &Node) -> bool {
+        match &n.op {
+            Op::Field { .. } | Op::Complement { .. } | Op::Lit { .. } => true,
+            Op::Get { .. } | Op::Index { .. } | Op::Filter { .. } => self.traced(&n.args[0]),
+            Op::Item { depth } => self.unit_scopes.get(*depth as usize).is_some_and(|s| s.1),
+            _ => false,
+        }
+    }
+
     /// Infer the unit tag of a checked node, reporting mixed units inside the expression.
+    /// Iteration bodies see the tag of the vector they iterate (`unit_scopes` mirrors the
+    /// type checker's scope stack, so `item`/`acc` depths index it directly).
     fn units(&mut self, n: &Node) -> UnitTag {
         let of = |f: &Field| UnitTag {
             unit: f.annotations.unit.clone(),
@@ -1122,7 +1179,7 @@ impl Checker<'_> {
                 if let Some(c) = &f.annotations.currency_field {
                     let mut p = path[..path.len() - 1].to_vec();
                     p.extend(path_of(c));
-                    u.currency = Some(p);
+                    u.currency = Some((None, p));
                 }
                 u
             }
@@ -1133,7 +1190,68 @@ impl Checker<'_> {
                 .unwrap_or_default(),
             Op::Get { path } => {
                 self.units(&n.args[0]);
-                n.args[0].ty.field_at(path).map(of).unwrap_or_default()
+                let Some(f) = n.args[0].ty.field_at(path) else {
+                    return UnitTag::default();
+                };
+                let mut u = of(f);
+                if let (Some(c), Some((d, p))) =
+                    (&f.annotations.currency_field, self.currency_src(n))
+                {
+                    let mut p = p[..p.len() - 1].to_vec();
+                    p.extend(path_of(c));
+                    u.currency = Some((d, p));
+                }
+                u
+            }
+            Op::Item { depth } | Op::Acc { depth } => self
+                .unit_scopes
+                .get(*depth as usize)
+                .map(|s| s.0.clone())
+                .unwrap_or_default(),
+            // The annotation of a vector field applies to its items.
+            Op::Index { .. } => self.units(&n.args[0]),
+            Op::Vmap => {
+                let v = self.units(&n.args[0]);
+                let tr = self.traced(&n.args[0]);
+                self.unit_scopes.push((
+                    UnitTag {
+                        currency: None,
+                        ..v
+                    },
+                    tr,
+                ));
+                let b = self.units(&n.args[1]);
+                self.unit_scopes.pop();
+                b
+            }
+            Op::Filter { .. } => {
+                let v = self.units(&n.args[0]);
+                let tr = self.traced(&n.args[0]);
+                let item = UnitTag {
+                    currency: None,
+                    ..v.clone()
+                };
+                self.unit_scopes.push((item, tr));
+                self.units(&n.args[1]);
+                self.unit_scopes.pop();
+                v
+            }
+            Op::Fold { .. } => {
+                let v = self.units(&n.args[0]);
+                let tr = self.traced(&n.args[0]);
+                let i = self.units(&n.args[1]);
+                self.unit_scopes.push((
+                    UnitTag {
+                        currency: None,
+                        ..v
+                    },
+                    tr,
+                ));
+                self.unit_scopes.push((i.clone(), false));
+                let b = self.units(&n.args[2]);
+                self.unit_scopes.pop();
+                self.unit_scopes.pop();
+                self.join_units(i, b, &n.at)
             }
             Op::Neg | Op::Rescale { .. } | Op::CastExact { .. } => self.units(&n.args[0]),
             // Explicit conversions: the unit changes as written by the author, the physical
@@ -1173,23 +1291,13 @@ impl Checker<'_> {
         }
     }
 
-    /// Compare the inferred unit of an output with the target field's annotations.
+    /// Compare the inferred unit of an output with the target field's annotations, including
+    /// the annotated fields nested inside records and vectors.
     fn check_units_into(&mut self, n: &Node, f: &Field, at: &str) -> UnitTag {
-        if let (Op::Record { names }, Ty::Record { fields, .. }) = (&n.op, &f.ty) {
-            for (name, a) in names.iter().zip(&n.args) {
-                match fields.iter().find(|x| &x.name == name) {
-                    Some(sf) => {
-                        self.check_units_into(a, sf, &format!("{at}/{name}"));
-                    }
-                    None => {
-                        self.units(a);
-                    }
-                }
-            }
-            return UnitTag::default();
-        }
-        let u = self.units(n);
-        let t = &f.annotations;
+        self.check_units_ty(n, Some(&f.annotations), &f.ty, at)
+    }
+
+    fn mismatch(&mut self, u: &UnitTag, t: &crate::schema::Annotations, at: &str) {
         if let (Some(su), Some(tu)) = (&u.unit, &t.unit)
             && su != tu
         {
@@ -1208,14 +1316,143 @@ impl Checker<'_> {
                 format!("value of dimension '{sd}' assigned to a field of dimension '{td}'"),
             ));
         }
+    }
+
+    fn unchecked(&mut self, at: &str) {
+        self.warn(
+            "UNIT_UNCHECKED",
+            at,
+            "units, dimensions or currencies of this nested value cannot be traced to a source field and are not checked against the target annotations",
+        );
+    }
+
+    /// Check value `n` against a target of type `ty` whose own annotations are `ann` (`None`
+    /// for vector items, which share the annotations of the vector field).
+    fn check_units_ty(
+        &mut self,
+        n: &Node,
+        ann: Option<&crate::schema::Annotations>,
+        ty: &Ty,
+        at: &str,
+    ) -> UnitTag {
+        let structured = matches!(ty, Ty::Record { .. } | Ty::Vector { .. });
+        match (&n.op, ty) {
+            (Op::Record { names }, Ty::Record { fields, .. }) => {
+                let mut tags = vec![];
+                for (name, a) in names.iter().zip(&n.args) {
+                    match fields.iter().find(|x| &x.name == name) {
+                        Some(sf) => {
+                            let at = format!("{at}/{name}");
+                            let u = self.check_units_ty(a, Some(&sf.annotations), &sf.ty, &at);
+                            tags.push((name.clone(), u));
+                        }
+                        None => {
+                            self.units(a);
+                        }
+                    }
+                }
+                let outs: Vec<(&str, &Node)> =
+                    names.iter().map(String::as_str).zip(&n.args).collect();
+                self.check_currencies(&outs, &tags, fields, at);
+                return UnitTag::default();
+            }
+            (Op::Vmap, Ty::Vector { item, .. }) => {
+                let v = self.units(&n.args[0]);
+                let tr = self.traced(&n.args[0]);
+                self.unit_scopes.push((
+                    UnitTag {
+                        currency: None,
+                        ..v
+                    },
+                    tr,
+                ));
+                let b = self.check_units_ty(&n.args[1], ann, item, &format!("{at}/*"));
+                self.unit_scopes.pop();
+                return b;
+            }
+            (Op::Vector, Ty::Vector { item, .. }) => {
+                for (i, a) in n.args.iter().enumerate() {
+                    self.check_units_ty(a, ann, item, &format!("{at}/{i}"));
+                }
+                return UnitTag::default();
+            }
+            (Op::If, _) if structured => {
+                self.units(&n.args[0]);
+                let a = self.check_units_ty(&n.args[1], ann, ty, at);
+                let b = self.check_units_ty(&n.args[2], ann, ty, at);
+                return self.join_units(a, b, &n.at);
+            }
+            (Op::Coalesce { .. }, _) if structured => {
+                let mut acc = self.check_units_ty(&n.args[0], ann, ty, at);
+                for a in &n.args[1..] {
+                    let b = self.check_units_ty(a, ann, ty, at);
+                    acc = self.join_units(acc, b, &n.at);
+                }
+                return acc;
+            }
+            _ => {}
+        }
+        let u = self.units(n);
+        if let Some(t) = ann {
+            self.mismatch(&u, t, at);
+            // A field of a computed record has no traceable annotations.
+            let wants = (t.unit.is_some() && u.unit.is_none())
+                || (t.dimension.is_some() && u.dimension.is_none());
+            if wants && matches!(n.op, Op::Get { .. }) && !self.traced(&n.args[0]) {
+                self.unchecked(at);
+            }
+        }
+        if nested_annotated(ty) {
+            if self.traced(n) {
+                self.compare_nested(&n.ty, ty, at);
+            } else {
+                self.unchecked(at);
+            }
+        }
         u
     }
 
+    /// Pairwise comparison of the annotated fields of a source type copied as a whole into a
+    /// target type (records by field name, vectors by item).
+    fn compare_nested(&mut self, s: &Ty, t: &Ty, at: &str) {
+        match (s, t) {
+            (Ty::Record { fields: sf, .. }, Ty::Record { fields: tf, .. }) => {
+                for tfield in tf {
+                    let Some(sfield) = sf.iter().find(|x| x.name == tfield.name) else {
+                        continue;
+                    };
+                    let at = format!("{at}/{}", tfield.name);
+                    let (sa, ta) = (&sfield.annotations, &tfield.annotations);
+                    let u = UnitTag {
+                        unit: sa.unit.clone(),
+                        dimension: sa.dimension.clone(),
+                        currency: None,
+                    };
+                    self.mismatch(&u, ta, &at);
+                    if let (Some(sc), Some(tc)) = (&sa.currency_field, &ta.currency_field)
+                        && sc != tc
+                    {
+                        self.diags.push(Diagnostic::error(
+                            "TYPE_CURRENCY_MISMATCH",
+                            &at,
+                            format!("the amount's currency is in source field '{sc}', but the copied record keeps the target currency in '{tc}'"),
+                        ));
+                    }
+                    self.compare_nested(&sfield.ty, &tfield.ty, &at);
+                }
+            }
+            (Ty::Vector { item: a, .. }, Ty::Vector { item: b, .. }) => {
+                self.compare_nested(a, b, &format!("{at}/*"));
+            }
+            _ => {}
+        }
+    }
+
     /// A target amount whose currency lives in a sibling field must take that currency from
-    /// the source amount's own currency field (top-level outputs).
+    /// the source amount's own currency field (top-level outputs and record literals).
     fn check_currencies(
         &mut self,
-        res: &[Output],
+        outs: &[(&str, &Node)],
         tags: &[(String, UnitTag)],
         fields: &[Field],
         base: &str,
@@ -1227,16 +1464,16 @@ impl Checker<'_> {
             let (Some(tc), Some(sc)) = (&f.annotations.currency_field, &u.currency) else {
                 continue;
             };
-            let ok = res
+            let ok = outs
                 .iter()
-                .any(|o| &o.name == tc && matches!(&o.node.op, Op::Field { path } if path == sc));
+                .any(|(o, node)| *o == tc.as_str() && self.currency_src(node).as_ref() == Some(sc));
             if !ok {
                 self.diags.push(Diagnostic::error(
                     "TYPE_CURRENCY_MISMATCH",
                     format!("{base}/{tc}"),
                     format!(
                         "'{name}' is an amount in the currency of source field '{}'; target currency field '{tc}' must be assigned from it",
-                        sc.join(".")
+                        cur_name(sc)
                     ),
                 ));
             }
