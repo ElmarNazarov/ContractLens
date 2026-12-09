@@ -165,14 +165,17 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
 
     @mcp.tool(annotations=READ)
     async def get_job(job_id: str) -> dict[str, Any]:
-        """State and verdict of a verification or compilation job."""
+        """State and verdict of a verification or compilation job. A non-empty narrowedScope lists
+        the narrowings of the legal domain the proofs rely on (verdict inconclusive)."""
         j = await api.call("GET", f"/v1/verification-jobs/{_id(job_id, 'job_id')}")
+        r = j.get("result") or {}
         return {
             "jobId": j["id"],
             "kind": j["kind"],
             "state": j["state"],
-            "verdict": (j.get("result") or {}).get("verdict"),
-            "summary": (j.get("result") or {}).get("summary"),
+            "verdict": r.get("verdict"),
+            "summary": r.get("summary"),
+            "narrowedScope": list((r.get("report") or {}).get("narrowedScope") or []),
             "error": j.get("error"),
         }
 
@@ -276,6 +279,8 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
             return "\n".join(head + ([""] if len(head) > 2 else []) + ["No verification has run. Status: **not verified**."]) + "\n"
         j = jobs[-1]
         o = await api.call("GET", f"/v1/verification-jobs/{j['id']}/obligations")
+        full = await api.call("GET", f"/v1/verification-jobs/{j['id']}")
+        narrowed = ((full.get("result") or {}).get("report") or {}).get("narrowedScope") or []
         done = [x for x in jobs if x.get("state") == "succeeded"]
         lines = [
             *head,
@@ -294,6 +299,8 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         for ob in o.get("obligations") or []:
             emp = (ob.get("empirical") or {}).get("status", "")
             lines.append(f"| {ob['id']} | {ob['status']} | {emp} | {(ob.get('reason') or '').replace('|', '/')[:200]} |")
+        if narrowed:
+            lines += ["", "Proved only within a narrowed scope that the runtime does not enforce:"] + [f"- {n}" for n in narrowed]
         if o.get("assumptions"):
             lines += ["", "Assumptions:"] + [f"- {a}" for a in o["assumptions"]]
         return "\n".join(lines) + "\n"

@@ -46,6 +46,36 @@ fn drift_reports_string_min_len_and_format() {
 }
 
 #[test]
+fn drift_reports_string_format_changes() {
+    // No importer sets a string format; a hand-built schema IR can carry one.
+    let mk = |format: Option<&str>| {
+        let mut s = SchemaIr::new("x", "schema-ir", "", "d".into());
+        s.entities.insert(
+            "R".into(),
+            Ty::String {
+                min_len: 0,
+                max_len: None,
+                pattern: None,
+                format: format.map(String::from),
+            },
+        );
+        s
+    };
+    let fc = |a, b| -> Vec<Impact> {
+        drift::diff(&mk(a), &mk(b))
+            .changes
+            .into_iter()
+            .filter(|c| c.kind == "format_changed")
+            .map(|c| c.impact)
+            .collect()
+    };
+    assert_eq!(fc(None, Some("email")), vec![Impact::Narrowing]);
+    assert_eq!(fc(Some("email"), None), vec![Impact::Widening]);
+    assert_eq!(fc(Some("email"), Some("uri")), vec![Impact::Breaking]);
+    assert!(fc(Some("email"), Some("email")).is_empty());
+}
+
+#[test]
 fn drift_reports_decimal_fraction_digits() {
     let mk = |mfd: Option<u32>| {
         let mut s = SchemaIr::new("x", "schema-ir", "", "d".into());
@@ -208,6 +238,32 @@ fn jsonschema_integer_bounds_do_not_wrap() {
     );
     assert!(has_unsupported(&s, "/properties/c", "minimum"));
     assert!(has_unsupported(&s, "/properties/c", "maximum"));
+}
+
+#[test]
+fn jsonschema_exclusive_integer_bounds_at_i64_limits_are_retained() {
+    let s = import(
+        "x",
+        &js(concat!(
+            r#""a":{"type":"integer","exclusiveMinimum":9223372036854775807},"#,
+            r#""b":{"type":"integer","exclusiveMaximum":-9223372036854775808},"#,
+            r#""c":{"type":"integer","minimum":9223372036854775807,"exclusiveMinimum":true},"#,
+            r#""d":{"type":"integer","maximum":-9223372036854775808,"exclusiveMaximum":true}"#
+        )),
+        Format::JsonSchema,
+        &opts(),
+    )
+    .unwrap();
+    // The bound cannot be represented one step further; the side stays unbounded (a wider
+    // domain) but the dropped bound is retained as unsupported, never silently lost.
+    assert!(
+        has_unsupported(&s, "/properties/a", "exclusiveMinimum"),
+        "{:?}",
+        s.unsupported
+    );
+    assert!(has_unsupported(&s, "/properties/b", "exclusiveMaximum"));
+    assert!(has_unsupported(&s, "/properties/c", "exclusiveMinimum"));
+    assert!(has_unsupported(&s, "/properties/d", "exclusiveMaximum"));
 }
 
 #[test]
@@ -407,6 +463,55 @@ fn odata_collection_facets_and_validation_annotations() {
         "ERP.Order/Tags",
         "Validation.AllowedValues"
     ));
+}
+
+#[test]
+fn odata_aliased_and_unknown_annotation_terms_are_retained() {
+    let xml = r#"<?xml version="1.0"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+ <edmx:Reference Uri="https://oasis-tcs.github.io/odata-vocabularies/vocabularies/Org.OData.Validation.V1.xml">
+  <edmx:Include Namespace="Org.OData.Validation.V1" Alias="V"/>
+ </edmx:Reference>
+ <edmx:Reference Uri="https://oasis-tcs.github.io/odata-vocabularies/vocabularies/Org.OData.Core.V1.xml">
+  <edmx:Include Namespace="Org.OData.Core.V1" Alias="C"/>
+ </edmx:Reference>
+ <edmx:Reference Uri="https://example.com/vocab.xml">
+  <edmx:Include Namespace="Acme.Rules.V1" Alias="Acme"/>
+ </edmx:Reference>
+ <edmx:DataServices><Schema Namespace="ERP" Alias="E" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+  <EntityType Name="Order">
+   <Property Name="Code" Type="Edm.String">
+     <Annotation Term="V.Pattern" String="^[A-Z]+$"/>
+     <Annotation Term="C.Description" String="order code"/>
+   </Property>
+   <Property Name="Qty" Type="Edm.Int32">
+     <Annotation Term="Acme.Positive" Bool="true"/>
+   </Property>
+  </EntityType>
+  <Annotations Target="E.Order/Qty"><Annotation Term="V.Minimum" Int="1"/></Annotations>
+ </Schema></edmx:DataServices></edmx:Edmx>"#;
+    let s = import("o", xml, Format::Odata, &opts()).unwrap();
+    // The alias resolves to the vocabulary namespace.
+    assert!(
+        has_unsupported(&s, "Order/Code", "Org.OData.Validation.V1.Pattern"),
+        "{:?}",
+        s.unsupported
+    );
+    assert!(has_unsupported(
+        &s,
+        "E.Order/Qty",
+        "Org.OData.Validation.V1.Minimum"
+    ));
+    // A term of an unknown vocabulary is not modeled either, so it is retained.
+    assert!(has_unsupported(&s, "Order/Qty", "Acme.Rules.V1.Positive"));
+    // Documentation-only Core terms do not constrain values.
+    assert!(
+        !s.unsupported
+            .iter()
+            .any(|u| u.keyword.ends_with("Description")),
+        "{:?}",
+        s.unsupported
+    );
 }
 
 // ---------------------------------------------------------------- CSV

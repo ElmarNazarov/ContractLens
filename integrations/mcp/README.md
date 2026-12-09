@@ -10,7 +10,7 @@ Typed MCP tools over the ContractLens REST API, built on the official MCP Python
 | `validate_mapping` | read | parse + type-check, nothing stored |
 | `generate_obligations` | read | obligations a verification will check |
 | `verify_mapping` | job | starts a verification job, returns a handle |
-| `get_job`, `get_counterexamples`, `get_proof_scope` | read | status, validated witnesses, exact proof scope |
+| `get_job`, `get_counterexamples`, `get_proof_scope` | read | status (with any narrowed proof scope), validated witnesses, exact proof scope |
 | `compile_adapter`, `get_artifacts` | job/read | compile a *verified* version; artifact refs and digests |
 | `check_drift`, `compose_contracts` | job | schema drift impact; multi-hop verification |
 | `export_contract_bundle` | job | signed evidence bundle, returned as id + digest |

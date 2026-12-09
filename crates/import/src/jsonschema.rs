@@ -426,10 +426,19 @@ impl Ctx<'_> {
                         (Some(a), Some(b)) => Some(a.min(b)),
                         (a, b) => a.or(b),
                     };
+                    // An exclusive bound whose next integer leaves the 64-bit range leaves that
+                    // side unbounded; the keyword is retained as unsupported, never dropped.
+                    let mut dropped: Vec<&str> = vec![];
+                    let mut step = |v: Option<i64>, k: &'static str| {
+                        if v.is_none() {
+                            dropped.push(k);
+                        }
+                        v
+                    };
                     // ceil(m), or the next integer when exclusive (OAS 3.0 boolean form) and m is integral.
                     if let Some((c, integral)) = bound("minimum", true) {
                         let c = if excl_bool("exclusiveMinimum") && integral {
-                            c.checked_add(1)
+                            step(c.checked_add(1), "exclusiveMinimum")
                         } else {
                             Some(c)
                         };
@@ -437,18 +446,27 @@ impl Ctx<'_> {
                     }
                     // exclusiveMinimum m (2020-12): floor(m) + 1.
                     if let Some((f, _)) = bound("exclusiveMinimum", false) {
-                        min = lo(min, f.checked_add(1));
+                        min = lo(min, step(f.checked_add(1), "exclusiveMinimum"));
                     }
                     if let Some((f, integral)) = bound("maximum", false) {
                         let f = if excl_bool("exclusiveMaximum") && integral {
-                            f.checked_sub(1)
+                            step(f.checked_sub(1), "exclusiveMaximum")
                         } else {
                             Some(f)
                         };
                         max = hi(max, f);
                     }
                     if let Some((c, _)) = bound("exclusiveMaximum", true) {
-                        max = hi(max, c.checked_sub(1));
+                        max = hi(max, step(c.checked_sub(1), "exclusiveMaximum"));
+                    }
+                    for k in dropped {
+                        let v = obj.get(k).cloned().unwrap_or(Value::Null);
+                        self.unsupported(
+                            ptr,
+                            k,
+                            &v,
+                            "exclusive integer bound at the 64-bit limit is not representable",
+                        );
                     }
                     Ty::Int { min, max }
                 }
