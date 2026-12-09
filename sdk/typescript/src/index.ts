@@ -19,12 +19,22 @@ export interface Obligation {
   witness?: { validated: boolean; inputs: unknown[]; observed: unknown; explanation: string } | null;
 }
 
+export interface Report {
+  results: Obligation[];
+  assumptions: string[];
+  /**
+   * Narrowings of the legal domain by the proof profile that PROVED results rely on. When
+   * present the verdict is "inconclusive": the proofs hold only within that subset.
+   */
+  narrowedScope?: string[];
+}
+
 export interface Job {
   id: string;
   projectId: string;
   kind: "verification" | "compile";
   state: JobState;
-  result: null | { verdict?: Verdict; summary?: Record<string, number>; report?: { results: Obligation[]; assumptions: string[] }; artifacts?: Artifact[] };
+  result: null | { verdict?: Verdict; summary?: Record<string, number>; report?: Report; artifacts?: Artifact[] };
   error: null | { code: string; message: string };
 }
 
@@ -143,6 +153,11 @@ export class Client {
 /** Every applicable obligation PROVED. UNKNOWN never counts as a pass. */
 export function isVerified(job: Job): boolean {
   return job.state === "succeeded" && job.result?.verdict === "verified";
+}
+
+/** Narrowed proof scope of a verification job (empty when the proofs cover the whole domain). */
+export function narrowedScope(job: Job): string[] {
+  return job.result?.report?.narrowedScope ?? [];
 }
 
 export function counterexamples(job: Job): Obligation[] {

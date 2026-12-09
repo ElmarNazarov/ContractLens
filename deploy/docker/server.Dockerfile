@@ -10,7 +10,7 @@ RUN cargo build --locked --release -p contractlens-server -p contractlens-cli \
  && cargo build --locked -p contractlens-wasm-runtime --profile wasm --target wasm32-unknown-unknown
 
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends z3 ca-certificates && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 ca-certificates && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home /var/lib/contractlens contractlens \
  && mkdir -p /var/lib/contractlens && chown contractlens /var/lib/contractlens
 COPY --from=build /src/target/release/contractlens-server /src/target/release/contractlens /usr/local/bin/
