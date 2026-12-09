@@ -98,6 +98,10 @@ pub fn router(st: St) -> Router {
             get(composition_obligations),
         )
         .route("/projects/{id}/drift-checks", post(create_drift_check))
+        .route(
+            "/projects/{id}/webhooks",
+            post(create_webhook_binding).get(list_webhook_bindings),
+        )
         .route("/drift-checks/{id}/results", get(drift_results))
         .route("/bundles/{id}", get(get_bundle))
         .route("/bundles/{id}/manifest", get(bundle_manifest))
@@ -317,6 +321,10 @@ enum Idem {
     Replay(Value),
 }
 
+/// How long a reservation whose object is not stored yet counts as in flight; after that it
+/// is taken to be left behind by a stopped server and a retry takes it over.
+const IDEM_GRACE_MS: u64 = 60_000;
+
 /// Idempotent creation: `Idempotency-Key` scoped by principal + route; same body returns the
 /// same logical object, a different body under the same key is 409. The key is reserved for
 /// `new_ref` before the object is created and released with [`idem_release`] if creating it
@@ -354,22 +362,29 @@ async fn idem_begin(
         .map_err(Problem::internal)?
     {
         Ok(None) => reserved(scope),
-        Ok(Some(r)) => match st.db.get(kind, &r).await.map_err(Problem::internal)? {
+        Ok(Some((r, age))) => match st.db.get(kind, &r).await.map_err(Problem::internal)? {
             Some(v) => Ok(Idem::Replay(v)),
-            // A reservation whose object was never stored (the server stopped in between):
-            // take it over and create the object now.
+            // No object yet: either the reserving request is still in flight (a concurrent
+            // retry must not create a second object) or it died before storing (the server
+            // stopped in between). Only a reservation older than the grace period is
+            // taken over and the object created now.
             None => {
+                let in_progress = |wait_ms: u64| {
+                    Problem::conflict("a request with this Idempotency-Key is in progress; retry")
+                        .with_retry_after(wait_ms.div_ceil(1000).clamp(1, IDEM_GRACE_MS / 1000))
+                };
+                if age < IDEM_GRACE_MS {
+                    return Err(in_progress(IDEM_GRACE_MS - age));
+                }
                 if st
                     .db
-                    .idempotency_replace(&scope, &r, new_ref)
+                    .idempotency_replace(&scope, &r, new_ref, IDEM_GRACE_MS)
                     .await
                     .map_err(Problem::internal)?
                 {
                     reserved(scope)
                 } else {
-                    Err(Problem::conflict(
-                        "a request with this Idempotency-Key is in progress; retry",
-                    ))
+                    Err(in_progress(1000))
                 }
             }
         },
@@ -2029,8 +2044,14 @@ async fn create_drift_check(
     let p = who(&st, &h)?;
     project_with(&st, &p, &pid, Perm::Write).await?;
     let b: DriftReq = body(&raw)?;
-    let a = load(&st, "schema_revision", &b.from_revision_id).await?;
-    let c = load(&st, "schema_revision", &b.to_revision_id).await?;
+    let doc = run_drift_check(&st, &p.id, &pid, &b.from_revision_id, &b.to_revision_id).await?;
+    Ok(created(doc))
+}
+
+/// Check that two schema revisions are revisions of one schema of project `pid`.
+async fn drift_revisions(st: &St, pid: &str, from: &str, to: &str) -> ApiResult<(Value, Value)> {
+    let a = load(st, "schema_revision", from).await?;
+    let c = load(st, "schema_revision", to).await?;
     if a["projectId"] != json!(pid)
         || c["projectId"] != json!(pid)
         || a["schemaId"] != c["schemaId"]
@@ -2039,19 +2060,36 @@ async fn create_drift_check(
             "both revisions must belong to the same schema of this project",
         ));
     }
+    Ok((a, c))
+}
+
+/// Compare two revisions of a schema of project `pid`, mark the proofs of affected mapping
+/// versions stale and store the drift check (also run by the worker for `drift` jobs).
+pub(crate) async fn run_drift_check(
+    st: &St,
+    by: &str,
+    pid: &str,
+    from: &str,
+    to: &str,
+) -> ApiResult<Value> {
+    let b = DriftReq {
+        from_revision_id: from.to_string(),
+        to_revision_id: to.to_string(),
+    };
+    let (a, c) = drift_revisions(st, pid, from, to).await?;
     let old: SchemaIr = serde_json::from_value(a["ir"].clone()).map_err(Problem::internal)?;
     let new: SchemaIr = serde_json::from_value(c["ir"].clone()).map_err(Problem::internal)?;
     let overall = contractlens_engine::drift_check(&old, &new, None);
     let id = new_id("drf");
     let jobs = st
         .db
-        .list("job", Some(&pid), None, 100_000)
+        .list("job", Some(pid), None, 100_000)
         .await
         .map_err(Problem::internal)?;
     let mut affected = vec![];
     for v in st
         .db
-        .list("mapping_version", Some(&pid), None, 100_000)
+        .list("mapping_version", Some(pid), None, 100_000)
         .await
         .map_err(Problem::internal)?
     {
@@ -2104,9 +2142,9 @@ async fn create_drift_check(
         }
     }
     let doc = json!({"id": id, "projectId": pid, "fromRevisionId": b.from_revision_id, "toRevisionId": b.to_revision_id, "diff": overall.diff,
-                     "affectedMappingVersions": affected, "createdAt": now_ms(), "createdBy": p.id});
-    save(&st, "drift_check", &doc).await?;
-    Ok(created(doc))
+                     "affectedMappingVersions": affected, "createdAt": now_ms(), "createdBy": by});
+    save(st, "drift_check", &doc).await?;
+    Ok(doc)
 }
 
 async fn drift_results(
@@ -2333,7 +2371,157 @@ async fn bundle_verify(
 
 // ------------------------------------------------------------------ webhooks
 
-/// Signed webhook receiver (read-only: records the event, never writes elsewhere).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NewWebhookBinding {
+    /// Provider path segment the deliveries arrive on (`/v1/webhooks/{provider}`), e.g. github.
+    provider: String,
+    /// Repository routed to this project: GitHub `repository.full_name` or GitLab `project.path_with_namespace`.
+    repository: String,
+    /// Name of the secret file in the server's webhook secrets directory (`webhookSecretsDir`).
+    secret_ref: String,
+}
+
+fn valid_repository(r: &str) -> bool {
+    r.len() <= 200
+        && r.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c))
+        && r.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
+fn same_repository(binding: &Value, provider: &str, repository: &str) -> bool {
+    binding["provider"] == json!(provider)
+        && binding["repository"]
+            .as_str()
+            .is_some_and(|r| r.eq_ignore_ascii_case(repository))
+}
+
+/// The secret a binding's `secretRef` names (a non-empty file in `webhookSecretsDir`).
+fn binding_secret(st: &St, secret_ref: &str) -> Option<Vec<u8>> {
+    let dir = st.cfg.webhook_secrets_dir.as_ref()?;
+    if !valid_name(secret_ref) {
+        return None;
+    }
+    let text = std::fs::read_to_string(std::path::Path::new(dir).join(secret_ref)).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.as_bytes().to_vec())
+}
+
+/// Bind a repository's webhook deliveries to this project (CL-FR-36): deliveries from that
+/// repository must be signed with the referenced secret and are recorded in this project.
+async fn create_webhook_binding(
+    State(st): State<St>,
+    h: HeaderMap,
+    Path(pid): Path<String>,
+    raw: Bytes,
+) -> ApiResult<Response> {
+    let p = who(&st, &h)?;
+    project_with(&st, &p, &pid, Perm::Manage).await?;
+    let b: NewWebhookBinding = body(&raw)?;
+    if !valid_name(&b.provider) {
+        return Err(Problem::invalid(
+            "provider must be 1..64 letters, digits, '-' or '_'",
+        ));
+    }
+    if !valid_repository(&b.repository) {
+        return Err(Problem::invalid(
+            "repository must be a path such as owner/name (letters, digits, '-', '_', '.')",
+        ));
+    }
+    if st.cfg.webhook_secrets_dir.is_none() {
+        return Err(Problem::invalid(
+            "the server has no webhook secrets directory (webhookSecretsDir)",
+        ));
+    }
+    if binding_secret(&st, &b.secret_ref).is_none() {
+        return Err(Problem::invalid(
+            "secretRef must name a non-empty secret file in the webhook secrets directory",
+        ));
+    }
+    let existing = st
+        .db
+        .list("webhook_binding", Some(&pid), None, 100_000)
+        .await
+        .map_err(Problem::internal)?;
+    if existing
+        .iter()
+        .any(|x| same_repository(x, &b.provider, &b.repository))
+    {
+        return Err(Problem::conflict(
+            "this repository is already bound to the project",
+        ));
+    }
+    let id = new_id("whb");
+    let doc = json!({"id": id, "projectId": pid, "provider": b.provider, "repository": b.repository,
+                     "secretRef": b.secret_ref, "createdAt": now_ms(), "createdBy": p.id});
+    save(&st, "webhook_binding", &doc).await?;
+    st.audit(
+        &pid,
+        &p,
+        "webhook.bind",
+        &id,
+        json!({"provider": b.provider, "repository": b.repository}),
+    )
+    .await?;
+    Ok(created(doc))
+}
+
+async fn list_webhook_bindings(
+    State(st): State<St>,
+    h: HeaderMap,
+    Path(pid): Path<String>,
+    Query(q): Query<Page>,
+) -> ApiResult<Json<Value>> {
+    let p = who(&st, &h)?;
+    project_with(&st, &p, &pid, Perm::Manage).await?;
+    page(
+        &st,
+        "webhook_binding",
+        Some(&pid),
+        &q,
+        |_| true,
+        |v| v.clone(),
+    )
+    .await
+}
+
+/// Queue a drift check in the binding's project for a delivery's `schemaChange`
+/// (`fromRevisionId`, `toRevisionId`: revisions of one schema of that project).
+async fn enqueue_webhook_drift(
+    st: &St,
+    binding: &Value,
+    event: &str,
+    change: &Value,
+) -> ApiResult<String> {
+    let pid = binding["projectId"].as_str().unwrap_or("");
+    let (Some(from), Some(to)) = (
+        change["fromRevisionId"].as_str(),
+        change["toRevisionId"].as_str(),
+    ) else {
+        return Err(Problem::invalid(
+            "schemaChange needs fromRevisionId and toRevisionId",
+        ));
+    };
+    drift_revisions(st, pid, from, to).await?;
+    let by = Principal {
+        id: format!("webhook:{}", binding["id"].as_str().unwrap_or("")),
+        local: false,
+        operator: false,
+    };
+    let jid = new_id("job");
+    let input = json!({"fromRevisionId": from, "toRevisionId": to, "webhookEventId": event, "bindingId": binding["id"]});
+    create_job(st, &by, &jid, pid, "drift", input).await?;
+    st.audit(pid, &by, "webhook.drift", &jid, json!({"event": event}))
+        .await?;
+    Ok(jid)
+}
+
+/// Signed webhook receiver. A delivery is routed by provider and repository (GitHub
+/// `repository.full_name`, GitLab `project.path_with_namespace`) to the projects that bound
+/// that repository and must be signed with a bound secret; it is recorded in each of those
+/// projects, and a `schemaChange` in the body queues a drift check there. Deliveries of
+/// unbound repositories are accepted only with the instance secret (`webhookSecretFile`)
+/// and recorded outside any project.
 /// `X-ContractLens-Signature: sha256=<hex HMAC of "<timestamp>.<body>">`,
 /// `X-ContractLens-Timestamp` within 5 minutes and a unique `X-ContractLens-Delivery`;
 /// GitHub-style `X-Hub-Signature-256` + `X-GitHub-Delivery` are accepted too. Each signed
@@ -2346,11 +2534,36 @@ async fn webhook(
     raw: Bytes,
 ) -> ApiResult<Response> {
     use hmac::{KeyInit, Mac};
-    let Some(secret) = &st.webhook_secret else {
-        return Err(Problem::not_found());
-    };
     if !valid_name(&provider) {
         return Err(Problem::not_found());
+    }
+    let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+    let repository = payload["repository"]["full_name"]
+        .as_str()
+        .or(payload["project"]["path_with_namespace"].as_str());
+    let bindings = st
+        .db
+        .list("webhook_binding", None, None, 1_000_000)
+        .await
+        .map_err(Problem::internal)?;
+    if bindings.is_empty() && st.webhook_secret.is_none() {
+        return Err(Problem::not_found());
+    }
+    // The keys that may sign this delivery: the bindings of its repository, or the
+    // instance secret for a repository no project bound.
+    let mut keys: Vec<(Option<&Value>, Vec<u8>)> = vec![];
+    let mut bound = false;
+    for b in &bindings {
+        if repository.is_some_and(|r| same_repository(b, &provider, r)) {
+            bound = true;
+            match binding_secret(&st, b["secretRef"].as_str().unwrap_or("")) {
+                Some(k) => keys.push((Some(b), k)),
+                None => eprintln!("webhook binding {}: secret unavailable", b["id"]),
+            }
+        }
+    }
+    if !bound && let Some(k) = &st.webhook_secret {
+        keys.push((None, k.clone()));
     }
     let hv = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(String::from);
     let (sig, signed, delivery) = if let Some(s) = hv("x-contractlens-signature") {
@@ -2374,10 +2587,17 @@ async fn webhook(
         .strip_prefix("sha256=")
         .ok_or_else(|| Problem::denied("bad signature format"))?;
     let want = hex::decode(hexsig).map_err(|_| Problem::denied("bad signature format"))?;
-    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret).map_err(Problem::internal)?;
-    mac.update(&signed);
-    mac.verify_slice(&want)
-        .map_err(|_| Problem::denied("invalid signature"))?;
+    let mut hits = vec![];
+    for (b, k) in keys {
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&k).map_err(Problem::internal)?;
+        mac.update(&signed);
+        if mac.verify_slice(&want).is_ok() {
+            hits.push(b);
+        }
+    }
+    if hits.is_empty() {
+        return Err(Problem::denied("invalid signature"));
+    }
     let delivery = delivery.ok_or_else(|| Problem::denied("missing delivery id"))?;
     // The delivery id is chosen by the sender and not signed, so a captured request could be
     // replayed under a fresh id (or another provider path). The signature is bound to the
@@ -2398,15 +2618,35 @@ async fn webhook(
     {
         return Err(Problem::conflict("duplicate delivery (replay)"));
     }
-    let id = new_id("whk");
-    let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
-    let event = json!({"id": id, "projectId": "_webhooks", "provider": provider, "delivery": delivery, "receivedAt": now_ms(),
-                       "event": hv("x-github-event").or(hv("x-contractlens-event")), "bytes": raw.len(),
-                       "repository": payload["repository"]["full_name"], "ref": payload["ref"]});
-    save(&st, "webhook_event", &event).await?;
+    let (mut ids, mut drift_jobs) = (vec![], vec![]);
+    for b in hits {
+        let id = new_id("whk");
+        let pid = b
+            .and_then(|b| b["projectId"].as_str())
+            .unwrap_or("_webhooks");
+        let mut event = json!({"id": id, "projectId": pid, "bindingId": b.map(|b| &b["id"]), "provider": provider,
+                               "delivery": delivery, "receivedAt": now_ms(),
+                               "event": hv("x-github-event").or(hv("x-contractlens-event")), "bytes": raw.len(),
+                               "repository": repository, "ref": payload["ref"]});
+        if let Some(b) = b
+            && let Some(change) = payload.get("schemaChange")
+        {
+            // The delivery is recorded already: a drift check that cannot be queued is noted
+            // on the event instead of failing (and so burning) the delivery.
+            match enqueue_webhook_drift(&st, b, &id, change).await {
+                Ok(jid) => {
+                    event["driftJobId"] = json!(jid);
+                    drift_jobs.push(jid);
+                }
+                Err(e) => event["driftCheckError"] = json!(e.message),
+            }
+        }
+        save(&st, "webhook_event", &event).await?;
+        ids.push(id);
+    }
     Ok((
         StatusCode::ACCEPTED,
-        Json(json!({"accepted": true, "id": id})),
+        Json(json!({"accepted": true, "id": ids[0], "events": ids, "driftJobs": drift_jobs})),
     )
         .into_response())
 }

@@ -1,5 +1,6 @@
 //! Durable job worker: claims jobs with a lease, runs verification or compilation in a
-//! blocking task, streams per-obligation progress events and honours cancellation.
+//! blocking task (and webhook-queued drift checks), streams per-obligation progress events
+//! and honours cancellation.
 //! Jobs whose lease expires (worker crash) are reclaimed by any worker. Every write a worker
 //! makes to a job is fenced by its lease: once another worker holds the job, the old one
 //! stops and its results are dropped.
@@ -207,6 +208,7 @@ async fn run(st: &St, job: Value) {
     let outcome = match job["kind"].as_str() {
         Some("verification") => verify(st, &id, &job, cancel.clone()).await,
         Some("compile") => compile(st, &id, &job).await,
+        Some("drift") => drift(st, &job).await,
         _ => Err(json!({"code": "INTERNAL_ERROR", "message": "unknown job kind"})),
     };
     hb.abort();
@@ -272,6 +274,25 @@ async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Resu
         json!({"verdict": report.verdict, "summary": report.summary, "report": rv, "repairs": contractlens_verify::repair::suggest(&report),
               "mappingVersions": irs.iter().map(|(_, v)| json!({"id": v["id"], "irDigest": v["irDigest"]})).collect::<Vec<_>>()}),
     )
+}
+
+/// A drift check queued by a webhook binding (CL-FR-36): compares the reported schema
+/// revisions in the job's project and marks the proofs it affects stale.
+async fn drift(st: &St, job: &Value) -> Result<Value, Value> {
+    let input = |k: &str| job["input"][k].as_str().unwrap_or("").to_string();
+    let doc = crate::api::run_drift_check(
+        st,
+        job["createdBy"].as_str().unwrap_or(""),
+        job["projectId"].as_str().unwrap_or(""),
+        &input("fromRevisionId"),
+        &input("toRevisionId"),
+    )
+    .await
+    .map_err(|p| failure(p.code, p.message))?;
+    Ok(json!({
+        "driftCheckId": doc["id"],
+        "affectedMappingVersions": doc["affectedMappingVersions"].as_array().map_or(0, Vec::len),
+    }))
 }
 
 async fn compile(st: &St, _id: &str, job: &Value) -> Result<Value, Value> {

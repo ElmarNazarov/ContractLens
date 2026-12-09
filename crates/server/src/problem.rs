@@ -9,6 +9,8 @@ pub struct Problem {
     pub code: &'static str,
     pub message: String,
     pub fields: Vec<serde_json::Value>,
+    /// Seconds for a `Retry-After` header.
+    pub retry_after: Option<u64>,
 }
 
 impl Problem {
@@ -18,6 +20,7 @@ impl Problem {
             code,
             message: message.into(),
             fields: vec![],
+            retry_after: None,
         }
     }
     pub fn invalid(m: impl Into<String>) -> Self {
@@ -59,6 +62,10 @@ impl Problem {
         self.fields = f;
         self
     }
+    pub fn with_retry_after(mut self, secs: u64) -> Self {
+        self.retry_after = Some(secs);
+        self
+    }
 }
 
 impl From<contractlens_engine::Failure> for Problem {
@@ -90,6 +97,7 @@ impl From<contractlens_engine::Failure> for Problem {
             code,
             message: f.message,
             fields,
+            retry_after: None,
         }
     }
 }
@@ -118,6 +126,9 @@ impl IntoResponse for Problem {
             "content-type",
             HeaderValue::from_static("application/problem+json"),
         );
+        if let Some(s) = self.retry_after {
+            r.headers_mut().insert("retry-after", HeaderValue::from(s));
+        }
         r
     }
 }

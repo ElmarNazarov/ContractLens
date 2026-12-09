@@ -164,8 +164,13 @@ impl App {
 #[tokio::test(flavor = "multi_thread")]
 async fn live_responses_match_the_document() {
     let dir = std::env::temp_dir().join(format!("cl-openapi-{}", uuid::Uuid::new_v4().simple()));
-    let cfg: state::Config =
-        serde_json::from_value(json!({"dataDir": dir.to_string_lossy()})).unwrap();
+    let secrets = dir.join("secrets");
+    std::fs::create_dir_all(&secrets).unwrap();
+    std::fs::write(secrets.join("hook"), "s3cret").unwrap();
+    let cfg: state::Config = serde_json::from_value(
+        json!({"dataDir": dir.to_string_lossy(), "webhookSecretsDir": secrets.to_string_lossy()}),
+    )
+    .unwrap();
     let st = Arc::new(state::AppState::new(cfg).await.unwrap());
     let app = App {
         router: api::router(st),
@@ -275,6 +280,20 @@ async fn live_responses_match_the_document() {
         .await
         .unwrap();
     assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    app.call(
+        "POST",
+        &format!("/v1/projects/{pid}/webhooks"),
+        "/v1/projects/{id}/webhooks",
+        Some(json!({"provider": "github", "repository": "acme/app", "secretRef": "hook"})),
+    )
+    .await;
+    app.call(
+        "GET",
+        &format!("/v1/projects/{pid}/webhooks"),
+        "/v1/projects/{id}/webhooks",
+        None,
+    )
+    .await;
 }
 
 #[test]
