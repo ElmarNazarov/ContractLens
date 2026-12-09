@@ -519,13 +519,13 @@ for i, c in enumerate(CASES):
     names = [n for n in c["files"] if n.endswith(".json")]
     schemas = {Path(n).stem: {"file": n} for n in names if n not in ("old.json", "new.json") or n == "old.json"}
     proj = {"apiVersion": "contractlens.io/v1", "kind": "Project", "name": c["id"], "schemas": schemas}
-    (d / "contractlens.yaml").write_text(json.dumps(proj, indent=1) + "\n")
+    (d / "contractlens.yaml").write_text(json.dumps(proj, indent=1) + "\n", newline="\n")
     for n, text in c.pop("files").items():
-        (d / n).write_text(text + ("" if text.endswith("\n") else "\n"))
+        (d / n).write_text(text + ("" if text.endswith("\n") else "\n"), newline="\n")
     meta = {k: v for k, v in c.items() if v is not None}
-    (d / "case.json").write_text(json.dumps(meta, indent=1) + "\n")
+    (d / "case.json").write_text(json.dumps(meta, indent=1) + "\n", newline="\n")
     manifest.append({"id": c["id"], "category": c["category"], "holdout": c["holdout"]})
-(ROOT / "index.json").write_text(json.dumps(manifest, indent=1) + "\n")
+(ROOT / "index.json").write_text(json.dumps(manifest, indent=1) + "\n", newline="\n")
 from collections import Counter  # noqa: E402
 
 print(Counter(c["category"] for c in manifest), sum(c["holdout"] for c in manifest), "holdout")
