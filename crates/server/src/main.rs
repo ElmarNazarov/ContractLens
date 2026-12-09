@@ -70,6 +70,7 @@ async fn main() {
         ("CONTRACTLENS_AI_TOKEN_FILE", "aiWorkerTokenFile"),
         ("CONTRACTLENS_SIGNING_KEY_FILE", "signingKeyFile"),
         ("CONTRACTLENS_WEBHOOK_SECRET_FILE", "webhookSecretFile"),
+        ("CONTRACTLENS_WEBHOOK_SECRETS_DIR", "webhookSecretsDir"),
     ] {
         if let Some(v) = std::env::var(env)
             .ok()

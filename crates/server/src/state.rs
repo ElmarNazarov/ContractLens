@@ -40,6 +40,10 @@ pub struct Config {
     /// Shared secret for signed webhooks (read from a secret file, not inline).
     #[serde(default)]
     pub webhook_secret_file: Option<String>,
+    /// Directory of per-project webhook secrets: a webhook binding's `secretRef` names a
+    /// file in it (secrets are never sent through the API).
+    #[serde(default)]
+    pub webhook_secrets_dir: Option<String>,
     #[serde(default = "workers")]
     pub workers: usize,
     #[serde(default = "max_jobs")]

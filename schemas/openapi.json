@@ -373,7 +373,8 @@
             "type": "string",
             "enum": [
               "verification",
-              "compile"
+              "compile",
+              "drift"
             ]
           },
           "state": {
@@ -776,6 +777,29 @@
         ],
         "additionalProperties": false
       },
+      "NewWebhookBinding": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "Provider path segment the deliveries arrive on (`/v1/webhooks/{provider}`), e.g. github."
+          },
+          "repository": {
+            "type": "string",
+            "description": "Repository routed to this project: GitHub `repository.full_name` or GitLab `project.path_with_namespace`."
+          },
+          "secretRef": {
+            "type": "string",
+            "description": "Name of the secret file in the server's webhook secrets directory (`webhookSecretsDir`)."
+          }
+        },
+        "required": [
+          "provider",
+          "repository",
+          "secretRef"
+        ],
+        "additionalProperties": false
+      },
       "Object": {
         "type": "object"
       },
@@ -1142,6 +1166,62 @@
           }
         },
         "additionalProperties": false
+      },
+      "WebhookBinding": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "provider",
+          "repository",
+          "secretRef",
+          "createdBy"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "secretRef": {
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          }
+        }
+      },
+      "WebhookBindingPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookBinding"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       }
     }
   },
@@ -3343,6 +3423,106 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DriftReq"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/webhooks": {
+      "post": {
+        "operationId": "create_webhook_binding",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookBinding"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWebhookBinding"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "list_webhook_bindings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookBindingPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
               }
             }
           }

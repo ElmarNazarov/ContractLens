@@ -185,7 +185,7 @@ RESPONSES = {
     "Job": obj(
         ["id", "projectId", "kind", "state"],
         {
-            "kind": {"type": "string", "enum": ["verification", "compile"]},
+            "kind": {"type": "string", "enum": ["verification", "compile", "drift"]},
             "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
             "input": {"type": "object"},
             "result": {"type": ["object", "null"]},
@@ -227,11 +227,26 @@ RESPONSES = {
         ["id", "projectId", "mappingVersionId", "verificationJobId", "sha256"],
         {"size": {"type": "integer"}, "signed": {"type": "boolean"}, "createdAt": TS},
     ),
+    "WebhookBinding": obj(
+        ["id", "projectId", "provider", "repository", "secretRef", "createdBy"],
+        {"createdAt": TS},
+    ),
     "AuditEvent": obj(["id", "projectId", "principal", "action", "target"], {"at": TS, "details": {"type": "object"}}),
     "Validation": {"type": "object", "required": ["valid"], "properties": {"valid": {"type": "boolean"}}},
     "Object": {"type": "object"},
 }
-for item in ["Project", "Schema", "SchemaRevision", "Mapping", "MappingRevision", "MappingVersion", "Job", "Composition", "AuditEvent"]:
+for item in [
+    "Project",
+    "Schema",
+    "SchemaRevision",
+    "Mapping",
+    "MappingRevision",
+    "MappingVersion",
+    "Job",
+    "Composition",
+    "AuditEvent",
+    "WebhookBinding",
+]:
     RESPONSES[item + "Page"] = {
         "type": "object",
         "required": ["items", "nextCursor"],
@@ -292,6 +307,8 @@ RESPONSE_OF = {
     "bundle_manifest": "Object",
     "bundle_download": None,
     "bundle_verify": "Validation",
+    "create_webhook_binding": "WebhookBinding",
+    "list_webhook_bindings": "WebhookBindingPage",
     "webhook": "Object",
 }
 STATUS_TEXT = {"200": "OK", "201": "Created", "202": "Accepted"}
