@@ -51,14 +51,72 @@ pub fn run(bytes: &[u8]) -> Result<Value, String> {
         serde_json::from_str(text).map_err(|e| format!("invalid Avro JSON: {e}"))?;
     let mut cx = Cx::default();
     let root = cx.record(&schema, "", 0)?;
-    Ok(json!({"entities": cx.ents, "root": root}))
+    let names = entity_names(&cx.records)?;
+    let mut ents = Map::new();
+    for (full, mut ty) in std::mem::take(&mut cx.ents) {
+        rename_refs(&mut ty, &names);
+        ents.insert(names[&full].clone(), ty);
+    }
+    Ok(json!({"entities": ents, "root": names[&root]}))
+}
+
+/// Entity name of every record full name. Entity names must not contain '.', because
+/// annotation keys (`Entity.path.to.field`) and mapping refs (`schema#Entity`) address entities
+/// by a dot-free name: a record keeps its short name when no other record shares it, and
+/// otherwise gets its full name with '.' replaced by '_' (`com.x.Order` -> `com_x_Order`).
+fn entity_names(
+    records: &std::collections::BTreeSet<String>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let short = |f: &str| f.rsplit('.').next().unwrap_or(f).to_string();
+    let mut count = std::collections::BTreeMap::<String, usize>::new();
+    for f in records {
+        *count.entry(short(f)).or_default() += 1;
+    }
+    let mut names = std::collections::BTreeMap::new();
+    let mut owner = std::collections::BTreeMap::<String, &str>::new();
+    for f in records {
+        let s = short(f);
+        let n = if count[&s] == 1 {
+            s
+        } else {
+            f.replace('.', "_")
+        };
+        if let Some(other) = owner.insert(n.clone(), f) {
+            return Err(format!(
+                "Avro names '{other}' and '{f}' both map to entity name '{n}'"
+            ));
+        }
+        names.insert(f.clone(), n);
+    }
+    Ok(names)
+}
+
+fn rename_refs(v: &mut Value, names: &std::collections::BTreeMap<String, String>) {
+    match v {
+        Value::Object(o) => {
+            if o.get("kind").and_then(Value::as_str) == Some("ref")
+                && let Some(n) = o
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .and_then(|n| names.get(n))
+            {
+                o.insert("name".into(), Value::String(n.clone()));
+            }
+            for x in o.values_mut() {
+                rename_refs(x, names);
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| rename_refs(x, names)),
+        _ => {}
+    }
 }
 
 /// Largest decimal precision the canonical types (and the i64-bounded runtime) represent.
 const MAX_DECIMAL_PRECISION: u64 = 18;
 
 /// Named Avro types, keyed by full name (`namespace.name`, Avro 1.11 "Names"). Records become
-/// entities; enums and fixed types are inlined where referenced. A full name may be defined
+/// entities (named by [`entity_names`]); enums and fixed types are inlined where referenced. A
+/// full name may be defined
 /// only once, so two records with the same short name in different namespaces stay distinct
 /// and a redefinition is an error instead of silently replacing the first type.
 #[derive(Default)]
@@ -249,14 +307,16 @@ mod tests {
         ]}))
         .unwrap();
         let e = &out["entities"];
-        assert_eq!(e["a.Address"]["fields"][0]["name"], "zip");
-        assert_eq!(e["b.Address"]["fields"][0]["name"], "amount");
+        // Colliding short names get dot-free qualified names; a unique one keeps its short name.
+        assert_eq!(e["a_Address"]["fields"][0]["name"], "zip");
+        assert_eq!(e["b_Address"]["fields"][0]["name"], "amount");
         assert!(e.get("Address").is_none());
         let f = &e["Order"]["fields"];
-        assert_eq!(f[0]["type"], json!({"kind": "ref", "name": "a.Address"}));
-        assert_eq!(f[1]["type"], json!({"kind": "ref", "name": "b.Address"}));
-        assert_eq!(f[2]["type"], json!({"kind": "ref", "name": "a.Address"}));
+        assert_eq!(f[0]["type"], json!({"kind": "ref", "name": "a_Address"}));
+        assert_eq!(f[1]["type"], json!({"kind": "ref", "name": "b_Address"}));
+        assert_eq!(f[2]["type"], json!({"kind": "ref", "name": "a_Address"}));
         assert_eq!(out["root"], "Order");
+        assert!(e.as_object().unwrap().keys().all(|k| !k.contains('.')));
     }
 
     #[test]
@@ -271,14 +331,28 @@ mod tests {
             ]}),
         )
         .unwrap();
-        assert_eq!(out["root"], "com.x.Order");
-        let f = &out["entities"]["com.x.Order"]["fields"];
-        assert_eq!(f[0]["type"]["name"], "com.x.Address");
-        assert_eq!(f[1]["type"]["name"], "com.x.Address");
+        // Entities are keyed by their (unique) short names, so annotations can address them.
+        assert_eq!(out["root"], "Order");
+        let f = &out["entities"]["Order"]["fields"];
+        assert_eq!(f[0]["type"]["name"], "Address");
+        assert_eq!(f[1]["type"]["name"], "Address");
         assert_eq!(f[3]["type"], json!({"kind": "enum", "values": ["A", "B"]}));
-        let a = &out["entities"]["com.x.Address"]["fields"][0];
-        assert_eq!(a["type"]["name"], "com.x.Address");
+        let a = &out["entities"]["Address"]["fields"][0];
+        assert_eq!(a["type"]["name"], "Address");
         assert_eq!(a["nullable"], true);
+    }
+
+    #[test]
+    fn qualified_entity_names_that_collide_fail() {
+        // `C` and `a_C` are both ambiguous short names, and the qualified name of `a.C` is
+        // `a_C`, the same as the record `a_C` in the null namespace: refused, never merged.
+        let e = import(json!({"type": "record", "name": "a_C", "fields": [
+            {"name": "x", "type": {"type": "record", "name": "C", "namespace": "a", "fields": []}},
+            {"name": "y", "type": {"type": "record", "name": "C", "namespace": "b", "fields": []}},
+            {"name": "z", "type": {"type": "record", "name": "a_C", "namespace": "q", "fields": []}}
+        ]}))
+        .unwrap_err();
+        assert!(e.contains("both map to entity name"), "{e}");
     }
 
     #[test]

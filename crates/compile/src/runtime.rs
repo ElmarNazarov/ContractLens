@@ -12,7 +12,8 @@ pub const MAX_MEMORY_PAGES: u32 = 1024;
 /// Candidate locations, in order: `CONTRACTLENS_RUNTIME_WASM`, next to the executable, under
 /// `share/contractlens`, and the cargo target directory of the checkout this binary was built
 /// from (`CARGO_TARGET_DIR` at run or build time, else `<workspace>/target`). There is no
-/// current-directory fallback: a module planted in an untrusted working tree is never picked up.
+/// current-directory fallback: a module planted in an untrusted working tree is never picked up,
+/// so a relative `CARGO_TARGET_DIR` at run time is ignored.
 pub fn candidates() -> Vec<PathBuf> {
     const WASM: &str = "wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm";
     let mut cands = vec![];
@@ -25,7 +26,9 @@ pub fn candidates() -> Vec<PathBuf> {
         cands.push(d.join(RUNTIME_FILE));
         cands.push(d.join("../share/contractlens").join(RUNTIME_FILE));
     }
-    if let Ok(t) = std::env::var("CARGO_TARGET_DIR") {
+    if let Ok(t) = std::env::var("CARGO_TARGET_DIR")
+        && PathBuf::from(&t).is_absolute()
+    {
         cands.push(PathBuf::from(t).join(WASM));
     }
     let built = option_env!("CARGO_TARGET_DIR")
@@ -54,7 +57,10 @@ pub fn locate() -> Result<PathBuf, String> {
 }
 
 /// Expected runtime digest: `CONTRACTLENS_RUNTIME_SHA256` at run time, else the value baked in
-/// at build time (release builds set it to the digest of the audited runtime they ship).
+/// when this crate was compiled with that variable set. Nothing in this repository (build
+/// script, Dockerfiles, CI) sets it, so the pin is opt-in: by default it is `None`, no digest is
+/// enforced and [`load`] warns once on stderr (see [`unpinned_warning`]). Deployments that need
+/// the guarantee must set it to the digest of the audited runtime they ship.
 pub fn pinned_digest() -> Option<String> {
     std::env::var("CONTRACTLENS_RUNTIME_SHA256")
         .ok()
@@ -77,11 +83,27 @@ pub fn check_digest(runtime: &[u8], pin: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The warning [`load`] reports when no runtime digest is pinned, naming the module that was
+/// accepted on its location alone and its digest; `None` when a pin is in force.
+pub fn unpinned_warning(path: &std::path::Path, runtime: &[u8]) -> Option<String> {
+    if pinned_digest().is_some() {
+        return None;
+    }
+    Some(format!(
+        "warning: WASM runtime {} ({}) is not pinned; set CONTRACTLENS_RUNTIME_SHA256 to the audited runtime digest to enforce it",
+        path.display(),
+        contractlens_core::digest::sha256(runtime)
+    ))
+}
+
 pub fn load() -> Result<Vec<u8>, String> {
+    static WARNED: std::sync::Once = std::sync::Once::new();
     let p = locate()?;
     let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
     if let Some(pin) = pinned_digest() {
         check_digest(&bytes, &pin).map_err(|e| format!("{}: {e}", p.display()))?;
+    } else if let Some(w) = unpinned_warning(&p, &bytes) {
+        WARNED.call_once(|| eprintln!("{w}"));
     }
     Ok(bytes)
 }
@@ -235,5 +257,18 @@ mod tests {
         check_digest(wasm, d.trim_start_matches("sha256:")).unwrap();
         let e = check_digest(wasm, &"0".repeat(64)).unwrap_err();
         assert!(e.contains("does not match"), "{e}");
+    }
+
+    #[test]
+    fn unpinned_runtime_is_reported() {
+        let wasm = b"\0asm\x01\0\0\0";
+        let w = unpinned_warning(std::path::Path::new("/x/rt.wasm"), wasm);
+        if pinned_digest().is_some() {
+            assert!(w.is_none());
+        } else {
+            let w = w.expect("an unpinned runtime is reported");
+            assert!(w.contains("not pinned") && w.contains("/x/rt.wasm"), "{w}");
+            assert!(w.contains(&contractlens_core::digest::sha256(wasm)), "{w}");
+        }
     }
 }
