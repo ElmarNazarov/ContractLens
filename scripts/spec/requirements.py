@@ -55,5 +55,5 @@ if __name__ == "__main__":
             sys.exit(1)
         print("requirements.yaml matches the spec")
     else:
-        OUT.write_text(new, encoding="utf-8")
+        OUT.write_text(new, encoding="utf-8", newline="\n")
         print(f"{new.count(chr(10) + '    text: ')} requirements written")
