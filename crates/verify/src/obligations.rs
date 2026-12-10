@@ -308,12 +308,18 @@ impl<'a> Verifier<'a> {
             };
             // Target constraints the importer could not model are not part of the encoded
             // target validity: a proof of it says nothing about them (CL-FR-03).
-            if *ob == Ob::TargetValidity && r.status == Status::Proved {
-                let unmodeled = target_unmodeled(stages);
+            // Backward and put produce source values: for them the source plays that role.
+            let side = match ob {
+                Ob::TargetValidity => Some("target"),
+                Ob::InverseTotality | Ob::LensPutGet => Some("source"),
+                _ => None,
+            };
+            if let (Some(side), Status::Proved) = (side, r.status) {
+                let unmodeled = unmodeled_on(stages, side);
                 if !unmodeled.is_empty() {
                     r.status = Status::Unknown;
                     r.reason = Some(format!(
-                        "outside the certified fragment: the target has constraints the proof does not model: {}",
+                        "outside the certified fragment: the {side} has constraints the proof does not model: {}",
                         unmodeled.join("; ")
                     ));
                 }
@@ -619,15 +625,27 @@ impl<'a> Verifier<'a> {
 /// target. On a source they only widen the domain, which is sound; on a target they make the
 /// encoded validity weaker than the real one. The assumption text does not always say which
 /// side a constraint is on, so only those explicitly marked `source` are left out.
-fn target_unmodeled(stages: &[TransformIr]) -> Vec<String> {
+/// Unmodeled constraints of one side (`"source"` or `"target"`). Untagged entries (IR from an
+/// older compiler) count for both sides, which is conservative.
+fn unmodeled_on(stages: &[TransformIr], side: &str) -> Vec<String> {
     const MARK: &str = "unmodeled constraint ";
     const SUFFIX: &str = " is over-approximated in proofs";
+    let other = if side == "target" {
+        "source "
+    } else {
+        "target "
+    };
     dedup(
         stages
             .iter()
             .flat_map(|s| &s.assumptions)
+            .filter(|a| !a.starts_with(other))
             .filter_map(|a| {
-                let a = a.strip_prefix("target ").unwrap_or(a).strip_prefix(MARK)?;
+                let a = a
+                    .strip_prefix(side)
+                    .and_then(|a| a.strip_prefix(' '))
+                    .unwrap_or(a)
+                    .strip_prefix(MARK)?;
                 Some(a.strip_suffix(SUFFIX).unwrap_or(a).to_string())
             })
             .collect(),

@@ -481,8 +481,8 @@ fn unmodeled_target_constraints_keep_target_validity_unknown() {
     // A constraint known to be on the source side stays a sound over-approximation.
     let mut src_side = ir.clone();
     for a in &mut src_side.assumptions {
-        if a.starts_with("unmodeled constraint") {
-            *a = format!("source {a}");
+        if let Some(rest) = a.strip_prefix("target unmodeled constraint") {
+            *a = format!("source unmodeled constraint{rest}");
         }
     }
     let rep = Verifier::new(Some(&s)).verify(&src_side);
@@ -540,4 +540,40 @@ fn mixed_composition_lists_every_hop_law() {
         }
         assert_eq!(rep.verdict, "inconclusive");
     }
+}
+
+/// Backward and put produce source values: an unmodeled *source* constraint keeps
+/// `inverse_totality` from being PROVED, while forward target validity is unaffected.
+#[test]
+fn unmodeled_source_constraints_keep_inverse_totality_unknown() {
+    let s = solver();
+    let mut p = schema("p", vec![req("a", int(0, 5))]);
+    let q = schema("q", vec![req("b", int(0, 5))]);
+    let y = format!(
+        "{}mapping:\n  b: {{op: field, path: a}}\n",
+        head("p", "q", "bijective")
+    );
+    let ir = build(&y, &p, &q);
+    assert!(ir.inverse.is_some());
+    let rep = Verifier::new(Some(&s)).verify(&ir);
+    assert_eq!(status(&rep, "inverse_totality"), Status::Proved);
+
+    p.unsupported
+        .push(contractlens_core::schema::OpaqueConstraint {
+            path: "/properties/a".into(),
+            keyword: "x-unique".into(),
+            value: serde_json::json!(true),
+            reason: "keyword not modeled; retained".into(),
+        });
+    let rep = Verifier::new(Some(&s)).verify(&build(&y, &p, &q));
+    let inv = rep.result("inverse_totality").unwrap();
+    assert_eq!(inv.status, Status::Unknown, "{inv:#?}");
+    assert!(
+        inv.reason
+            .as_deref()
+            .unwrap()
+            .contains("source has constraints")
+    );
+    assert_eq!(status(&rep, "target_validity"), Status::Proved);
+    assert_never_proved_unscoped(&rep);
 }

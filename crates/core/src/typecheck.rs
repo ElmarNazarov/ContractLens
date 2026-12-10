@@ -1698,14 +1698,16 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
     let mut assumptions = apply_domain(&mut src, &spec.domain, "/domain", &mut diags);
     let tas = apply_domain(&mut tgt, &spec.target_domain, "/targetDomain", &mut diags);
     assumptions.extend(tas.into_iter().map(|a| format!("target {a}")));
-    for u in inp
+    // Tagged with the side, so the verifier can tell which obligations they undermine.
+    for (side, u) in inp
         .source
         .unsupported
         .iter()
-        .chain(inp.target.unsupported.iter())
+        .map(|u| ("source", u))
+        .chain(inp.target.unsupported.iter().map(|u| ("target", u)))
     {
         assumptions.push(format!(
-            "unmodeled constraint '{}' at {} ({}) is over-approximated in proofs",
+            "{side} unmodeled constraint '{}' at {} ({}) is over-approximated in proofs",
             u.keyword, u.path, u.reason
         ));
     }
