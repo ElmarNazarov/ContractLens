@@ -10,11 +10,26 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::BTreeMap;
 
-/// Core vocabulary terms that only document a model element and never constrain values.
+/// Terms that only document or present a model element and never constrain its values.
 const DOCUMENTATION_TERMS: &[&str] = &[
     "Org.OData.Core.V1.Description",
     "Org.OData.Core.V1.LongDescription",
+    "com.sap.vocabularies.Common.v1.Label",
+    "com.sap.vocabularies.Common.v1.Heading",
+    "com.sap.vocabularies.Common.v1.QuickInfo",
 ];
+
+/// Vocabularies about presentation or service capabilities (what a client may display, or
+/// which query options a service supports): their terms do not restrict values.
+const NON_CONSTRAINING_VOCABULARIES: &[&str] =
+    &["com.sap.vocabularies.UI.v1.", "Org.OData.Capabilities.V1."];
+
+fn constrains_values(term: &str) -> bool {
+    !DOCUMENTATION_TERMS.contains(&term)
+        && !NON_CONSTRAINING_VOCABULARIES
+            .iter()
+            .any(|ns| term.starts_with(ns))
+}
 
 /// Resolve the alias of a qualified term name (`Alias.Term`) to its namespace.
 fn resolve_term(term: &str, aliases: &BTreeMap<String, String>) -> String {
@@ -335,8 +350,9 @@ pub fn import(
             "Annotation" => {
                 let term = resolve_term(a.get("Term").map(|t| t.as_str()).unwrap_or(""), &aliases);
                 // No annotation term is modeled: Validation terms constrain values, and terms
-                // of other or unknown vocabularies may too. Only documentation is ignored.
-                if !DOCUMENTATION_TERMS.contains(&term.as_str()) {
+                // of other or unknown vocabularies may too. Only documentation, presentation
+                // and capability terms are ignored.
+                if constrains_values(&term) {
                     let path = cur_prop
                         .clone()
                         .or_else(|| cur_target.clone())
