@@ -1667,18 +1667,32 @@ async fn webhooks_are_scoped_to_the_bound_project() {
     let d = tmp("hookscope");
     let secrets = d.join("secrets");
     std::fs::create_dir_all(&secrets).unwrap();
-    std::fs::write(secrets.join("acme-app"), "p1secret\n").unwrap();
     let t = app(
         "hookscope",
         json!({"webhookSecretsDir": secrets.to_string_lossy()}),
     )
     .await;
     let (pid, mid) = setup(&t).await;
+    // Secrets live in the project's own subdirectory.
+    std::fs::create_dir_all(secrets.join(&pid)).unwrap();
+    std::fs::write(secrets.join(&pid).join("acme-app"), "p1secret\n").unwrap();
     let vid = approve_first(&t, &mid).await;
     let other = t
         .ok("POST", "/v1/projects", Some(json!({"name": "other"})))
         .await;
     let oid = other["id"].as_str().unwrap();
+    // Another project cannot reference (or probe) a secret provisioned for this one.
+    let (s, v, _) = t
+        .req(
+            "POST",
+            &format!("/v1/projects/{oid}/webhooks"),
+            Some(
+                json!({"provider": "github", "repository": "acme/other", "secretRef": "acme-app"}),
+            ),
+            &[],
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
     let hooks = format!("/v1/projects/{pid}/webhooks");
     let bind = |repo: &str, secret: &str| json!({"provider": "github", "repository": repo, "secretRef": secret});
     for bad in [
@@ -1794,7 +1808,6 @@ async fn webhooks_are_scoped_to_the_bound_project() {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_managers_bind_webhooks() {
     let d = tmp("hookperm");
-    std::fs::write(d.join("s"), "x").unwrap();
     let t = app_idle(
         "hookperm",
         json!({"mode": "team", "auth": team_tokens(&["alice", "bob", "eve"]),
@@ -1807,6 +1820,8 @@ async fn only_managers_bind_webhooks() {
         .req("POST", "/v1/projects", Some(json!({"name": "p"})), &a)
         .await;
     let pid = p["id"].as_str().unwrap();
+    std::fs::create_dir_all(d.join(pid)).unwrap();
+    std::fs::write(d.join(pid).join("s"), "x").unwrap();
     t.req(
         "POST",
         &format!("/v1/projects/{pid}/members"),

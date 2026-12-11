@@ -2396,13 +2396,16 @@ fn same_repository(binding: &Value, provider: &str, repository: &str) -> bool {
             .is_some_and(|r| r.eq_ignore_ascii_case(repository))
 }
 
-/// The secret a binding's `secretRef` names (a non-empty file in `webhookSecretsDir`).
-fn binding_secret(st: &St, secret_ref: &str) -> Option<Vec<u8>> {
+/// The secret a binding's `secretRef` names: a non-empty file in the project's own
+/// subdirectory `webhookSecretsDir/<projectId>/`, so a project can only reference secrets
+/// provisioned for it.
+fn binding_secret(st: &St, pid: &str, secret_ref: &str) -> Option<Vec<u8>> {
     let dir = st.cfg.webhook_secrets_dir.as_ref()?;
-    if !valid_name(secret_ref) {
+    if !valid_name(pid) || !valid_name(secret_ref) {
         return None;
     }
-    let text = std::fs::read_to_string(std::path::Path::new(dir).join(secret_ref)).ok()?;
+    let path = std::path::Path::new(dir).join(pid).join(secret_ref);
+    let text = std::fs::read_to_string(path).ok()?;
     let text = text.trim();
     (!text.is_empty()).then(|| text.as_bytes().to_vec())
 }
@@ -2433,9 +2436,9 @@ async fn create_webhook_binding(
             "the server has no webhook secrets directory (webhookSecretsDir)",
         ));
     }
-    if binding_secret(&st, &b.secret_ref).is_none() {
+    if binding_secret(&st, &pid, &b.secret_ref).is_none() {
         return Err(Problem::invalid(
-            "secretRef must name a non-empty secret file in the webhook secrets directory",
+            "secretRef must name a non-empty secret file in this project's directory of the webhook secrets directory",
         ));
     }
     let existing = st
@@ -2537,34 +2540,7 @@ async fn webhook(
     if !valid_name(&provider) {
         return Err(Problem::not_found());
     }
-    let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
-    let repository = payload["repository"]["full_name"]
-        .as_str()
-        .or(payload["project"]["path_with_namespace"].as_str());
-    let bindings = st
-        .db
-        .list("webhook_binding", None, None, 1_000_000)
-        .await
-        .map_err(Problem::internal)?;
-    if bindings.is_empty() && st.webhook_secret.is_none() {
-        return Err(Problem::not_found());
-    }
-    // The keys that may sign this delivery: the bindings of its repository, or the
-    // instance secret for a repository no project bound.
-    let mut keys: Vec<(Option<&Value>, Vec<u8>)> = vec![];
-    let mut bound = false;
-    for b in &bindings {
-        if repository.is_some_and(|r| same_repository(b, &provider, r)) {
-            bound = true;
-            match binding_secret(&st, b["secretRef"].as_str().unwrap_or("")) {
-                Some(k) => keys.push((Some(b), k)),
-                None => eprintln!("webhook binding {}: secret unavailable", b["id"]),
-            }
-        }
-    }
-    if !bound && let Some(k) = &st.webhook_secret {
-        keys.push((None, k.clone()));
-    }
+    // Cheap checks first: no database or secret-file access for unsigned or stale requests.
     let hv = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(String::from);
     let (sig, signed, delivery) = if let Some(s) = hv("x-contractlens-signature") {
         let ts: i64 = hv("x-contractlens-timestamp")
@@ -2587,6 +2563,33 @@ async fn webhook(
         .strip_prefix("sha256=")
         .ok_or_else(|| Problem::denied("bad signature format"))?;
     let want = hex::decode(hexsig).map_err(|_| Problem::denied("bad signature format"))?;
+    let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+    let repository = payload["repository"]["full_name"]
+        .as_str()
+        .or(payload["project"]["path_with_namespace"].as_str());
+    let bindings = st
+        .db
+        .list("webhook_binding", None, None, 1_000_000)
+        .await
+        .map_err(Problem::internal)?;
+    if bindings.is_empty() && st.webhook_secret.is_none() {
+        return Err(Problem::not_found());
+    }
+    // The keys that may sign this delivery: the bindings of its repository, and the
+    // instance secret (recorded instance-wide; a binding cannot switch that off).
+    let mut keys: Vec<(Option<&Value>, Vec<u8>)> = vec![];
+    for b in &bindings {
+        if repository.is_some_and(|r| same_repository(b, &provider, r)) {
+            let pid = b["projectId"].as_str().unwrap_or("");
+            match binding_secret(&st, pid, b["secretRef"].as_str().unwrap_or("")) {
+                Some(k) => keys.push((Some(b), k)),
+                None => eprintln!("webhook binding {}: secret unavailable", b["id"]),
+            }
+        }
+    }
+    if let Some(k) = &st.webhook_secret {
+        keys.push((None, k.clone()));
+    }
     let mut hits = vec![];
     for (b, k) in keys {
         let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&k).map_err(Problem::internal)?;

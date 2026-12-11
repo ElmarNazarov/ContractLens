@@ -41,7 +41,8 @@ pub struct Config {
     #[serde(default)]
     pub webhook_secret_file: Option<String>,
     /// Directory of per-project webhook secrets: a webhook binding's `secretRef` names a
-    /// file in it (secrets are never sent through the API).
+    /// file in its project's subdirectory `<dir>/<projectId>/` (secrets are never sent
+    /// through the API, and a project cannot reference another project's secret).
     #[serde(default)]
     pub webhook_secrets_dir: Option<String>,
     #[serde(default = "workers")]
