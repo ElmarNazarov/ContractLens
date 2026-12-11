@@ -166,7 +166,6 @@ async fn live_responses_match_the_document() {
     let dir = std::env::temp_dir().join(format!("cl-openapi-{}", uuid::Uuid::new_v4().simple()));
     let secrets = dir.join("secrets");
     std::fs::create_dir_all(&secrets).unwrap();
-    std::fs::write(secrets.join("hook"), "s3cret").unwrap();
     let cfg: state::Config = serde_json::from_value(
         json!({"dataDir": dir.to_string_lossy(), "webhookSecretsDir": secrets.to_string_lossy()}),
     )
@@ -185,6 +184,8 @@ async fn live_responses_match_the_document() {
         )
         .await;
     let pid = p["id"].as_str().unwrap();
+    std::fs::create_dir_all(secrets.join(pid)).unwrap();
+    std::fs::write(secrets.join(pid).join("hook"), "s3cret").unwrap();
     app.call(
         "GET",
         &format!("/v1/projects/{pid}"),
