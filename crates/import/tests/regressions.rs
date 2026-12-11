@@ -478,11 +478,19 @@ fn odata_aliased_and_unknown_annotation_terms_are_retained() {
  <edmx:Reference Uri="https://example.com/vocab.xml">
   <edmx:Include Namespace="Acme.Rules.V1" Alias="Acme"/>
  </edmx:Reference>
+ <edmx:Reference Uri="https://sap.github.io/odata-vocabularies/vocabularies/UI.xml">
+  <edmx:Include Namespace="com.sap.vocabularies.UI.v1" Alias="UI"/>
+ </edmx:Reference>
+ <edmx:Reference Uri="https://sap.github.io/odata-vocabularies/vocabularies/Common.xml">
+  <edmx:Include Namespace="com.sap.vocabularies.Common.v1" Alias="Common"/>
+ </edmx:Reference>
  <edmx:DataServices><Schema Namespace="ERP" Alias="E" xmlns="http://docs.oasis-open.org/odata/ns/edm">
   <EntityType Name="Order">
    <Property Name="Code" Type="Edm.String">
      <Annotation Term="V.Pattern" String="^[A-Z]+$"/>
      <Annotation Term="C.Description" String="order code"/>
+     <Annotation Term="Common.Label" String="Code"/>
+     <Annotation Term="UI.Hidden" Bool="false"/>
    </Property>
    <Property Name="Qty" Type="Edm.Int32">
      <Annotation Term="Acme.Positive" Bool="true"/>
@@ -504,11 +512,13 @@ fn odata_aliased_and_unknown_annotation_terms_are_retained() {
     ));
     // A term of an unknown vocabulary is not modeled either, so it is retained.
     assert!(has_unsupported(&s, "Order/Qty", "Acme.Rules.V1.Positive"));
-    // Documentation-only Core terms do not constrain values.
+    // Documentation and presentation terms do not constrain values.
     assert!(
         !s.unsupported
             .iter()
-            .any(|u| u.keyword.ends_with("Description")),
+            .any(|u| u.keyword.ends_with("Description")
+                || u.keyword.ends_with("Label")
+                || u.keyword.starts_with("com.sap.vocabularies.UI.v1.")),
         "{:?}",
         s.unsupported
     );
