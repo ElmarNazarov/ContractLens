@@ -116,9 +116,9 @@ const MAX_DECIMAL_PRECISION: u64 = 18;
 
 /// Named Avro types, keyed by full name (`namespace.name`, Avro 1.11 "Names"). Records become
 /// entities (named by [`entity_names`]); enums and fixed types are inlined where referenced. A
-/// full name may be defined
-/// only once, so two records with the same short name in different namespaces stay distinct
-/// and a redefinition is an error instead of silently replacing the first type.
+/// full name may be defined only once, so two records with the same short name in different
+/// namespaces stay distinct and a redefinition is an error instead of silently replacing the
+/// first type.
 #[derive(Default)]
 struct Cx {
     ents: Map<String, Value>,
