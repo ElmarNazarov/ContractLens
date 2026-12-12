@@ -1735,6 +1735,7 @@ async fn job_obligations(
     let r = &j["result"]["report"];
     Ok(Json(
         json!({"state": j["state"], "verdict": j["result"]["verdict"], "summary": r["summary"], "assumptions": r["assumptions"], "solver": r["solver"],
+                   "narrowedScope": r.get("narrowedScope").cloned().unwrap_or(json!([])),
                    "profile": r["profile"], "obligations": r["results"].as_array().map(|a| a.iter().map(|o| {
                        let mut o = o.clone();
                        if let Some(m) = o.as_object_mut() { m.remove("smt"); m.remove("witness"); }
