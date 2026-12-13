@@ -731,11 +731,16 @@ fn handoff_types_ok(prev: &Ty, next: &Ty) -> bool {
     match (prev, next) {
         (Ty::Timestamp, Ty::Timestamp) | (Ty::Date, Ty::Date) => true,
         (_, Ty::Timestamp | Ty::Date) => false,
-        (Ty::Record { fields: pf, .. }, Ty::Record { fields: nf, .. }) => nf.iter().all(|f| {
-            pf.iter()
-                .find(|p| p.name == f.name)
-                .is_none_or(|p| handoff_types_ok(&p.ty, &f.ty))
-        }),
+        // A field the previous hop's record does not declare is absent if that record is
+        // closed, but an open record may carry it with any value: then a temporal field of
+        // the next source is not known to hold a parsed timestamp/date.
+        (Ty::Record { fields: pf, closed }, Ty::Record { fields: nf, .. }) => {
+            nf.iter()
+                .all(|f| match pf.iter().find(|p| p.name == f.name) {
+                    Some(p) => handoff_types_ok(&p.ty, &f.ty),
+                    None => *closed || !has_temporal(&f.ty),
+                })
+        }
         (Ty::Vector { item: pi, .. }, Ty::Vector { item: ni, .. }) => handoff_types_ok(pi, ni),
         (_, Ty::Record { .. } | Ty::Vector { .. }) => !has_temporal(next),
         _ => true,
