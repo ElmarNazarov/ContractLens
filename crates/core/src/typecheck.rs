@@ -1481,6 +1481,9 @@ impl Checker<'_> {
     }
 }
 
+/// Retained schema elements that describe relationships rather than payload values.
+const NON_VALUE_STRUCTURE: &[&str] = &["NavigationProperty"];
+
 /// Narrow a record type with approved domain rules. Returns assumptions for the report.
 pub fn apply_domain(
     ty: &mut Ty,
@@ -1699,6 +1702,8 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
     let tas = apply_domain(&mut tgt, &spec.target_domain, "/targetDomain", &mut diags);
     assumptions.extend(tas.into_iter().map(|a| format!("target {a}")));
     // Tagged with the side, so the verifier can tell which obligations they undermine.
+    // Retained structure that is not part of the payload (OData navigation properties) does
+    // not restrict values: it is listed, but not as an unmodeled constraint.
     for (side, u) in inp
         .source
         .unsupported
@@ -1706,10 +1711,17 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
         .map(|u| ("source", u))
         .chain(inp.target.unsupported.iter().map(|u| ("target", u)))
     {
-        assumptions.push(format!(
-            "{side} unmodeled constraint '{}' at {} ({}) is over-approximated in proofs",
-            u.keyword, u.path, u.reason
-        ));
+        if NON_VALUE_STRUCTURE.contains(&u.keyword.as_str()) {
+            assumptions.push(format!(
+                "{side} structure '{}' at {} ({}) is outside the payload and not checked",
+                u.keyword, u.path, u.reason
+            ));
+        } else {
+            assumptions.push(format!(
+                "{side} unmodeled constraint '{}' at {} ({}) is over-approximated in proofs",
+                u.keyword, u.path, u.reason
+            ));
+        }
     }
 
     // Complement / lens policy (deny by default).

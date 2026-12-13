@@ -152,15 +152,22 @@ PY
 cd "$GATE"
 sed -i 's/"format": "date"}/"format": "date", "description": "posting date"}/' schemas/portal.schema.json
 expect 0 "gitlab gate: changed schema without semantic impact passes" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
-# A source constraint the importer retains as unsupported only over-approximates the source
-# domain, so verify still passes; only the gate's drift step can fail the pipeline here.
+# A source constraint the importer cannot model: forward proofs over-approximate it soundly,
+# but the backward direction of this bijective mapping may produce values that violate it, so
+# verify is inconclusive and the gate stops there.
 sed -i 's|MaxLength="11" Nullable="false"/>|MaxLength="11" Nullable="false"><Annotation Term="Org.OData.Validation.V1.Pattern" String="^[0-9]+$"/></Property>|' schemas/metadata.xml
-expect 0 "gitlab gate: verify alone passes the unmodeled source constraint" "$CL" verify mappings/invoice.yaml
-expect 3 "gitlab gate: drift fails the pipeline on an added unmodeled constraint" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
+expect 4 "gitlab gate: unmodeled source constraint keeps inverse_totality inconclusive" "$CL" verify mappings/invoice.yaml
+grep_last "UNKNOWN          inverse_totality"
+grep_last "Validation.V1.Pattern"
+expect 4 "gitlab gate: the pipeline fails on the inconclusive result" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
+# The gate's drift step, as the template runs it, against the default-branch schema.
+mkdir -p "$WORK/gate-old/schemas" && git show main:schemas/metadata.xml > "$WORK/gate-old/schemas/metadata.xml"
+expect 3 "gitlab gate: drift reports the added unmodeled constraint" "$CL" drift "$WORK/gate-old/schemas/metadata.xml" schemas/metadata.xml --mapping mappings/invoice.yaml
 grep_last "unsupported_added"
 grep_last "mapping affected by"
-sed -i 's/"maxLength": 11}/"maxLength": 8}/' schemas/portal.schema.json
+git checkout -q schemas/metadata.xml
 expect 3 "gitlab gate: narrowed target field fails the pipeline at verify" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
+grep_last "COUNTEREXAMPLE"
 
 cd "$WORK" && mkdir fresh && cd fresh
 expect 0 "init" "$CL" init . --name fresh
