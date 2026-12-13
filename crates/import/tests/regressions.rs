@@ -410,6 +410,18 @@ fn sql_column_named_key_is_a_column() {
     );
 }
 
+/// A MySQL index whose name is also a type name is an index, not a column named KEY.
+#[test]
+fn sql_index_named_like_a_type_is_an_index() {
+    let sql = "CREATE TABLE t (id int NOT NULL, d date, u varchar(36), KEY date (d), KEY uuid USING BTREE (u));";
+    let s = import("db", sql, Format::SqlDdl, &opts()).unwrap();
+    let Ty::Record { fields, .. } = s.resolve_entity(Some("t")).unwrap() else {
+        panic!("record expected")
+    };
+    let names: Vec<_> = fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["id", "d", "u"]);
+}
+
 #[test]
 fn sql_decimal_checks_keep_the_tighter_bound() {
     let sql = "CREATE TABLE t (price numeric(10,2) CHECK (price >= 10) CHECK (price >= 0) CHECK (price <= 5.5) CHECK (price <= 100));";
