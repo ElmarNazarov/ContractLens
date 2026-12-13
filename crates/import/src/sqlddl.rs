@@ -330,6 +330,18 @@ fn tokens_text(toks: &[(T, usize)]) -> String {
 /// Whether the column item names a known column type after its first token. `KEY` and `INDEX`
 /// are not reserved in PostgreSQL, so `key varchar(10)` is a column, `KEY idx (a)` an index.
 fn starts_column(item: &[(T, usize)], enum_types: &[String]) -> bool {
+    // MySQL index definitions: `KEY (cols)`, `KEY name (cols)`, `KEY name USING ...`. A
+    // parenthesised list of column names after the optional name is an index even when the
+    // name happens to be a type name (`KEY date (d)`); type arguments are numbers.
+    let names_list =
+        |at: usize| group(item, at).is_some_and(|(g, _)| g.iter().any(|t| ident(&t.0).is_some()));
+    if item.get(1).is_some_and(|t| t.0 == T::P('('))
+        || (item.get(1).is_some_and(|t| ident(&t.0).is_some())
+            && (item.get(2).is_some_and(|t| t.0 == T::P('(')) && names_list(2)
+                || item.get(2).is_some_and(|t| kw(&t.0, "using"))))
+    {
+        return false;
+    }
     let (t, _) = col_type(item, 1, enum_types);
     !matches!(&t, Ty::Opaque { reason } if reason.starts_with("SQL type ") || reason == "missing type")
 }
