@@ -269,7 +269,14 @@ impl Cx {
                 self.named_inline(t, ns, json!({"kind": "enum", "values": t["symbols"]}))
             }
             (Some("array"), _) => {
-                let (item, _) = self.field_type(&t["items"], ns, depth + 1)?;
+                let (item, nullable) = self.field_type(&t["items"], ns, depth + 1)?;
+                // Canonical vectors have no nullable items: a vector type would narrow the
+                // source domain, so such an array stays opaque (retained, never proved).
+                if nullable {
+                    return Ok(
+                        json!({"kind": "opaque", "reason": "Avro array with nullable items"}),
+                    );
+                }
                 Ok(json!({"kind": "vector", "item": item}))
             }
             (Some("record"), _) => {
@@ -294,6 +301,18 @@ mod tests {
                 .unwrap()
                 .as_slice(),
         )
+    }
+
+    #[test]
+    fn arrays_with_nullable_items_stay_opaque() {
+        let out = import(json!({"type": "record", "name": "Order", "fields": [
+            {"name": "tags", "type": {"type": "array", "items": ["null", "string"]}},
+            {"name": "ids", "type": {"type": "array", "items": "long"}}
+        ]}))
+        .unwrap();
+        let f = &out["entities"]["Order"]["fields"];
+        assert_eq!(f[0]["type"]["kind"], "opaque");
+        assert_eq!(f[1]["type"]["kind"], "vector");
     }
 
     #[test]
