@@ -577,3 +577,43 @@ fn unmodeled_source_constraints_keep_inverse_totality_unknown() {
     assert_eq!(status(&rep, "target_validity"), Status::Proved);
     assert_never_proved_unscoped(&rep);
 }
+
+/// An open intermediate record may carry a key it does not declare; a temporal field of the
+/// next source fed from it is not known to hold a timestamp, so totality is never PROVED.
+#[test]
+fn chain_handoff_through_open_record_into_timestamp_is_not_proved() {
+    let s = solver();
+    let open = |fields| Ty::Record {
+        fields,
+        closed: false,
+    };
+    let v = schema("v", vec![req("x", Ty::string())]);
+    let a = schema("a", vec![req("r", open(vec![]))]);
+    let b = schema(
+        "b",
+        vec![req(
+            "r",
+            open(vec![Field::new("t", Ty::Timestamp, false, false)]),
+        )],
+    );
+    let c = schema("c", vec![req("z", Ty::Bool)]);
+    let s1 = build(
+        &format!(
+            "{}preserve: [x]\nmapping:\n  r: {{op: record, fields: {{t: {{op: field, path: x}}}}}}\n",
+            head("v", "a", "preserve_selected")
+        ),
+        &v,
+        &a,
+    );
+    let s2 = build(
+        &format!(
+            "{}lossPolicy: {{allow: [r]}}\nmapping:\n  z: {{op: lit, value: true}}\n",
+            head("b", "c", "explicit_loss")
+        ),
+        &b,
+        &c,
+    );
+    let r = Verifier::new(Some(&s)).verify_chain(&[s1, s2]);
+    assert_ne!(status(&r, "totality"), Status::Proved, "{r:#?}");
+    assert_never_proved_unscoped(&r);
+}
