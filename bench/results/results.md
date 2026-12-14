@@ -8,5 +8,5 @@
 | validated counterexamples | 44/44 |
 | holdout resolved (eligible) | 30/30 |
 | inconclusive cases | 6 |
-| wall time | 11.0 s |
+| wall time | 9.2 s |
 | property tests only: counterexample cases found | 35/35 |
