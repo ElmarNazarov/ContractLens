@@ -41,9 +41,18 @@ lists the narrowings under `narrowedScope` and its verdict is `inconclusive`, ne
 - `lens_get_put`, `lens_put_get`: lens laws for `lens` mode with an approved complement.
 - `inverse_totality`: the inverse (`bijective`) is defined and lands in the legal source domain for
   every legal target value, so the mapping is onto the target domain; for `lens`, put is defined
-  and legal for every legal view and retained complement.
+  and legal for every legal view and retained complement. The operational guards of a lens put
+  (snapshot version, TTL, tamper check, and an entity key rebuilt from the view that must match the
+  snapshot's key) are not part of the obligation: a put across entities or of a stale snapshot is
+  refused at runtime with `E_COMPLEMENT_*` even where this obligation is PROVED.
 - A composition of `bijective` (or `bijective`/`lens`) hops lists the inverse laws as UNKNOWN: they
-  are not encoded end to end, so such a chain is never `verified`. Verify each hop on its own.
+  are not encoded end to end, so such a chain is never `verified`. A mixed chain lists the laws of
+  every invertible hop as `<law>@stage<k>` (UNKNOWN). Verify each hop on its own.
+- Schema constraints an importer could not model are listed as assumptions tagged with their side.
+  An unmodeled **target** constraint keeps `target_validity` UNKNOWN; an unmodeled **source**
+  constraint keeps `inverse_totality` and `lens_put_get` UNKNOWN (they produce source values). For
+  forward obligations an unmodeled source constraint only over-approximates the domain, which is
+  sound. Retained relationship structure (OData navigation properties) is not a value constraint.
 
 ## Encoding
 
@@ -56,6 +65,8 @@ lists the narrowings under `narrowedScope` and its verdict is `inconclusive`, ne
 - Timestamps are opaque strings of any length a legal RFC 3339 form can have (20 to 35
   characters); only equality and length are observable. This is listed under `overApproximated`.
 - A chain hand-off into a closed record rejects undeclared keys, exactly like the runtime guard.
+  A hand-off into a timestamp or date field from a value not known to be one (another type, or a
+  key an open intermediate record carries without declaring it) is outside the fragment (UNKNOWN).
 
 ## Proof profile (defaults)
 
