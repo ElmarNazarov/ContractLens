@@ -8,41 +8,41 @@
 CL-FR-01:
   feature: specs/006-server-api
   status: covered
-  evidence: [crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, integrations/mcp/tests/test_tools.py::test_resource_rejects_cross_project]
+  evidence: [crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, integrations/mcp/tests/test_tools.py::test_resource_rejects_cross_project, crates/server/tests/api.rs::project_replay_requires_membership, crates/server/tests/api.rs::only_owners_manage_owners_and_admins, crates/server/tests/api.rs::operators_cancel_without_reading_payloads]
 CL-FR-02:
   feature: specs/002-schema-import
   status: covered
-  evidence: [crates/import/tests/importers.rs::json_schema_import_keeps_unknowns_and_denies_remote_refs, crates/import/tests/importers.rs::approved_remote_ref_is_pinned_by_digest, crates/server/tests/api.rs::lifecycle_verify_compile_bundle]
+  evidence: [crates/import/tests/importers.rs::json_schema_import_keeps_unknowns_and_denies_remote_refs, crates/import/tests/importers.rs::approved_remote_ref_is_pinned_by_digest, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/import/tests/regressions.rs::approved_remote_ref_does_not_collide_with_local_definitions]
 CL-FR-03:
   feature: specs/002-schema-import
   status: covered
-  evidence: [crates/import/tests/importers.rs::json_schema_import_keeps_unknowns_and_denies_remote_refs, crates/import/tests/importers.rs::openapi_30_nullable_and_components]
+  evidence: [crates/import/tests/importers.rs::json_schema_import_keeps_unknowns_and_denies_remote_refs, crates/import/tests/importers.rs::openapi_30_nullable_and_components, crates/import/tests/regressions.rs::jsonschema_allof_siblings_are_not_dropped, crates/import/tests/regressions.rs::jsonschema_integer_bounds_do_not_wrap, crates/import/tests/regressions.rs::jsonschema_exclusive_integer_bounds_at_i64_limits_are_retained, crates/import/tests/regressions.rs::jsonschema_multipleof_with_x_scale_is_retained, crates/import/tests/regressions.rs::jsonschema_string_keywords_not_consumed_are_retained, crates/verify/tests/soundness.rs::unmodeled_target_constraints_keep_target_validity_unknown, crates/verify/tests/soundness.rs::unmodeled_source_constraints_keep_inverse_totality_unknown]
 CL-FR-04:
   feature: specs/002-schema-import
   status: covered
-  evidence: [crates/import/tests/importers.rs::graphql_lists_nullability_and_recursion]
+  evidence: [crates/import/tests/importers.rs::graphql_lists_nullability_and_recursion, crates/import/tests/regressions.rs::graphql_extensions_are_merged, crates/import/tests/regressions.rs::graphql_input_presence_follows_nullability_and_defaults]
 CL-FR-05:
   feature: specs/002-schema-import
   status: covered
-  evidence: [crates/import/tests/importers.rs::ddl_constraints_without_execution]
+  evidence: [crates/import/tests/importers.rs::ddl_constraints_without_execution, crates/import/tests/regressions.rs::sql_column_attributes_are_modeled_or_retained, crates/import/tests/regressions.rs::sql_column_named_key_is_a_column, crates/import/tests/regressions.rs::sql_index_named_like_a_type_is_an_index, crates/import/tests/regressions.rs::sql_decimal_checks_keep_the_tighter_bound, crates/import/tests/regressions.rs::sqlddl_format_name_is_accepted]
 CL-FR-06:
   feature: specs/002-schema-import
   status: covered
-  evidence: [crates/import/tests/importers.rs::odata_and_csv_profiles, examples/odata-mock]
+  evidence: [crates/import/tests/importers.rs::odata_and_csv_profiles, examples/odata-mock, crates/import/tests/regressions.rs::odata_collection_facets_and_validation_annotations, crates/import/tests/regressions.rs::odata_aliased_and_unknown_annotation_terms_are_retained, crates/import/tests/regressions.rs::csv_duplicate_columns_are_rejected, crates/import/tests/regressions.rs::csv_semicolon_header_with_decimal_arguments]
 CL-FR-07:
   feature: specs/001-core-semantics
   status: partial
-  evidence: [crates/core/tests/semantics.rs::null_missing_and_empty_are_distinct, crates/core/src/decimal.rs::parse_and_format, crates/core/tests/semantics.rs::rounding_and_overflow_are_exact]
+  evidence: [crates/core/tests/semantics.rs::null_missing_and_empty_are_distinct, crates/core/src/decimal.rs::parse_and_format, crates/core/tests/semantics.rs::rounding_and_overflow_are_exact, crates/core/tests/soundness.rs::decimal_string_literals_are_never_dropped, crates/core/tests/soundness.rs::identifiers_do_not_cross_namespaces_implicitly, crates/core/tests/soundness.rs::nested_opaque_parts_count_as_opaque]
   gap: "UnitValue is modelled as a Decimal plus a unit/dimension annotation, not a distinct type; TaggedUnion is imported as opaque (proofs over it are UNKNOWN)."
 CL-FR-08:
   feature: specs/001-core-semantics
   status: partial
-  evidence: [crates/cli/src/project.rs, examples/decimal-units]
+  evidence: [crates/cli/src/project.rs, examples/decimal-units, crates/core/tests/soundness.rs::domain_rules_that_do_not_apply_to_the_field_type_are_rejected]
   gap: "Annotation sets are applied only when their schema digest matches; there is no dedicated automated test for annotation versioning."
 CL-FR-09:
   feature: specs/008-ai-provider
   status: covered
-  evidence: [services/ai-worker/tests/test_worker.py::test_off_by_default, services/ai-worker/tests/test_worker.py::test_heuristic_draft_is_reviewable, services/ai-worker/tests/test_worker.py::test_draft_screening_rejects_foreign_ops]
+  evidence: [services/ai-worker/tests/test_worker.py::test_off_by_default, services/ai-worker/tests/test_worker.py::test_heuristic_draft_is_reviewable, services/ai-worker/tests/test_worker.py::test_draft_screening_rejects_foreign_ops, crates/server/tests/api.rs::model_suggestions_authenticate_to_the_ai_worker]
 CL-FR-10:
   feature: specs/006-server-api
   status: covered
@@ -54,27 +54,28 @@ CL-FR-11:
 CL-FR-12:
   feature: specs/001-core-semantics
   status: covered
-  evidence: [crates/core/tests/semantics.rs::typechecker_rejects_unsafe_mappings]
+  evidence: [crates/core/tests/semantics.rs::typechecker_rejects_unsafe_mappings, crates/core/tests/soundness.rs::identifiers_do_not_cross_namespaces_implicitly, crates/core/tests/soundness.rs::opaque_fields_cannot_be_preserved_or_prohibited, crates/core/tests/soundness.rs::literals_beyond_the_supported_scale_or_range_are_rejected]
 CL-FR-13:
   feature: specs/001-core-semantics
   status: covered
-  evidence: [crates/core/tests/semantics.rs::status_collision_mapping_compiles_and_runs, crates/core/src/interp.rs::equality_is_numeric, scripts/e2e.sh]
+  evidence: [crates/core/tests/semantics.rs::status_collision_mapping_compiles_and_runs, crates/core/src/interp.rs::equality_is_numeric, scripts/e2e.sh, crates/core/tests/soundness.rs::comparisons_with_mixed_scales_do_not_panic]
 CL-FR-14:
   feature: specs/001-core-semantics
   status: covered
-  evidence: [crates/core/tests/semantics.rs::rounding_and_overflow_are_exact, crates/core/src/decimal.rs::rounding_modes, crates/verify/tests/verify.rs::decimal_minor_units_need_a_domain_rule, bench/cases/B4-inexact-1]
+  evidence: [crates/core/tests/semantics.rs::rounding_and_overflow_are_exact, crates/core/src/decimal.rs::rounding_modes, crates/verify/tests/verify.rs::decimal_minor_units_need_a_domain_rule, bench/cases/B4-inexact-1, crates/core/tests/soundness.rs::unit_and_dimension_mismatches_are_rejected, crates/core/tests/soundness.rs::mixing_units_inside_an_expression_is_rejected, crates/core/tests/soundness.rs::currency_of_an_amount_must_come_from_its_currency_field, crates/core/tests/soundness.rs::nested_units_are_checked_through_records_and_vectors, crates/core/tests/soundness.rs::nested_amounts_take_their_currency_from_their_own_currency_field, crates/verify/tests/soundness.rs::mixed_scale_branches_keep_their_overflow_check]
 CL-FR-15:
   feature: specs/001-core-semantics
-  status: covered
-  evidence: [crates/verify/tests/verify.rs::null_and_missing_collapse_is_detected, examples/serial-cardinality, bench/cases/B5-first-item-3]
+  status: partial
+  evidence: [crates/verify/tests/verify.rs::null_and_missing_collapse_is_detected, examples/serial-cardinality, bench/cases/B5-first-item-3, crates/core/tests/bounded_ops.rs::fold_filter_and_split_evaluate_with_declared_loss, crates/core/tests/bounded_ops.rs::bounded_ops_are_typed_and_require_declared_loss]
+  gap: "keys/join with declared bounds (spec §2 support matrix, DSL row) is not implemented; the DSL offers vmap, split, filter and fold only."
 CL-FR-16:
   feature: specs/001-core-semantics
   status: covered
-  evidence: [crates/core/tests/semantics.rs::inverse_synthesis_round_trips, crates/core/tests/semantics.rs::non_injective_enum_has_no_synthesized_inverse]
+  evidence: [crates/core/tests/semantics.rs::inverse_synthesis_round_trips, crates/core/tests/semantics.rs::non_injective_enum_has_no_synthesized_inverse, crates/verify/tests/soundness.rs::bijective_without_inverse_is_not_verified, crates/verify/tests/soundness.rs::bijection_must_be_onto_the_target_domain]
 CL-FR-17:
   feature: specs/001-core-semantics
   status: covered
-  evidence: [crates/core/tests/semantics.rs::lens_complement_put_get_and_stale_snapshot, crates/core/tests/semantics.rs::complement_is_denied_by_default_and_pii_needs_approval, crates/verify/tests/verify.rs::lens_laws]
+  evidence: [crates/core/tests/semantics.rs::lens_complement_put_get_and_stale_snapshot, crates/core/tests/semantics.rs::complement_is_denied_by_default_and_pii_needs_approval, crates/verify/tests/verify.rs::lens_laws, crates/core/tests/soundness.rs::lens_put_never_accepts_an_unbound_complement, crates/compile/tests/artifacts.rs::lens_wrappers_enforce_ttl_by_default]
 CL-FR-18:
   feature: specs/003-verifier
   status: covered
@@ -82,7 +83,7 @@ CL-FR-18:
 CL-FR-19:
   feature: specs/003-verifier
   status: covered
-  evidence: [crates/verify/tests/verify.rs::encoder_conforms_to_interpreter_exhaustively]
+  evidence: [crates/verify/tests/verify.rs::encoder_conforms_to_interpreter_exhaustively, crates/verify/tests/conformance.rs::every_supported_operation_conforms_to_the_interpreter, crates/verify/tests/conformance.rs::inverse_and_complement_reads_conform, crates/verify/tests/conformance.rs::chain_handoff_conforms]
 CL-FR-20:
   feature: specs/003-verifier
   status: covered
@@ -90,7 +91,7 @@ CL-FR-20:
 CL-FR-21:
   feature: specs/003-verifier
   status: covered
-  evidence: [crates/verify/tests/verify.rs::status_collision_is_a_validated_counterexample, crates/verify/tests/verify.rs::bijective_round_trips_are_proved, bench/results/results.json]
+  evidence: [crates/verify/tests/verify.rs::status_collision_is_a_validated_counterexample, crates/verify/tests/verify.rs::bijective_round_trips_are_proved, bench/results/results.json, crates/verify/tests/soundness.rs::unmodeled_target_constraints_keep_target_validity_unknown, crates/verify/tests/soundness.rs::unmodeled_source_constraints_keep_inverse_totality_unknown, crates/verify/tests/soundness.rs::opaque_preserved_fields_are_unknown, crates/verify/tests/soundness.rs::narrowed_profile_scope_is_not_verified, crates/verify/tests/soundness.rs::solver_timeout_or_unknown_is_never_proved]
 CL-FR-22:
   feature: specs/003-verifier
   status: covered
@@ -98,19 +99,19 @@ CL-FR-22:
 CL-FR-23:
   feature: specs/003-verifier
   status: covered
-  evidence: [crates/verify/tests/verify.rs::unsupported_operations_are_unknown_with_empirical_results, bench/cases/E1-concat-0]
+  evidence: [crates/verify/tests/verify.rs::unsupported_operations_are_unknown_with_empirical_results, bench/cases/E1-concat-0, crates/verify/tests/soundness.rs::opaque_preserved_fields_are_unknown]
 CL-FR-24:
   feature: specs/004-compiler-bundles
   status: covered
-  evidence: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, scripts/e2e.sh]
+  evidence: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, scripts/e2e.sh, crates/cli/tests/witness_fixtures.rs::witness_becomes_versioned_regression_fixture]
 CL-FR-25:
   feature: specs/003-verifier
   status: covered
-  evidence: [crates/verify/tests/verify.rs::multi_hop_composition, examples/multi-hop, bench/cases/D2-chain-loss-0]
+  evidence: [crates/verify/tests/verify.rs::multi_hop_composition, examples/multi-hop, bench/cases/D2-chain-loss-0, crates/verify/tests/soundness.rs::composition_checks_every_hop, crates/verify/tests/soundness.rs::mixed_composition_lists_every_hop_law, crates/verify/tests/soundness.rs::chain_handoff_respects_closed_records, crates/verify/tests/soundness.rs::chain_handoff_through_open_record_into_timestamp_is_not_proved, crates/server/tests/api.rs::compositions_are_idempotent_and_refuse_revoked_stages]
 CL-FR-26:
   feature: specs/002-schema-import
   status: covered
-  evidence: [crates/import/tests/importers.rs::drift_detects_enum_and_scale_changes, bench/cases/D3-drift-source-enum-widened, crates/server/tests/api.rs::lifecycle_verify_compile_bundle]
+  evidence: [crates/import/tests/importers.rs::drift_detects_enum_and_scale_changes, bench/cases/D3-drift-source-enum-widened, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/cli/tests/drift.rs::target_gaining_an_unwritten_required_field_is_breaking, crates/cli/tests/drift.rs::target_unwritten_optional_field_becoming_required_is_breaking, crates/cli/tests/drift.rs::target_written_field_gaining_min_length_is_breaking, crates/import/tests/regressions.rs::drift_reports_string_min_len_and_format, crates/import/tests/regressions.rs::drift_reports_string_format_changes, crates/import/tests/regressions.rs::drift_reports_decimal_fraction_digits, crates/import/tests/regressions.rs::drift_reports_unsupported_and_root_changes, crates/import/tests/regressions.rs::drift_mixed_bounds_are_breaking]
 CL-FR-27:
   feature: specs/003-verifier
   status: covered
@@ -118,11 +119,12 @@ CL-FR-27:
 CL-FR-28:
   feature: specs/004-compiler-bundles
   status: covered
-  evidence: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks]
+  evidence: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks, crates/compile/tests/artifacts.rs::oversized_results_are_rejected_before_allocation, crates/compile/src/runtime.rs::memory_maximum_is_declared, crates/compile/src/runtime.rs::no_working_directory_fallback]
 CL-FR-29:
   feature: specs/004-compiler-bundles
-  status: covered
-  evidence: [scripts/e2e.sh]
+  status: partial
+  evidence: [scripts/e2e.sh, crates/compile/tests/artifacts.rs::ts_wrapper_is_exact_for_64_bit_integers_and_bounded, crates/compile/tests/artifacts.rs::python_wrapper_is_exact_for_64_bit_integers, crates/compile/tests/artifacts.rs::lens_wrappers_enforce_ttl_by_default, crates/compile/src/runtime.rs::digest_pin_is_enforced, crates/compile/src/runtime.rs::unpinned_runtime_is_reported]
+  gap: "The WASM runtime digest pin is opt-in: it is enforced only when CONTRACTLENS_RUNTIME_SHA256 is set at run or build time; release builds do not set it, so an unpinned runtime only produces a warning."
 CL-FR-30:
   feature: specs/004-compiler-bundles
   status: covered
@@ -130,38 +132,39 @@ CL-FR-30:
 CL-FR-31:
   feature: specs/005-cli
   status: covered
-  evidence: [scripts/e2e.sh, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, sdk/python/tests/test_sdk.py::test_sdk_lifecycle, sdk/typescript/test/sdk.test.mjs]
+  evidence: [scripts/e2e.sh, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, sdk/python/tests/test_sdk.py::test_sdk_lifecycle, sdk/typescript/test/sdk.test.mjs, sdk/python/tests/test_sdk.py::test_job_result_exposes_narrowed_scope, crates/server/tests/api.rs::sse_delivers_the_terminal_event_written_after_the_state]
 CL-FR-32:
   feature: specs/010-web-ui
   status: partial
-  evidence: [web/tests/i18n.test.mjs, "web/app/jobs/[id]/page.tsx"]
+  evidence: [web/tests/i18n.test.mjs, "web/app/jobs/[id]/page.tsx", web/tests/mapping.test.mjs]
   gap: "Screens checked by hand in a browser; no automated accessibility (axe) or keyboard-navigation test yet."
 CL-FR-33:
   feature: specs/007-mcp
   status: covered
-  evidence: [integrations/mcp/tests/test_tools.py::test_tools_lifecycle, integrations/mcp/tests/test_tools.py::test_streamable_http_requires_api_token]
+  evidence: [integrations/mcp/tests/test_tools.py::test_tools_lifecycle, integrations/mcp/tests/test_tools.py::test_streamable_http_requires_api_token, integrations/mcp/tests/test_tools.py::test_evidence_ignores_compile_jobs_and_shows_revocation, integrations/mcp/tests/test_tools.py::test_job_summary_reports_narrowed_scope]
 CL-FR-34:
   feature: specs/008-ai-provider
   status: covered
-  evidence: [services/ai-worker/tests/test_worker.py::test_off_by_default, services/ai-worker/tests/test_worker.py::test_redaction_drops_pii_defaults_and_secrets]
+  evidence: [services/ai-worker/tests/test_worker.py::test_off_by_default, services/ai-worker/tests/test_worker.py::test_redaction_drops_pii_defaults_and_secrets, services/ai-worker/tests/test_worker.py::test_redaction_follows_rust_ty_serialization]
 CL-FR-35:
   feature: specs/013-plugins
   status: partial
-  evidence: [crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, plugins/avro]
+  evidence: [crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, plugins/avro, plugins/avro/src/lib.rs::arrays_with_nullable_items_stay_opaque, plugins/avro/src/lib.rs::same_short_name_in_two_namespaces_stays_distinct, plugins/avro/src/lib.rs::decimals_beyond_the_canonical_range_are_opaque, crates/compile/tests/plugin_avro.rs::annotations_apply_to_namespaced_avro_entities, crates/compile/src/plugin.rs::plugin_types_are_revalidated, crates/compile/src/plugin.rs::pins_accept_bare_or_prefixed_hex]
   gap: "Schema-import plugins only (sandboxed, digest-pinned). Runtime-adapter plugins and the timeout/cancel/retry parts of the plugin contract suite are not implemented."
 CL-FR-36:
   feature: specs/011-deploy-ci
-  status: covered
-  evidence: [crates/server/tests/api.rs::personal_mode_refuses_non_loopback_and_webhooks_are_signed, .github/workflows/ci.yml, deploy/ci/gitlab-ci.yml]
+  status: partial
+  evidence: [crates/server/tests/api.rs::personal_mode_refuses_non_loopback_and_webhooks_are_signed, .github/workflows/ci.yml, deploy/ci/gitlab-ci.yml, crates/server/tests/api.rs::webhooks_are_scoped_to_the_bound_project, crates/server/tests/api.rs::only_managers_bind_webhooks, crates/server/tests/api.rs::webhook_replays_with_a_new_delivery_id_are_rejected, crates/server/tests/api.rs::client_profiles_are_bounded_and_weak_proofs_do_not_open_the_gate, scripts/e2e.sh]
+  gap: "Webhooks are bound per project with per-project secret directories and enqueue drift jobs (tested on the default store); the PostgreSQL delivery-idempotency path has no automated test without a database (CONTRACTLENS_TEST_DATABASE_URL), and webhook secret rotation is a manual operator step."
 CL-FR-37:
   feature: specs/006-server-api
   status: partial
-  evidence: [crates/core/tests/semantics.rs::complement_is_denied_by_default_and_pii_needs_approval, services/ai-worker/tests/test_worker.py::test_redaction_drops_pii_defaults_and_secrets, crates/server/tests/api.rs::lifecycle_verify_compile_bundle]
+  evidence: [crates/core/tests/semantics.rs::complement_is_denied_by_default_and_pii_needs_approval, services/ai-worker/tests/test_worker.py::test_redaction_drops_pii_defaults_and_secrets, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/server/tests/api.rs::queued_jobs_of_revoked_versions_do_not_run, crates/server/tests/api.rs::operators_cancel_without_reading_payloads, crates/compile/tests/artifacts.rs::lens_wrappers_enforce_ttl_by_default]
   gap: "Audit export and approval revocation exist; scheduled retention expiry of evidence (30d/7d/90d defaults) is not automated yet."
 CL-FR-38:
   feature: specs/011-deploy-ci
   status: partial
-  evidence: [crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/server/tests/api.rs::postgres_backend_lifecycle, deploy/helm/contractlens, scripts/backup.sh]
+  evidence: [crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/server/tests/api.rs::postgres_backend_lifecycle, deploy/helm/contractlens, scripts/backup.sh, crates/server/tests/api.rs::a_worker_that_lost_its_lease_cannot_finish_the_job, crates/server/tests/api.rs::concurrent_retries_with_one_idempotency_key_create_one_object, crates/server/tests/api.rs::in_flight_idempotency_reservations_are_not_taken_over, crates/server/tests/api.rs::stale_idempotency_reservations_are_taken_over, crates/server/tests/api.rs::failed_creation_does_not_burn_the_idempotency_key]
   gap: "OIDC (pinned JWKS) has no automated test against a real IdP; S3-compatible CAS is not implemented (CAS is a filesystem volume); restore was not timed."
 CL-FR-39:
   feature: specs/012-benchmark
@@ -175,11 +178,11 @@ CL-NFR-01:
 CL-NFR-02:
   feature: specs/002-schema-import
   status: covered
-  evidence: [crates/import/tests/importers.rs::limits_are_enforced]
+  evidence: [crates/import/tests/importers.rs::limits_are_enforced, crates/core/src/schema.rs::ref_expansion_is_bounded, crates/core/src/schema.rs::multibyte_dates_and_timestamps_are_rejected_without_panic]
 CL-NFR-03:
   feature: specs/003-verifier
   status: covered
-  evidence: [crates/verify/src/obligations.rs, bench/cases/B5-first-item-3]
+  evidence: [crates/verify/src/obligations.rs, bench/cases/B5-first-item-3, crates/verify/tests/soundness.rs::narrowed_profile_scope_is_not_verified, crates/verify/tests/soundness.rs::timestamps_are_not_narrowed_to_canonical_form, crates/server/tests/api.rs::client_profiles_are_bounded_and_weak_proofs_do_not_open_the_gate]
 CL-NFR-04:
   feature: specs/004-compiler-bundles
   status: covered
@@ -187,7 +190,7 @@ CL-NFR-04:
 CL-NFR-05:
   feature: specs/012-benchmark
   status: covered
-  evidence: [bench/results/results.json, crates/cli/src/bin/bench.rs]
+  evidence: [bench/results/results.json, crates/cli/src/bin/bench.rs, crates/verify/tests/soundness.rs::chain_handoff_through_open_record_into_timestamp_is_not_proved, crates/verify/tests/soundness.rs::unmodeled_target_constraints_keep_target_validity_unknown, crates/verify/tests/soundness.rs::unmodeled_source_constraints_keep_inverse_totality_unknown, crates/verify/tests/soundness.rs::solver_timeout_or_unknown_is_never_proved]
 CL-NFR-06:
   feature: specs/012-benchmark
   status: covered
@@ -203,8 +206,9 @@ CL-NFR-08:
   evidence: [bench/results/results.json]
 CL-NFR-09:
   feature: specs/004-compiler-bundles
-  status: covered
-  evidence: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, scripts/e2e.sh]
+  status: partial
+  evidence: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, scripts/e2e.sh, crates/compile/tests/artifacts.rs::ts_wrapper_is_exact_for_64_bit_integers_and_bounded, crates/compile/tests/artifacts.rs::python_wrapper_is_exact_for_64_bit_integers, crates/compile/src/runtime.rs::digest_pin_is_enforced, crates/compile/src/runtime.rs::unpinned_runtime_is_reported]
+  gap: "The WASM runtime digest pin is opt-in: it is enforced only when CONTRACTLENS_RUNTIME_SHA256 is set at run or build time; release builds do not set it, so an unpinned runtime only produces a warning."
 CL-NFR-10:
   feature: specs/004-compiler-bundles
   status: unmeasured
@@ -222,11 +226,11 @@ CL-NFR-12:
 CL-NFR-13:
   feature: specs/004-compiler-bundles
   status: covered
-  evidence: [crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks, crates/server/tests/api.rs::idempotency_pagination_and_cancel]
+  evidence: [crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks, crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/compile/tests/artifacts.rs::oversized_results_are_rejected_before_allocation, crates/compile/src/runtime.rs::memory_maximum_is_declared]
 CL-NFR-14:
   feature: specs/008-ai-provider
   status: covered
-  evidence: [services/ai-worker/tests/test_worker.py::test_redaction_drops_pii_defaults_and_secrets, crates/core/tests/semantics.rs::complement_is_denied_by_default_and_pii_needs_approval]
+  evidence: [services/ai-worker/tests/test_worker.py::test_redaction_drops_pii_defaults_and_secrets, crates/core/tests/semantics.rs::complement_is_denied_by_default_and_pii_needs_approval, services/ai-worker/tests/test_worker.py::test_redaction_follows_rust_ty_serialization]
 CL-NFR-15:
   feature: specs/006-server-api
   status: unmeasured
@@ -235,12 +239,12 @@ CL-NFR-15:
 CL-NFR-16:
   feature: specs/006-server-api
   status: partial
-  evidence: [crates/server/src/worker.rs, crates/server/tests/api.rs::idempotency_pagination_and_cancel]
+  evidence: [crates/server/src/worker.rs, crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/server/tests/api.rs::a_worker_that_lost_its_lease_cannot_finish_the_job, crates/server/tests/api.rs::concurrent_retries_with_one_idempotency_key_create_one_object, crates/server/tests/api.rs::in_flight_idempotency_reservations_are_not_taken_over, crates/server/tests/api.rs::stale_idempotency_reservations_are_taken_over]
   gap: "Leases (120 s) with heartbeat and retry are implemented; a crash/restart recovery test is not automated."
 CL-NFR-17:
   feature: specs/006-server-api
   status: covered
-  evidence: [crates/server/tests/api.rs::lifecycle_verify_compile_bundle, bench/cases/D3-drift-source-range-widened]
+  evidence: [crates/server/tests/api.rs::lifecycle_verify_compile_bundle, bench/cases/D3-drift-source-range-widened, crates/server/tests/api.rs::queued_jobs_of_revoked_versions_do_not_run, crates/server/tests/api.rs::compositions_are_idempotent_and_refuse_revoked_stages]
 CL-NFR-18:
   feature: specs/011-deploy-ci
   status: unmeasured
@@ -265,44 +269,44 @@ CL-NFR-22:
   feature: specs/011-deploy-ci
   status: covered
   evidence: [README.md, docs/proof-scope.md]
-CL-T-01: {feature: specs/006-server-api, status: covered, evidence: [crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, crates/server/tests/api.rs::lifecycle_verify_compile_bundle]}
-CL-T-02: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::json_schema_import_keeps_unknowns_and_denies_remote_refs, crates/import/tests/importers.rs::approved_remote_ref_is_pinned_by_digest]}
-CL-T-03: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::openapi_30_nullable_and_components]}
-CL-T-04: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::graphql_lists_nullability_and_recursion]}
-CL-T-05: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::ddl_constraints_without_execution]}
-CL-T-06: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::odata_and_csv_profiles]}
-CL-T-07: {feature: specs/001-core-semantics, status: covered, evidence: [crates/core/tests/semantics.rs::null_missing_and_empty_are_distinct]}
+CL-T-01: {feature: specs/006-server-api, status: covered, evidence: [crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/server/tests/api.rs::project_replay_requires_membership]}
+CL-T-02: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::json_schema_import_keeps_unknowns_and_denies_remote_refs, crates/import/tests/importers.rs::approved_remote_ref_is_pinned_by_digest, crates/import/tests/regressions.rs::approved_remote_ref_does_not_collide_with_local_definitions]}
+CL-T-03: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::openapi_30_nullable_and_components, crates/import/tests/regressions.rs::jsonschema_allof_siblings_are_not_dropped, crates/import/tests/regressions.rs::jsonschema_string_keywords_not_consumed_are_retained]}
+CL-T-04: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::graphql_lists_nullability_and_recursion, crates/import/tests/regressions.rs::graphql_input_presence_follows_nullability_and_defaults]}
+CL-T-05: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::ddl_constraints_without_execution, crates/import/tests/regressions.rs::sql_column_attributes_are_modeled_or_retained, crates/import/tests/regressions.rs::sql_decimal_checks_keep_the_tighter_bound]}
+CL-T-06: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::odata_and_csv_profiles, crates/import/tests/regressions.rs::odata_aliased_and_unknown_annotation_terms_are_retained, crates/import/tests/regressions.rs::csv_semicolon_header_with_decimal_arguments]}
+CL-T-07: {feature: specs/001-core-semantics, status: covered, evidence: [crates/core/tests/semantics.rs::null_missing_and_empty_are_distinct, crates/core/tests/soundness.rs::decimal_string_literals_are_never_dropped, crates/core/tests/soundness.rs::identifiers_do_not_cross_namespaces_implicitly]}
 CL-T-08: {feature: specs/008-ai-provider, status: partial, evidence: [services/ai-worker/tests/test_worker.py::test_heuristic_draft_is_reviewable], gap: "Reviewer annotation versioning has no dedicated test."}
 CL-T-09: {feature: specs/006-server-api, status: covered, evidence: [crates/server/tests/api.rs::lifecycle_verify_compile_bundle]}
 CL-T-10: {feature: specs/001-core-semantics, status: covered, evidence: [crates/core/src/dsl.rs::rejects_shell_op_with_span, crates/core/src/dsl.rs::enforces_node_limit]}
-CL-T-11: {feature: specs/001-core-semantics, status: covered, evidence: [crates/core/tests/semantics.rs::typechecker_rejects_unsafe_mappings]}
+CL-T-11: {feature: specs/001-core-semantics, status: covered, evidence: [crates/core/tests/semantics.rs::typechecker_rejects_unsafe_mappings, crates/core/tests/soundness.rs::identifiers_do_not_cross_namespaces_implicitly, crates/core/tests/soundness.rs::opaque_fields_cannot_be_preserved_or_prohibited]}
 CL-T-12: {feature: specs/001-core-semantics, status: covered, evidence: [crates/core/tests/semantics.rs::status_collision_mapping_compiles_and_runs]}
-CL-T-13: {feature: specs/001-core-semantics, status: covered, evidence: [crates/core/tests/semantics.rs::rounding_and_overflow_are_exact, crates/verify/tests/verify.rs::decimal_minor_units_need_a_domain_rule]}
+CL-T-13: {feature: specs/001-core-semantics, status: covered, evidence: [crates/core/tests/semantics.rs::rounding_and_overflow_are_exact, crates/verify/tests/verify.rs::decimal_minor_units_need_a_domain_rule, crates/core/tests/soundness.rs::currency_of_an_amount_must_come_from_its_currency_field, crates/core/tests/soundness.rs::nested_units_are_checked_through_records_and_vectors, crates/core/tests/soundness.rs::nested_amounts_take_their_currency_from_their_own_currency_field]}
 CL-T-14: {feature: specs/003-verifier, status: covered, evidence: [examples/serial-cardinality, bench/cases/B5-first-item-3]}
-CL-T-15: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::bijective_round_trips_are_proved, bench/cases/A2-enum-perm-3]}
-CL-T-16: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::status_collision_is_a_validated_counterexample, crates/core/tests/semantics.rs::non_injective_enum_has_no_synthesized_inverse]}
-CL-T-17: {feature: specs/001-core-semantics, status: covered, evidence: [crates/core/tests/semantics.rs::lens_complement_put_get_and_stale_snapshot, crates/verify/tests/verify.rs::lens_laws]}
+CL-T-15: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::bijective_round_trips_are_proved, bench/cases/A2-enum-perm-3, crates/verify/tests/soundness.rs::bijection_must_be_onto_the_target_domain]}
+CL-T-16: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::status_collision_is_a_validated_counterexample, crates/core/tests/semantics.rs::non_injective_enum_has_no_synthesized_inverse, crates/verify/tests/soundness.rs::bijective_without_inverse_is_not_verified]}
+CL-T-17: {feature: specs/001-core-semantics, status: covered, evidence: [crates/core/tests/semantics.rs::lens_complement_put_get_and_stale_snapshot, crates/verify/tests/verify.rs::lens_laws, crates/core/tests/soundness.rs::lens_put_never_accepts_an_unbound_complement, crates/compile/tests/artifacts.rs::lens_wrappers_enforce_ttl_by_default]}
 CL-T-18: {feature: specs/003-verifier, status: covered, evidence: [bench/cases/C1-approved-equiv-3, bench/cases/C2-wrong-equiv-3]}
-CL-T-19: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::encoder_conforms_to_interpreter_exhaustively]}
-CL-T-20: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::empty_domain_is_reported, crates/verify/tests/verify.rs::unsupported_operations_are_unknown_with_empirical_results]}
+CL-T-19: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::encoder_conforms_to_interpreter_exhaustively, crates/verify/tests/conformance.rs::every_supported_operation_conforms_to_the_interpreter, crates/verify/tests/conformance.rs::inverse_and_complement_reads_conform, crates/verify/tests/conformance.rs::chain_handoff_conforms]}
+CL-T-20: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::empty_domain_is_reported, crates/verify/tests/verify.rs::unsupported_operations_are_unknown_with_empirical_results, crates/verify/tests/soundness.rs::opaque_preserved_fields_are_unknown]}
 CL-T-21: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::status_collision_is_a_validated_counterexample, crates/verify/src/solver.rs::parses_answers]}
-CL-T-22: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::unsupported_operations_are_unknown_with_empirical_results]}
-CL-T-23: {feature: specs/004-compiler-bundles, status: covered, evidence: [scripts/e2e.sh]}
-CL-T-24: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::multi_hop_composition, bench/cases/D2-chain-loss-0]}
-CL-T-25: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::drift_detects_enum_and_scale_changes, crates/server/tests/api.rs::lifecycle_verify_compile_bundle]}
+CL-T-22: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::unsupported_operations_are_unknown_with_empirical_results, crates/verify/tests/soundness.rs::solver_timeout_or_unknown_is_never_proved]}
+CL-T-23: {feature: specs/004-compiler-bundles, status: covered, evidence: [scripts/e2e.sh, crates/cli/tests/witness_fixtures.rs::witness_becomes_versioned_regression_fixture]}
+CL-T-24: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::multi_hop_composition, bench/cases/D2-chain-loss-0, crates/verify/tests/soundness.rs::composition_checks_every_hop, crates/verify/tests/soundness.rs::mixed_composition_lists_every_hop_law]}
+CL-T-25: {feature: specs/002-schema-import, status: covered, evidence: [crates/import/tests/importers.rs::drift_detects_enum_and_scale_changes, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/cli/tests/drift.rs::target_gaining_an_unwritten_required_field_is_breaking, crates/import/tests/regressions.rs::drift_reports_decimal_fraction_digits]}
 CL-T-26: {feature: specs/003-verifier, status: covered, evidence: [crates/verify/tests/verify.rs::repairs_are_explicit_and_never_applied]}
-CL-T-27: {feature: specs/004-compiler-bundles, status: covered, evidence: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks]}
-CL-T-28: {feature: specs/004-compiler-bundles, status: covered, evidence: [scripts/e2e.sh]}
+CL-T-27: {feature: specs/004-compiler-bundles, status: covered, evidence: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks, crates/compile/tests/artifacts.rs::oversized_results_are_rejected_before_allocation, crates/compile/src/runtime.rs::memory_maximum_is_declared]}
+CL-T-28: {feature: specs/004-compiler-bundles, status: covered, evidence: [scripts/e2e.sh, crates/compile/tests/artifacts.rs::ts_wrapper_is_exact_for_64_bit_integers_and_bounded, crates/compile/tests/artifacts.rs::python_wrapper_is_exact_for_64_bit_integers]}
 CL-T-29: {feature: specs/004-compiler-bundles, status: covered, evidence: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, scripts/e2e.sh]}
 CL-T-30: {feature: specs/007-mcp, status: partial, evidence: [integrations/mcp/tests/test_tools.py::test_tools_lifecycle, sdk/python/tests/test_sdk.py::test_sdk_lifecycle, scripts/e2e.sh], gap: "UI keyboard check is manual."}
-CL-T-31: {feature: specs/013-plugins, status: covered, evidence: [services/ai-worker/tests/test_worker.py::test_off_by_default, crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned]}
-CL-T-32: {feature: specs/011-deploy-ci, status: covered, evidence: [crates/server/tests/api.rs::personal_mode_refuses_non_loopback_and_webhooks_are_signed]}
-CL-T-33: {feature: specs/006-server-api, status: partial, evidence: [crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/server/tests/api.rs::team_mode_auth_roles_and_isolation], gap: "Worker restore and retention expiry are not tested automatically."}
+CL-T-31: {feature: specs/013-plugins, status: covered, evidence: [services/ai-worker/tests/test_worker.py::test_off_by_default, crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, crates/compile/src/plugin.rs::plugin_types_are_revalidated, plugins/avro/src/lib.rs::arrays_with_nullable_items_stay_opaque]}
+CL-T-32: {feature: specs/011-deploy-ci, status: covered, evidence: [crates/server/tests/api.rs::personal_mode_refuses_non_loopback_and_webhooks_are_signed, crates/server/tests/api.rs::webhook_replays_with_a_new_delivery_id_are_rejected, crates/server/tests/api.rs::webhooks_are_scoped_to_the_bound_project, crates/server/tests/api.rs::only_managers_bind_webhooks, scripts/e2e.sh]}
+CL-T-33: {feature: specs/006-server-api, status: partial, evidence: [crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, crates/server/tests/api.rs::a_worker_that_lost_its_lease_cannot_finish_the_job, crates/server/tests/api.rs::operators_cancel_without_reading_payloads], gap: "Worker restore and retention expiry are not tested automatically."}
 CL-T-34: {feature: specs/011-deploy-ci, status: partial, evidence: [deploy/compose/docker-compose.yml, README.md], gap: "Independent clean install and release signatures are owner steps."}
 SD-01: {feature: specs/000-sdd, status: partial, evidence: [.specify/memory/constitution.md, docs/specifications/technical-specification.md], gap: "Constitution is a draft until the owner approves it."}
 SD-02: {feature: specs/000-sdd, status: covered, evidence: [scripts/spec/check.py, docs/specifications/requirements.yaml]}
 SD-03: {feature: specs/000-sdd, status: partial, evidence: [specs/README.md], gap: "Feature folders were written alongside implementation, not strictly before it."}
-SD-04: {feature: specs/006-server-api, status: covered, evidence: [scripts/gen-openapi.py, schemas/openapi.json]}
+SD-04: {feature: specs/006-server-api, status: partial, evidence: [scripts/gen-openapi.py, schemas/openapi.json, crates/server/tests/openapi.rs::committed_openapi_matches_regeneration, crates/server/tests/openapi.rs::live_responses_match_the_document, crates/server/tests/openapi.rs::problem_codes_cover_the_specified_set], gap: "crates/server/tests/openapi.rs checks live responses for a subset of the documented operations only; the JSON Schemas listed in spec §10 (schema-ir, mapping, loss, obligation, result, bundle) are not published under schemas/."}
 SD-05: {feature: specs/000-sdd, status: covered, evidence: [CONTRIBUTING.md]}
 SD-06: {feature: specs/000-sdd, status: covered, evidence: [.github/pull_request_template.md]}
 SD-07: {feature: specs/000-sdd, status: covered, evidence: [scripts/spec/check.py, .github/workflows/ci.yml]}
