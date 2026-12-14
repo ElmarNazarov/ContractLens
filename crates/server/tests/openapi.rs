@@ -241,6 +241,13 @@ async fn live_responses_match_the_document() {
         None,
     )
     .await;
+    app.call(
+        "GET",
+        &format!("/v1/mapping-versions/{vid}/jobs"),
+        "/v1/mapping-versions/{id}/jobs",
+        None,
+    )
+    .await;
     // Compile with allowUnverified as the local Owner: 202 and a Job document.
     app.call(
         "POST",

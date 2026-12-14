@@ -197,6 +197,15 @@ RESPONSES = {
             "staleReason": {"type": "string"},
         },
     ),
+    "JobSummary": obj(
+        ["id", "kind", "state"],
+        {
+            "kind": {"type": "string", "enum": ["verification", "compile", "drift"]},
+            "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
+            "verdict": {"type": ["string", "null"]},
+            "createdAt": TS,
+        },
+    ),
     "Composition": obj(
         ["id", "projectId", "name", "verificationJobId"],
         {"stages": {"type": "array", "items": {"type": "string"}}, "warnings": {"type": "array", "items": {"type": "string"}}},
@@ -243,6 +252,7 @@ for item in [
     "MappingRevision",
     "MappingVersion",
     "Job",
+    "JobSummary",
     "Composition",
     "AuditEvent",
     "WebhookBinding",
@@ -285,7 +295,7 @@ RESPONSE_OF = {
     "create_verification_job": "Job",
     "plan_obligations": "Object",
     "revoke_version": "MappingVersion",
-    "list_version_jobs": "JobPage",
+    "list_version_jobs": "JobSummaryPage",
     "create_compile_job": "Job",
     "test_version": "Object",
     "create_bundle": "Bundle",
