@@ -4,7 +4,7 @@
 // crates/server (job documents, listings, capabilities); the walkthrough spec runs the
 // same screens against a real server (CL-FR-32, CL-NFR-19, CL-T-30).
 import { expect, test, type Page } from "@playwright/test";
-import { expectAccessible, expectNeverGreen, langOf, msg, press, tabTo } from "./helpers";
+import { expectAccessible, expectNeverGreen, expectNothingGreen, langOf, msg, press, tabTo } from "./helpers";
 
 const PROFILE = '{"maxVectorItems":8,"timeoutMs":10000,"memoryMb":2048,"maxObligations":200,"totalBudgetMs":120000}';
 const page1 = (items: string) => `{"items":[${items}],"nextCursor":null}`;
@@ -163,6 +163,7 @@ test("stale verified job: never green, re-verify offered", async ({ page }, info
   await expect(page.getByRole("button", { name: msg(lang, "job.reverify") })).toBeVisible();
   await expect(page.locator(".v-verified")).toHaveCount(0);
   await expectNeverGreen(page);
+  await expectNothingGreen(page);
   await expectAccessible(page, "stale job");
   await page.goto("/jobs/job_l");
   await expect(page.locator("p.verdict")).toHaveAttribute("data-verdict", "not-gate-eligible");

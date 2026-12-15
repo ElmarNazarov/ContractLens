@@ -63,7 +63,8 @@ export default function Job() {
     : t("job.finished", { state: t(`jobState.${job.state}`) });
 
   return (
-    <>
+    // A stale result is history: its proved rows lose the proved colour too.
+    <div className={v.kind === "stale" ? "stale-results" : undefined}>
       {version.data?.mappingId && <p><Link href={`/mappings/${version.data.mappingId}`}>{t("job.backToMapping")}</Link></p>}
       <h1>{job.kind === "compile" ? t("job.compileTitle") : t("job.title")} <span className="mono muted h1-id">{job.id}</span></h1>
       <ErrorBox error={q.error ?? cancel.error ?? reverify.error} />
@@ -119,6 +120,6 @@ export default function Job() {
       {job.kind === "compile" && versionId && (
         <SyntheticTest versionId={versionId} run={(body) => test.mutateAsync({ vid: versionId, body })} />
       )}
-    </>
+    </div>
   );
 }

@@ -42,14 +42,6 @@ export async function fill(page: Page, target: Locator, text: string): Promise<v
   await page.keyboard.insertText(text);
 }
 
-/** Restart Tab order from the top of the document. */
-export async function fromTop(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    (document.activeElement as HTMLElement | null)?.blur();
-    window.getSelection()?.removeAllRanges();
-  });
-}
-
 /** No serious or critical axe violations on the current screen. */
 export async function expectAccessible(page: Page, screen: string): Promise<void> {
   const r = await new AxeBuilder({ page }).analyze();
@@ -82,4 +74,19 @@ export async function expectNeverGreen(page: Page): Promise<void> {
       .map((el) => el.outerHTML.slice(0, 160));
   });
   expect(offenders, "results that are not a current proof must not be green").toEqual([]);
+}
+
+/** Nothing in the main region is drawn in the proved colour (for stale results). */
+export async function expectNothingGreen(page: Page): Promise<void> {
+  const offenders = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--proved)";
+    document.body.appendChild(probe);
+    const green = getComputedStyle(probe).color;
+    probe.remove();
+    return [...document.querySelectorAll<HTMLElement>("main *")]
+      .filter((el) => { const cs = getComputedStyle(el); return cs.color === green || cs.backgroundColor === green; })
+      .map((el) => el.outerHTML.slice(0, 160));
+  });
+  expect(offenders, "a stale result shows nothing in the proved colour").toEqual([]);
 }

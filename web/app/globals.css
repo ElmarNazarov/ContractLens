@@ -78,6 +78,7 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 /* Stale or narrowed results and job states are never shown in the green of a current proof. */
 .v-stale, .v-limited { color: var(--unknown); } .v-failed { color: var(--cx); } .v-pending, .v-neutral { color: var(--ink-soft); }
 .t-PROVED-scoped { color: var(--unknown); }
+.stale-results .t-PROVED { color: var(--ink-soft); } .stale-results .s-PROVED { background: var(--na); }
 pre.witness { background: var(--panel); border: 1px solid var(--rule); border-radius: 4px; padding: 10px; overflow: auto; font-family: var(--mono); font-size: 12.5px; margin: 6px 0 0; }
 /* Accessibility helpers */
 .skip { position: absolute; left: 8px; top: -48px; z-index: 10; background: var(--panel); color: var(--cobalt); padding: 8px 12px; border: 2px solid var(--cobalt); border-radius: var(--radius-control); }
