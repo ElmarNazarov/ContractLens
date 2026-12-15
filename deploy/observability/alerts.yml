@@ -1,0 +1,128 @@
+# ContractLens alert rules (spec §13 "alert on solver/queue/timeouts/stale artifacts and worker leaks";
+# §17.3 alert topics "backlog, lease expiry, data gap/coverage, resource limits, provider failures,
+# cleanup and backup"). Every rule carries a `topic` label naming its spec topic. Thresholds are
+# reference defaults for the team profile; tune them per deployment in a reviewed change.
+# Checked in CI with `promtool check rules` and `promtool test rules alerts_test.yml`.
+groups:
+  - name: contractlens-jobs
+    rules:
+      - alert: ContractLensQueueBacklog
+        expr: max(contractlens_queue_depth) > 20
+        for: 15m
+        labels: {severity: warning, topic: backlog}
+        annotations:
+          summary: "More than 20 jobs have been waiting for a worker for 15 minutes"
+          description: "Queue depth {{ $value }}. Check worker health and capacity; admission limits keep the queue bounded (CL-NFR-15)."
+      - alert: ContractLensLeaseExpiries
+        expr: sum(increase(contractlens_lease_expired_total[15m])) > 0
+        for: 0m
+        labels: {severity: warning, topic: lease-expiry}
+        annotations:
+          summary: "Job leases expired in the last 15 minutes"
+          description: "{{ $value }} leases expired: a worker crashed or stalled. Jobs are retried idempotently; check worker restarts (CL-NFR-16)."
+      - alert: ContractLensWorkerLeak
+        expr: sum(contractlens_jobs{state="running"}) > 0 and sum(increase(contractlens_job_duration_seconds_count[30m])) == 0
+        for: 10m
+        labels: {severity: critical, topic: worker-leak}
+        annotations:
+          summary: "Jobs are running but none finished in 30 minutes"
+          description: "Running jobs without completions: a worker or solver child may be leaked or hung. The per-job budget is 30 minutes (CL-NFR-01)."
+      - alert: ContractLensJobFailureRate
+        expr: sum(rate(contractlens_job_duration_seconds_count{outcome="failed"}[30m])) / sum(rate(contractlens_job_duration_seconds_count[30m])) > 0.2
+        for: 15m
+        labels: {severity: warning, topic: resource-limits}
+        annotations:
+          summary: "More than 20% of jobs failed in the last 30 minutes"
+          description: "Infrastructure failures (not verdicts) are rising; check limits, storage and the solver."
+  - name: contractlens-verification
+    rules:
+      - alert: ContractLensInvalidWitness
+        expr: sum(increase(contractlens_witnesses_total{validated="false"}[1h])) > 0
+        for: 0m
+        labels: {severity: critical, topic: proof-integrity}
+        annotations:
+          summary: "A solver witness failed interpreter replay"
+          description: "An encoder/interpreter inconsistency is a P0 (spec §8.2): the obligation is reported UNKNOWN, never PROVED. Preserve the job evidence and open a P0."
+      - alert: ContractLensSolverTimeoutRate
+        expr: sum(rate(contractlens_solver_timeouts_total[15m])) / sum(rate(contractlens_solver_duration_seconds_count[15m])) > 0.2
+        for: 15m
+        labels: {severity: warning, topic: solver-timeouts}
+        annotations:
+          summary: "More than 20% of solver runs hit their time or memory cap"
+          description: "Timeouts are reported as UNKNOWN (CL-NFR-01). Check solver worker resources and job profiles."
+      - alert: ContractLensSolverSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(contractlens_solver_duration_seconds_bucket[15m]))) > 45
+        for: 30m
+        labels: {severity: info, topic: solver-timeouts}
+        annotations:
+          summary: "Solver p95 is close to the 60 s per-obligation cap"
+          description: "p95 {{ $value }} s. Obligations near the cap will turn into UNKNOWN."
+      - alert: ContractLensStaleResults
+        expr: sum(increase(contractlens_stale_results_total[1h])) > 0
+        for: 0m
+        labels: {severity: info, topic: stale-artifacts}
+        annotations:
+          summary: "Results or artifacts became stale in the last hour"
+          description: "Schema drift or a semantics change invalidated {{ $value }} results; the gate refuses them until they are re-verified (CL-NFR-17)."
+  - name: contractlens-api
+    rules:
+      - alert: ContractLensApiErrors
+        expr: sum(rate(contractlens_http_requests_total{status=~"5.."}[5m])) / sum(rate(contractlens_http_requests_total[5m])) > 0.05
+        for: 10m
+        labels: {severity: warning, topic: resource-limits}
+        annotations:
+          summary: "More than 5% of API requests fail with 5xx"
+          description: "Check the API logs by correlation ID and the database."
+      - alert: ContractLensApiLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(contractlens_http_request_duration_seconds_bucket[10m]))) > 0.5
+        for: 15m
+        labels: {severity: warning, topic: resource-limits}
+        annotations:
+          summary: "API p95 latency above 500 ms"
+          description: "p95 {{ $value }} s against the 500 ms metadata target (CL-NFR-15)."
+      - alert: ContractLensProviderFailures
+        expr: sum(rate(contractlens_provider_calls_total{outcome=~"error|timeout"}[15m])) / sum(rate(contractlens_provider_calls_total[15m])) > 0.5
+        for: 15m
+        labels: {severity: warning, topic: provider-failures}
+        annotations:
+          summary: "More than half of AI provider calls fail"
+          description: "Suggestions degrade to the deterministic path; no verdict depends on the provider (CL-FR-34)."
+  - name: contractlens-storage
+    rules:
+      - alert: ContractLensCasGrowth
+        expr: max(contractlens_cas_bytes) > 1.5 * max(contractlens_cas_bytes offset 1d)
+        for: 1h
+        labels: {severity: warning, topic: cleanup}
+        annotations:
+          summary: "The content-addressed store grew by more than 50% in a day"
+          description: "Check retention runs (contractlens_retention_purged_total) and storage quotas."
+      - alert: ContractLensBackupStale
+        expr: time() - max(contractlens_backup_last_success_timestamp_seconds) > 1800
+        for: 5m
+        labels: {severity: critical, topic: backup}
+        annotations:
+          summary: "No successful backup for more than 30 minutes"
+          description: "The reference RPO target is 15 minutes (CL-NFR-21): two missed 15-minute backups. Adjust the threshold to twice the configured backup interval."
+      - alert: ContractLensBackupMissing
+        expr: absent(contractlens_backup_last_success_timestamp_seconds)
+        for: 1h
+        labels: {severity: warning, topic: backup}
+        annotations:
+          summary: "No backup has reported success"
+          description: "The backup textfile metric is missing; backups are not configured or the textfile collector is not scraped."
+  - name: contractlens-coverage
+    rules:
+      - alert: ContractLensTargetDown
+        expr: up{job=~"contractlens-.*"} == 0
+        for: 5m
+        labels: {severity: warning, topic: data-gap}
+        annotations:
+          summary: "A ContractLens metrics target is down"
+          description: "{{ $labels.job }} on {{ $labels.instance }} is not scraped: alerts above are blind for it."
+      - alert: ContractLensMetricsAbsent
+        expr: absent(up{job="contractlens-api"})
+        for: 10m
+        labels: {severity: warning, topic: data-gap}
+        annotations:
+          summary: "No ContractLens API target is configured or discovered"
+          description: "Monitoring coverage gap: check the scrape configuration."
