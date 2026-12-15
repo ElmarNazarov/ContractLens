@@ -83,7 +83,8 @@ export function gate(job: Json, ctx: VerdictContext = {}): { eligible: boolean; 
 }
 
 export function displayVerdict(job: Json, ctx: VerdictContext = {}): VerdictView {
-  const verdict: unknown = job?.result?.verdict;
+  // Full job documents carry `result.verdict`; version job listings carry `verdict`.
+  const verdict: unknown = job?.result?.verdict ?? job?.verdict;
   if (typeof verdict !== "string" || verdict === "") {
     const state = typeof job?.state === "string" ? job.state : "unknown";
     const kind = (state in STATE_CLASS ? state : "unknown") as VerdictKind;

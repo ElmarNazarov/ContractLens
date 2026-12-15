@@ -86,6 +86,12 @@ describe("displayVerdict", () => {
     expect(displayVerdict(job({ state: "failed", result: null }), ctx)).toMatchObject({ kind: "failed", className: "v-failed" });
   });
 
+  test("a version job listing entry (top-level verdict) with server staleness is stale", () => {
+    const summary = { id: "j", kind: "verification", state: "succeeded", verdict: "verified", createdAt: "t", stale: true, staleReason: null, gate: { eligible: false, reason: "stale" } };
+    expect(displayVerdict(summary, ctx)).toMatchObject({ kind: "stale", className: "v-stale", recorded: "verified" });
+    expect(displayVerdict({ ...summary, stale: false, gate: { eligible: true, reason: null } }, ctx).className).toBe("v-verified");
+  });
+
   test("an unknown verdict value is never green", () => {
     expect(displayVerdict(job({ result: { verdict: "proved-ish" } }), ctx).className).toBe("v-inconclusive");
   });
