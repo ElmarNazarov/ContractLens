@@ -6,7 +6,7 @@
 // result short of a current proof is green (CL-FR-32, CL-NFR-19, CL-T-30, CL-NFR-17).
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { expectAccessible, expectNeverGreen, fill, fromTop, langOf, msg, press, tabTo, type Lang } from "./helpers";
+import { expectAccessible, expectNeverGreen, expectNothingGreen, fill, langOf, msg, press, tabTo, type Lang } from "./helpers";
 
 const read = (p: string) => readFileSync(new URL(`../../../examples/status-collision/${p}`, import.meta.url), "utf8");
 const ERP = read("schemas/erp-openapi.yaml");
@@ -69,7 +69,6 @@ test("keyboard-only walkthrough from schemas to a stale proof", async ({ page },
   await expectAccessible(page, "project with schemas");
 
   // Mapping: written in the CodeMirror editor; Tab leaves the editor.
-  await fromTop(page);
   await fill(page, page.getByRole("textbox", { name: t("mapping.text") }), MAPPING);
   await press(page, page.getByRole("button", { name: t("mapping.save"), exact: true }));
   await expect(page).toHaveURL(/\/mappings\/[^/]+$/);
@@ -166,5 +165,6 @@ test("keyboard-only walkthrough from schemas to a stale proof", async ({ page },
   await expect(page.locator(".v-verified")).toHaveCount(0);
   await expect(page.getByRole("button", { name: t("job.reverify") })).toBeVisible();
   await expectNeverGreen(page);
+  await expectNothingGreen(page);
   await expectAccessible(page, "stale verification");
 });
