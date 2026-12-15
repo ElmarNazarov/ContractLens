@@ -1164,12 +1164,16 @@ async fn suggest_mapping(
             return Err(Problem::denied("the model provider is off on this server"));
         };
         if proj["aiConsent"] != json!(true) {
+            crate::metrics::provider_call("denied");
             return Err(Problem::denied(
                 "the project has not consented to model-backed suggestions",
             ));
         }
-        // Only names, types and annotations leave the service: never sample values.
-        let req = json!({"source": {"ref": b.source, "type": src}, "target": {"ref": b.target, "type": tgt}});
+        // Only names, types and annotations leave the service: never sample values (field
+        // defaults are values from the schema author's data, so they are removed too).
+        let mut req = json!({"source": {"ref": b.source, "type": src}, "target": {"ref": b.target, "type": tgt}});
+        strip_field_defaults(&mut req);
+        crate::quota::charge_model_call(&st, &pid).await?;
         let mut call = st
             .http
             .post(format!("{}/v1/suggest", url.trim_end_matches('/')))
@@ -1177,15 +1181,23 @@ async fn suggest_mapping(
         if let Some(tok) = &st.ai_worker_token {
             call = call.bearer_auth(tok);
         }
-        let r = call.send().await.map_err(Problem::internal)?;
+        let r = call.send().await.map_err(|e| {
+            crate::metrics::provider_call("error");
+            Problem::internal(e)
+        })?;
         if !r.status().is_success() {
+            crate::metrics::provider_call("error");
             return Err(Problem::new(
                 StatusCode::BAD_GATEWAY,
                 "INTERNAL_ERROR",
                 "AI worker failed",
             ));
         }
-        let mut v: Value = r.json().await.map_err(Problem::internal)?;
+        let mut v: Value = r.json().await.map_err(|e| {
+            crate::metrics::provider_call("error");
+            Problem::internal(e)
+        })?;
+        crate::metrics::provider_call("ok");
         // The model output is untrusted: it is type-checked before it is returned.
         let draft = v["draft"].as_str().unwrap_or("").to_string();
         let check = check_text(&st, &pid, &draft, &BTreeMap::new()).await;
@@ -1209,6 +1221,21 @@ async fn suggest_mapping(
     Ok(Json(
         json!({"origin": "deterministic", "reviewRequired": true, "draft": draft}),
     ))
+}
+
+/// Remove `default` from every schema field (`{"name", "type", ...}` objects) of a request
+/// that leaves the service.
+fn strip_field_defaults(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            if o.contains_key("name") && o.contains_key("type") {
+                o.remove("default");
+            }
+            o.values_mut().for_each(strip_field_defaults);
+        }
+        Value::Array(a) => a.iter_mut().for_each(strip_field_defaults),
+        _ => {}
+    }
 }
 
 #[derive(Deserialize)]
@@ -2465,18 +2492,48 @@ fn same_repository(binding: &Value, provider: &str, repository: &str) -> bool {
             .is_some_and(|r| r.eq_ignore_ascii_case(repository))
 }
 
+/// A non-empty secret file (trimmed); read per request so a rotation needs no restart.
+fn secret_file(path: &std::path::Path) -> Option<Vec<u8>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.as_bytes().to_vec())
+}
+
 /// The secret a binding's `secretRef` names: a non-empty file in the project's own
 /// subdirectory `webhookSecretsDir/<projectId>/`, so a project can only reference secrets
 /// provisioned for it.
 fn binding_secret(st: &St, pid: &str, secret_ref: &str) -> Option<Vec<u8>> {
-    let dir = st.cfg.webhook_secrets_dir.as_ref()?;
+    binding_secrets(st, pid, secret_ref).into_iter().next()
+}
+
+/// The binding's current secret and, during a rotation, `<secretRef>.previous` (same
+/// directory): deliveries signed with either are accepted until the previous file is removed.
+fn binding_secrets(st: &St, pid: &str, secret_ref: &str) -> Vec<Vec<u8>> {
+    let Some(dir) = st.cfg.webhook_secrets_dir.as_ref() else {
+        return vec![];
+    };
     if !valid_name(pid) || !valid_name(secret_ref) {
-        return None;
+        return vec![];
     }
-    let path = std::path::Path::new(dir).join(pid).join(secret_ref);
-    let text = std::fs::read_to_string(path).ok()?;
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.as_bytes().to_vec())
+    let base = std::path::Path::new(dir).join(pid);
+    let Some(current) = secret_file(&base.join(secret_ref)) else {
+        return vec![];
+    };
+    let mut keys = vec![current];
+    keys.extend(secret_file(&base.join(format!("{secret_ref}.previous"))));
+    keys
+}
+
+/// The instance webhook secret (`webhookSecretFile`, re-read per request; the value read at
+/// startup if the file is briefly missing) and, during a rotation, `<file>.previous`.
+fn instance_webhook_secrets(st: &St) -> Vec<Vec<u8>> {
+    let Some(f) = st.cfg.webhook_secret_file.as_deref() else {
+        return vec![];
+    };
+    let mut keys = vec![];
+    keys.extend(secret_file(std::path::Path::new(f)).or_else(|| st.webhook_secret.clone()));
+    keys.extend(secret_file(std::path::Path::new(&format!("{f}.previous"))));
+    keys
 }
 
 /// Bind a repository's webhook deliveries to this project (CL-FR-36): deliveries from that
@@ -2611,13 +2668,17 @@ async fn webhook(
     }
     // Cheap checks first: no database or secret-file access for unsigned or stale requests.
     let hv = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(String::from);
+    let reject = |reason: &str, msg: &str| {
+        crate::metrics::webhook_rejected(reason);
+        Problem::denied(msg)
+    };
     let (sig, signed, delivery) = if let Some(s) = hv("x-contractlens-signature") {
         let ts: i64 = hv("x-contractlens-timestamp")
             .and_then(|t| t.parse().ok())
-            .ok_or_else(|| Problem::denied("missing timestamp"))?;
+            .ok_or_else(|| reject("format", "missing timestamp"))?;
         let now = (now_ms() / 1000) as i64;
         if (now - ts).abs() > 300 {
-            return Err(Problem::denied("stale webhook timestamp"));
+            return Err(reject("stale", "stale webhook timestamp"));
         }
         let mut m = ts.to_string().into_bytes();
         m.push(b'.');
@@ -2626,12 +2687,12 @@ async fn webhook(
     } else if let Some(s) = hv("x-hub-signature-256") {
         (s, raw.to_vec(), hv("x-github-delivery"))
     } else {
-        return Err(Problem::denied("missing signature"));
+        return Err(reject("format", "missing signature"));
     };
     let hexsig = sig
         .strip_prefix("sha256=")
-        .ok_or_else(|| Problem::denied("bad signature format"))?;
-    let want = hex::decode(hexsig).map_err(|_| Problem::denied("bad signature format"))?;
+        .ok_or_else(|| reject("format", "bad signature format"))?;
+    let want = hex::decode(hexsig).map_err(|_| reject("format", "bad signature format"))?;
     let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
     let repository = payload["repository"]["full_name"]
         .as_str()
@@ -2642,6 +2703,7 @@ async fn webhook(
         .await
         .map_err(Problem::internal)?;
     if bindings.is_empty() && st.webhook_secret.is_none() {
+        crate::metrics::webhook_rejected("unbound");
         return Err(Problem::not_found());
     }
     // The keys that may sign this delivery: the bindings of its repository, and the
@@ -2650,27 +2712,29 @@ async fn webhook(
     for b in &bindings {
         if repository.is_some_and(|r| same_repository(b, &provider, r)) {
             let pid = b["projectId"].as_str().unwrap_or("");
-            match binding_secret(&st, pid, b["secretRef"].as_str().unwrap_or("")) {
-                Some(k) => keys.push((Some(b), k)),
-                None => tracing::warn!(binding = %b["id"].as_str().unwrap_or(""), "webhook binding secret unavailable"),
+            let secrets = binding_secrets(&st, pid, b["secretRef"].as_str().unwrap_or(""));
+            if secrets.is_empty() {
+                tracing::warn!(binding = %b["id"].as_str().unwrap_or(""), "webhook binding secret unavailable");
             }
+            keys.extend(secrets.into_iter().map(|k| (Some(b), k)));
         }
     }
-    if let Some(k) = &st.webhook_secret {
-        keys.push((None, k.clone()));
-    }
-    let mut hits = vec![];
+    keys.extend(instance_webhook_secrets(&st).into_iter().map(|k| (None, k)));
+    let mut hits: Vec<Option<&Value>> = vec![];
     for (b, k) in keys {
         let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&k).map_err(Problem::internal)?;
         mac.update(&signed);
-        if mac.verify_slice(&want).is_ok() {
+        // Current and previous secret of one binding count once.
+        if mac.verify_slice(&want).is_ok()
+            && !hits.iter().any(|h| h.map(|v| &v["id"]) == b.map(|v| &v["id"]))
+        {
             hits.push(b);
         }
     }
     if hits.is_empty() {
-        return Err(Problem::denied("invalid signature"));
+        return Err(reject("signature", "invalid signature"));
     }
-    let delivery = delivery.ok_or_else(|| Problem::denied("missing delivery id"))?;
+    let delivery = delivery.ok_or_else(|| reject("format", "missing delivery id"))?;
     // The delivery id is chosen by the sender and not signed, so a captured request could be
     // replayed under a fresh id (or another provider path). The signature is bound to the
     // body (and, natively, the timestamp): each signed message is accepted once.
@@ -2680,6 +2744,7 @@ async fn webhook(
         .await
         .map_err(Problem::internal)?
     {
+        crate::metrics::webhook_rejected("replay");
         return Err(Problem::conflict("duplicate delivery (replay)"));
     }
     if !st
@@ -2688,6 +2753,7 @@ async fn webhook(
         .await
         .map_err(Problem::internal)?
     {
+        crate::metrics::webhook_rejected("replay");
         return Err(Problem::conflict("duplicate delivery (replay)"));
     }
     let (mut ids, mut drift_jobs) = (vec![], vec![]);
