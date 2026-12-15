@@ -1,0 +1,32 @@
+# cargo-fuzz targets for the mapping front end (CL-T-12, spec section 6 "proptest fuzz parser").
+# Run with a nightly toolchain: `cargo +nightly fuzz run parse_mapping` from crates/core.
+# Not a workspace member: it needs nightly and libFuzzer, which the reference image lacks.
+[package]
+name = "contractlens-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+contractlens-core = { path = ".." }
+
+[[bin]]
+name = "parse_mapping"
+path = "fuzz_targets/parse_mapping.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "srcmap_parse"
+path = "fuzz_targets/srcmap_parse.rs"
+test = false
+doc = false
+bench = false
+
+# Keep this crate out of the main workspace.
+[workspace]
