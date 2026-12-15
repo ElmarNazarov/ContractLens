@@ -9,6 +9,11 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
+use crate::auth::{
+    create_service_principal, list_service_principals, revoke_service_principal,
+    rotate_service_principal,
+};
+use crate::quota::{get_quota, put_quota};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
@@ -32,6 +37,19 @@ pub fn router(st: St) -> Router {
         .route("/projects/{id}/members", post(set_member))
         .route("/projects/{id}/audit", get(list_audit))
         .route("/projects/{id}/audit/export", get(export_audit))
+        .route("/projects/{id}/quota", get(get_quota).put(put_quota))
+        .route(
+            "/projects/{id}/service-principals",
+            post(create_service_principal).get(list_service_principals),
+        )
+        .route(
+            "/service-principals/{id}/rotate",
+            post(rotate_service_principal),
+        )
+        .route(
+            "/service-principals/{id}/revoke",
+            post(revoke_service_principal),
+        )
         .route(
             "/projects/{id}/schemas",
             post(create_schema).get(list_schemas),
@@ -111,8 +129,14 @@ pub fn router(st: St) -> Router {
         .route("/openapi.json", get(openapi));
     Router::new()
         .route("/health", get(|| async { Json(json!({"status": "ok"})) }))
+        .route("/ready", get(crate::lifecycle::ready))
+        .route("/metrics", get(crate::metrics::metrics))
         .nest("/v1", v1)
         .layer(axum::middleware::from_fn_with_state(st.clone(), guard))
+        .layer(axum::middleware::from_fn_with_state(
+            st.clone(),
+            crate::auth::service_tokens,
+        ))
         .with_state(st)
 }
 
@@ -197,11 +221,11 @@ async fn guard(State(st): State<St>, req: Request, next: Next) -> Response {
 
 // ------------------------------------------------------------------ helpers
 
-fn who(st: &St, h: &HeaderMap) -> ApiResult<Principal> {
+pub(crate) fn who(st: &St, h: &HeaderMap) -> ApiResult<Principal> {
     st.auth.authenticate(h)
 }
 
-async fn load(st: &St, kind: &str, id: &str) -> ApiResult<Value> {
+pub(crate) async fn load(st: &St, kind: &str, id: &str) -> ApiResult<Value> {
     st.db
         .get(kind, id)
         .await
@@ -224,7 +248,12 @@ async fn scoped(
     Ok((o, proj))
 }
 
-async fn project_with(st: &St, p: &Principal, id: &str, perm: Perm) -> ApiResult<Value> {
+pub(crate) async fn project_with(
+    st: &St,
+    p: &Principal,
+    id: &str,
+    perm: Perm,
+) -> ApiResult<Value> {
     let proj = load(st, "project", id).await?;
     require(&proj, p, perm)?;
     Ok(proj)
@@ -240,7 +269,7 @@ async fn save(st: &St, kind: &str, doc: &Value) -> ApiResult<()> {
 }
 
 #[derive(Deserialize)]
-struct Page {
+pub struct Page {
     cursor: Option<String>,
     limit: Option<usize>,
 }
@@ -259,7 +288,7 @@ fn decode_cursor(c: &Option<String>) -> ApiResult<Option<String>> {
     }
 }
 
-async fn page(
+pub(crate) async fn page(
     st: &St,
     kind: &str,
     project: Option<&str>,
@@ -304,7 +333,7 @@ async fn page(
     Ok(Json(json!({"items": items, "nextCursor": next})))
 }
 
-fn body<T: serde::de::DeserializeOwned>(b: &Bytes) -> ApiResult<T> {
+pub(crate) fn body<T: serde::de::DeserializeOwned>(b: &Bytes) -> ApiResult<T> {
     serde_json::from_slice(b).map_err(|e| Problem::invalid(format!("invalid request body: {e}")))
 }
 
@@ -398,11 +427,11 @@ async fn idem_release(st: &St, key: Option<IdemKey>) {
     if let Some(k) = key
         && let Err(e) = st.db.idempotency_release(&k.scope, &k.reference).await
     {
-        eprintln!("idempotency release {}: {e}", k.scope);
+        tracing::warn!(error = %crate::telemetry::redact(&e), "idempotency release failed");
     }
 }
 
-fn created(v: Value) -> Response {
+pub(crate) fn created(v: Value) -> Response {
     (StatusCode::CREATED, Json(v)).into_response()
 }
 
@@ -423,8 +452,8 @@ async fn capabilities(State(st): State<St>, h: HeaderMap) -> ApiResult<Json<Valu
         },
         "compileTargets": ["wasm", "python", "typescript"],
         "defaultProfile": contractlens_verify::Profile::default(),
-        "profileCeiling": PROFILE_CEILING,
-        "limits": {"maxBodyBytes": st.cfg.max_body_bytes, "maxQueuedJobsPerProject": st.cfg.max_queued_jobs_per_project, "schema": Limits::for_schema_documents(), "mapping": Limits::for_mappings()},
+        "profileCeiling": crate::quota::ceiling(&st),
+        "limits": {"maxBodyBytes": st.cfg.max_body_bytes, "maxQueuedJobsPerProject": st.cfg.max_queued_jobs_per_project, "quotas": st.cfg.quotas, "schema": Limits::for_schema_documents(), "mapping": Limits::for_mappings()},
         "modelProvider": if st.cfg.ai_worker_url.is_some() { "configured (per-project consent required)" } else { "off" },
     })))
 }
@@ -448,12 +477,14 @@ async fn worker_pools(State(st): State<St>, h: HeaderMap) -> ApiResult<Json<Valu
     if !p.operator {
         return Err(Problem::denied("operator role required"));
     }
-    let jobs = st
-        .db
-        .list("job", None, None, 100_000)
-        .await
-        .map_err(Problem::internal)?;
-    let count = |s: &str| jobs.iter().filter(|j| j["state"] == s).count();
+    let counts = st.db.job_counts().await.map_err(Problem::internal)?;
+    let count = |s: &str| {
+        counts
+            .iter()
+            .filter(|((_, state), _)| state == s)
+            .map(|(_, n)| n)
+            .sum::<u64>()
+    };
     Ok(Json(json!({"pools": [{
         "name": "default", "role": st.cfg.role, "workers": st.cfg.workers, "workerId": st.worker_id,
         "queued": count("queued"), "running": count("running"), "succeeded": count("succeeded"), "failed": count("failed"), "cancelled": count("cancelled")
@@ -694,6 +725,9 @@ async fn new_schema_revision(
     )?;
     let rev = schema["latestRevision"].as_u64().unwrap_or(0) + 1;
     let id = new_id("srev");
+    let pid = schema["projectId"].as_str().unwrap_or("").to_string();
+    let ir_bytes = serde_json::to_vec(&ir).map_or(0, |v| v.len());
+    crate::quota::reserve_storage(st, &pid, (b.text.len() + ir_bytes) as u64).await?;
     let doc = json!({
         "id": id, "projectId": schema["projectId"], "schemaId": schema["id"], "revision": rev, "createdAt": now_ms(), "createdBy": p.id,
         "format": ir.format, "digest": ir.digest(), "sourceDigest": ir.source_digest, "textRef": st.cas_put(b.text.as_bytes())?,
@@ -938,6 +972,8 @@ async fn new_mapping_revision(
     doc["text"] = json!(b.text);
     doc["createdAt"] = now_ms().into();
     doc["createdBy"] = json!(p.id);
+    let bytes = serde_json::to_vec(&doc).map_or(0, |v| v.len());
+    crate::quota::reserve_storage(st, &pid, bytes as u64).await?;
     save(st, "mapping_revision", &doc).await?;
     m["latestRevision"] = rev.into();
     m["latestRevisionId"] = json!(id);
@@ -1208,7 +1244,7 @@ async fn approve_mapping(
     }
     let existing = st
         .db
-        .list("mapping_version", m["projectId"].as_str(), None, 100_000)
+        .list_all("mapping_version", m["projectId"].as_str())
         .await
         .map_err(Problem::internal)?;
     if let Some(v) = existing
@@ -1398,22 +1434,20 @@ async fn create_job(
     kind: &str,
     input: Value,
 ) -> ApiResult<Value> {
-    let active = st
+    let doc = json!({"id": id, "projectId": pid, "kind": kind, "state": "queued", "input": input, "createdBy": p.id, "createdAt": now_ms(),
+                     "attempts": 0, "cancelRequested": false, "result": null, "error": null,
+                     "traceparent": crate::telemetry::current_traceparent()});
+    // Admission is atomic: concurrent requests cannot exceed the project's queue limit.
+    let max = crate::quota::max_active_jobs(st, pid).await?;
+    if !st
         .db
-        .list("job", Some(pid), None, 100_000)
+        .insert_job_if_below(&doc, max)
         .await
-        .map_err(Problem::internal)?;
-    if active
-        .iter()
-        .filter(|j| j["state"] == "queued" || j["state"] == "running")
-        .count()
-        >= st.cfg.max_queued_jobs_per_project
+        .map_err(Problem::internal)?
     {
+        crate::metrics::quota_rejected("queued_jobs");
         return Err(Problem::limit("too many queued jobs for this project"));
     }
-    let doc = json!({"id": id, "projectId": pid, "kind": kind, "state": "queued", "input": input, "createdBy": p.id, "createdAt": now_ms(),
-                     "attempts": 0, "cancelRequested": false, "result": null, "error": null});
-    save(st, "job", &doc).await?;
     st.db
         .append_event(id, json!({"type": "queued", "at": now_ms()}))
         .await
@@ -1431,7 +1465,7 @@ pub const PROFILE_CEILING: contractlens_verify::Profile = contractlens_verify::P
     total_budget_ms: 2 * 60 * 60 * 1000,
 };
 
-fn bounded_profile(
+pub(crate) fn bounded_profile(
     p: Option<contractlens_verify::Profile>,
 ) -> ApiResult<contractlens_verify::Profile> {
     let p = p.unwrap_or_default();
@@ -1469,14 +1503,15 @@ async fn create_verification_job(
     raw: Bytes,
 ) -> ApiResult<Response> {
     let p = who(&st, &h)?;
-    let (v, _) = scoped(&st, &p, "mapping_version", &id, Perm::Write).await?;
+    let (v, proj) = scoped(&st, &p, "mapping_version", &id, Perm::Write).await?;
     not_revoked(&v)?;
     let b: VerifyReq = if raw.is_empty() {
         VerifyReq::default()
     } else {
         body(&raw)?
     };
-    let input = json!({"versionIds": [id], "profile": bounded_profile(b.profile)?, "samples": b.samples.unwrap_or(2000).min(20_000)});
+    let profile = crate::quota::check_profile(&st, &proj, &p, b.profile)?;
+    let input = json!({"versionIds": [id], "profile": profile, "samples": b.samples.unwrap_or(2000).min(20_000)});
     enqueue(
         &st,
         &p,
@@ -1572,7 +1607,7 @@ pub(crate) fn proof_gate(st: &AppState, job: &Value) -> Result<(), String> {
 async fn verified_job_for(st: &St, pid: &str, vid: &str) -> ApiResult<Option<Value>> {
     let jobs = st
         .db
-        .list("job", Some(pid), None, 100_000)
+        .list_all("job", Some(pid))
         .await
         .map_err(Problem::internal)?;
     Ok(jobs
@@ -1709,6 +1744,16 @@ async fn job_events(
                         futures_util::stream::iter(vec![Ok(Event::default()
                             .event("end")
                             .data("{}"))]),
+                        (st, id, after, true, seen),
+                    ));
+                }
+                // A draining server ends open streams so shutdown is not held up; clients
+                // reconnect (with Last-Event-ID) to another replica.
+                if st.lifecycle.draining() {
+                    return Some((
+                        futures_util::stream::iter(vec![Ok(Event::default()
+                            .event("end")
+                            .data(r#"{"reason":"shutdown"}"#))]),
                         (st, id, after, true, seen),
                     ));
                 }
@@ -2082,15 +2127,17 @@ pub(crate) async fn run_drift_check(
     let new: SchemaIr = serde_json::from_value(c["ir"].clone()).map_err(Problem::internal)?;
     let overall = contractlens_engine::drift_check(&old, &new, None);
     let id = new_id("drf");
+    // Every job and version of the project, read page by page: a capped list would skip
+    // the newest ones and leave their proofs open to the gates (fail-open).
     let jobs = st
         .db
-        .list("job", Some(pid), None, 100_000)
+        .list_all("job", Some(pid))
         .await
         .map_err(Problem::internal)?;
     let mut affected = vec![];
     for v in st
         .db
-        .list("mapping_version", Some(pid), None, 100_000)
+        .list_all("mapping_version", Some(pid))
         .await
         .map_err(Problem::internal)?
     {
@@ -2138,6 +2185,7 @@ pub(crate) async fn run_drift_check(
                     stale.push(json!(jid));
                 }
             }
+            crate::metrics::stale_results(stale.len());
             affected.push(json!({"mappingVersionId": v["id"], "mapping": v["mappingName"], "changes": r.affected,
                                  "status": status, "staleProof": true, "staleJobs": stale}));
         }
@@ -2324,12 +2372,16 @@ struct BundleVerifyReq {
     replay: bool,
 }
 
+/// How long `POST /bundles/{id}/verify` with `replay` waits for its worker job before
+/// answering 202 with the job id.
+const REPLAY_WAIT_MS: u64 = 120_000;
+
 async fn bundle_verify(
     State(st): State<St>,
     h: HeaderMap,
     Path(id): Path<String>,
     raw: Bytes,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Response> {
     let p = who(&st, &h)?;
     let (b, _) = scoped(&st, &p, "bundle", &id, Perm::Read).await?;
     let req: BundleVerifyReq = if raw.is_empty() {
@@ -2337,7 +2389,6 @@ async fn bundle_verify(
     } else {
         body(&raw)?
     };
-    let zip = st.cas_get(b["sha256"].as_str().unwrap_or(""))?;
     let mut keys = vec![];
     for k in &req.trusted_keys {
         keys.push(
@@ -2349,17 +2400,33 @@ async fn bundle_verify(
     }
     let require_sig = b["signed"] == json!(true);
     if req.replay {
-        let solver = st.solver.clone();
-        let r = tokio::task::spawn_blocking(move || {
-            contractlens_engine::replay_bundle(&zip, &keys, require_sig, solver.as_ref())
-        })
-        .await
-        .map_err(Problem::internal)?;
-        return Ok(Json(match r {
-            Ok(r) => json!({"valid": true, "replay": r}),
-            Err(e) => json!({"valid": false, "message": e.message}),
-        }));
+        // Replay runs the solver: it is a worker job (queue quota and fair scheduling apply),
+        // never work in the API process. The request waits for it within a bound.
+        let pid = b["projectId"].as_str().unwrap_or("").to_string();
+        let jid = new_id("job");
+        let input = json!({"bundleId": id, "trustedKeys": req.trusted_keys});
+        create_job(&st, &p, &jid, &pid, "bundle_replay", input).await?;
+        let deadline = now_ms() + REPLAY_WAIT_MS;
+        loop {
+            let j = load(&st, "job", &jid).await?;
+            match j["state"].as_str().unwrap_or("") {
+                "succeeded" => {
+                    let mut r = j["result"].clone();
+                    r["jobId"] = json!(jid);
+                    return Ok(Json(r).into_response());
+                }
+                "failed" | "cancelled" => {
+                    return Ok(Json(json!({"valid": false, "jobId": jid, "message": j["error"]["message"].as_str().unwrap_or("replay did not complete")})).into_response());
+                }
+                _ if now_ms() >= deadline => {
+                    return Ok((StatusCode::ACCEPTED, Json(json!({"valid": false, "pending": true, "jobId": jid,
+                        "message": "the replay is still running: follow /v1/verification-jobs/{jobId}"}))).into_response());
+                }
+                _ => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
+            }
+        }
     }
+    let zip = st.cas_get(b["sha256"].as_str().unwrap_or(""))?;
     Ok(Json(
         match contractlens_compile::bundle::verify(&zip, &keys, require_sig) {
             Ok(v) => {
@@ -2367,7 +2434,8 @@ async fn bundle_verify(
             }
             Err(e) => json!({"valid": false, "message": e}),
         },
-    ))
+    )
+    .into_response())
 }
 
 // ------------------------------------------------------------------ webhooks
@@ -2584,7 +2652,7 @@ async fn webhook(
             let pid = b["projectId"].as_str().unwrap_or("");
             match binding_secret(&st, pid, b["secretRef"].as_str().unwrap_or("")) {
                 Some(k) => keys.push((Some(b), k)),
-                None => eprintln!("webhook binding {}: secret unavailable", b["id"]),
+                None => tracing::warn!(binding = %b["id"].as_str().unwrap_or(""), "webhook binding secret unavailable"),
             }
         }
     }

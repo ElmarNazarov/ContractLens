@@ -51,7 +51,7 @@ impl Problem {
     }
     pub fn internal(m: impl std::fmt::Display) -> Self {
         // Internal details are logged server-side, not echoed.
-        eprintln!("internal error: {m}");
+        tracing::error!(error = %crate::telemetry::redact(&m.to_string()), "internal error");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL_ERROR",
