@@ -1351,7 +1351,9 @@ async fn list_version_jobs(
     let (v, _) = scoped(&st, &p, "mapping_version", &id, Perm::Read).await?;
     let pid = v["projectId"].as_str().unwrap_or("").to_string();
     page(&st, "job", Some(&pid), &q, |j| j["input"]["versionIds"] == json!([id]) || j["input"]["versionId"] == json!(id), |j| {
-        json!({"id": j["id"], "kind": j["kind"], "state": j["state"], "verdict": j["result"]["verdict"], "createdAt": j["createdAt"]})
+        let (stale, why, gate) = job_view(&st, j);
+        json!({"id": j["id"], "kind": j["kind"], "state": j["state"], "verdict": j["result"]["verdict"], "createdAt": j["createdAt"],
+               "stale": stale, "staleReason": why, "gate": gate})
     }).await
 }
 
@@ -1514,32 +1516,54 @@ pub(crate) fn staleness(st: &AppState, job: &Value) -> Option<String> {
                 .to_string(),
         );
     }
+    // The same version checks as the CLI gate (§9 "CLI and CI same semantics").
     let r = &job["result"]["report"];
-    if r["semantics"] != contractlens_core::SEMANTICS_VERSION {
-        return Some(format!(
-            "proved under semantics {} but this server implements {}",
-            r["semantics"],
-            contractlens_core::SEMANTICS_VERSION
-        ));
-    }
-    if r["compiler"] != contractlens_core::COMPILER_VERSION {
-        return Some(format!(
-            "proved by compiler {} but this server runs {}",
-            r["compiler"],
-            contractlens_core::COMPILER_VERSION
-        ));
-    }
-    if let Some(s) = &st.solver
-        && r["solver"].is_object()
-        && (r["solver"]["name"] != json!(s.info.name)
-            || r["solver"]["version"] != json!(s.info.version))
-    {
-        return Some(format!(
-            "proved with solver {} {} but this server uses {} {}",
-            r["solver"]["name"], r["solver"]["version"], s.info.name, s.info.version
-        ));
-    }
-    None
+    let text = |v: &Value| {
+        v.as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| v.to_string())
+    };
+    let recorded = r["solver"]
+        .is_object()
+        .then(|| (text(&r["solver"]["name"]), text(&r["solver"]["version"])));
+    contractlens_engine::staleness_of(
+        &text(&r["semantics"]),
+        &text(&r["compiler"]),
+        recorded.as_ref().map(|(n, v)| (n.as_str(), v.as_str())),
+        st.solver.as_ref().map(|s| &s.info),
+    )
+}
+
+/// Read-only staleness and gate view of a job for clients (CL-FR-31, CL-FR-33): `stale`,
+/// `staleReason` and `gate {eligible, reason}`, computed on every read and never written back;
+/// the verdict is never rewritten. Only a succeeded verification job (or one a drift check
+/// marked) can be stale; `gate` says whether it may gate compilation and bundle export.
+pub(crate) fn job_view(st: &AppState, job: &Value) -> (bool, Option<String>, Value) {
+    let marked = job.get("staleAt").is_some_and(|x| !x.is_null());
+    let proved = job["kind"] == "verification"
+        && job["state"] == "succeeded"
+        && job["result"]["report"].is_object();
+    let why = if marked || proved {
+        staleness(st, job)
+    } else {
+        None
+    };
+    let gate = match proof_gate(st, job) {
+        Ok(()) => json!({"eligible": true, "reason": null}),
+        Err(_) if job["kind"] != "verification" => json!({"eligible": false,
+            "reason": "only a verification job can gate compilation and bundle export"}),
+        Err(r) => json!({"eligible": false, "reason": r}),
+    };
+    (why.is_some(), why, gate)
+}
+
+/// A job document with the read-only fields of [`job_view`].
+fn with_job_view(st: &AppState, mut job: Value) -> Value {
+    let (stale, why, gate) = job_view(st, &job);
+    job["stale"] = json!(stale);
+    job["staleReason"] = json!(why);
+    job["gate"] = gate;
+    job
 }
 
 /// Whether a verification job may gate compilation and bundle export: it succeeded with
@@ -1636,7 +1660,8 @@ async fn get_job(
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(job_scoped(&st, &h, &id, Perm::Read).await?))
+    let j = job_scoped(&st, &h, &id, Perm::Read).await?;
+    Ok(Json(with_job_view(&st, j)))
 }
 
 #[derive(Deserialize)]
@@ -1733,8 +1758,12 @@ async fn job_obligations(
 ) -> ApiResult<Json<Value>> {
     let j = job_scoped(&st, &h, &id, Perm::Read).await?;
     let r = &j["result"]["report"];
+    let (stale, why, gate) = job_view(&st, &j);
     Ok(Json(
-        json!({"state": j["state"], "verdict": j["result"]["verdict"], "summary": r["summary"], "assumptions": r["assumptions"], "solver": r["solver"],
+        json!({"jobId": j["id"], "kind": j["kind"], "state": j["state"], "verdict": j["result"]["verdict"], "summary": r["summary"], "assumptions": r["assumptions"], "solver": r["solver"],
+                   "stale": stale, "staleReason": why, "gate": gate,
+                   "semantics": r["semantics"], "compiler": r["compiler"], "irDigests": r.get("irDigests").cloned().unwrap_or(json!([])),
+                   "versionIds": j["input"]["versionIds"].as_array().cloned().unwrap_or_else(|| j["input"]["versionId"].as_str().map(|v| vec![json!(v)]).unwrap_or_default()),
                    "narrowedScope": r.get("narrowedScope").cloned().unwrap_or(json!([])),
                    "profile": r["profile"], "obligations": r["results"].as_array().map(|a| a.iter().map(|o| {
                        let mut o = o.clone();
