@@ -1,0 +1,52 @@
+# Development workspace for every Python component (spec §6 "uv"; §10 layout "uv.lock"; SD-12).
+# Not a distributable package: `uv sync --frozen` installs the members below plus the pinned dev tools
+# from uv.lock, so CI and local runs resolve exactly the same versions. Each member keeps its own
+# pyproject.toml for packaging; change dependency ranges there, then run `uv lock` and commit uv.lock.
+[project]
+name = "contractlens-dev"
+version = "0.1.0"
+description = "ContractLens development workspace (locks the MCP server, AI worker, Python SDK, solver runner and dev tools)"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+  "contractlens-mcp[test]",
+  "contractlens-ai-worker[test]",
+  "contractlens[test]",
+  "contractlens-solver-runner",
+]
+
+[dependency-groups]
+dev = [
+  "pytest==9.2.0",
+  "pytest-cov==7.1.0",
+  "ruff==0.17.8",
+  "mypy==2.5.0",
+  "types-PyYAML==6.0.12.20261220",
+  "pyyaml==6.0.3",
+  "jsonschema==4.26.0",
+  "pip-audit==2.10.1",
+]
+# Generated Python wrappers run the WASM runtime through wasmtime (e2e, wrapper parity tests).
+wrappers = ["wasmtime==51.0.0"]
+
+[tool.uv]
+package = false
+default-groups = ["dev", "wrappers"]
+
+[tool.uv.workspace]
+members = ["integrations/mcp", "services/ai-worker", "sdk/python", "verifier/solver-supervisor"]
+
+[tool.uv.sources]
+contractlens-mcp = { workspace = true }
+contractlens-ai-worker = { workspace = true }
+contractlens = { workspace = true }
+contractlens-solver-runner = { workspace = true }
+
+# Type checking (CI job `python`, `just lint`): strict for the packages under integrations/, services/
+# and sdk/python. The pydantic plugin makes alias-generated keyword arguments (mcp's ToolAnnotations)
+# type-check as they behave at runtime.
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = ["integrations/mcp/src", "services/ai-worker/src", "sdk/python/src"]
