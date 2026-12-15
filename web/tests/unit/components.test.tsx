@@ -24,7 +24,7 @@ const wrap = (ui: ReactNode, lang: "en" | "ru" = "en") => render(<I18nProvider i
 function mockFetch(handler: (url: string, init?: RequestInit) => { status?: number; body: string | Uint8Array }) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const { status = 200, body } = handler(String(input), init);
-    return new Response(body, { status });
+    return new Response(body as unknown as BodyInit, { status });
   });
 }
 
