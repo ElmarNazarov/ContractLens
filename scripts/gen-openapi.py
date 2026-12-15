@@ -123,6 +123,20 @@ def obj(required: list, props: dict | None = None) -> dict:
 
 TS = {"type": "integer", "description": "Unix time in milliseconds"}
 NULLABLE_TS = {"anyOf": [TS, {"type": "null"}]}
+# Read-only fields computed on every read (never stored; the verdict is never rewritten).
+STALENESS = {
+    "stale": {
+        "type": "boolean",
+        "description": "The result no longer stands: invalidated by a drift check, or proved under another semantics, compiler or solver",
+    },
+    "staleReason": {"type": ["string", "null"]},
+    "gate": {
+        "type": "object",
+        "description": "Whether this job may gate compilation and bundle export, and why not",
+        "required": ["eligible", "reason"],
+        "properties": {"eligible": {"type": "boolean"}, "reason": {"type": ["string", "null"]}},
+    },
+}
 RESPONSES = {
     "Project": obj(
         ["id", "name", "createdBy"],
@@ -194,16 +208,38 @@ RESPONSES = {
             "cancelRequested": {"type": "boolean"},
             "createdAt": TS,
             "staleAt": {**NULLABLE_TS, "description": "Set when a drift check invalidated this result; gates refuse stale jobs"},
-            "staleReason": {"type": "string"},
+            **STALENESS,
         },
     ),
+    # GET /verification-jobs/{id}: the stored job plus the read-only staleness and gate view.
+    "JobView": {"allOf": [ref("Job"), {"type": "object", "required": ["stale", "staleReason", "gate"], "properties": STALENESS}]},
     "JobSummary": obj(
-        ["id", "kind", "state"],
+        ["id", "kind", "state", "stale", "staleReason", "gate"],
         {
             "kind": {"type": "string", "enum": ["verification", "compile", "drift"]},
             "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
             "verdict": {"type": ["string", "null"]},
             "createdAt": TS,
+            **STALENESS,
+        },
+    ),
+    "JobObligations": obj(
+        ["jobId", "kind", "state", "verdict", "stale", "staleReason", "gate", "obligations"],
+        {
+            "kind": {"type": "string", "enum": ["verification", "compile", "drift"]},
+            "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
+            "verdict": {"type": ["string", "null"], "enum": ["verified", "rejected", "inconclusive", None]},
+            "summary": {"type": ["object", "null"]},
+            "assumptions": {"type": ["array", "null"], "items": {"type": "string"}},
+            "solver": {"type": ["object", "null"]},
+            "profile": {"type": ["object", "null"]},
+            "semantics": {"type": ["string", "null"], "description": "Verifier semantics the result is bound to"},
+            "compiler": {"type": ["string", "null"], "description": "Compiler version the result is bound to"},
+            "irDigests": {"type": "array", "items": {"type": "string"}},
+            "versionIds": {"type": "array", "items": {"type": "string"}},
+            "narrowedScope": {"type": "array", "items": {"type": "string"}},
+            "obligations": {"type": ["array", "null"], "items": {"type": "object"}},
+            **STALENESS,
         },
     ),
     "Composition": obj(
@@ -299,9 +335,9 @@ RESPONSE_OF = {
     "create_compile_job": "Job",
     "test_version": "Object",
     "create_bundle": "Bundle",
-    "get_job": "Job",
+    "get_job": "JobView",
     "job_events": None,
-    "job_obligations": "Object",
+    "job_obligations": "JobObligations",
     "job_witnesses": "Object",
     "cancel_job": "Job",
     "compile_diagnostics": "Object",

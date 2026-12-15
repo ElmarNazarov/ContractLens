@@ -13,10 +13,12 @@ use contractlens_core::typecheck::{CompileInput, compile};
 use contractlens_core::value::canonical_json;
 use contractlens_import::drift::{self, Impact, SchemaDiff};
 use contractlens_verify::sample::{Gen, Rng};
-use contractlens_verify::{Profile, Report, Solver, Status, Verifier};
+use contractlens_verify::{Profile, Report, Solver, SolverInfo, Status, Verifier};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 pub struct Checked {
     pub path: PathBuf,
@@ -97,10 +99,22 @@ pub struct VerifyOptions {
 }
 
 pub fn verify_irs(solver: Option<&Solver>, irs: &[TransformIr], o: &VerifyOptions) -> Report {
+    verify_irs_cancellable(solver, irs, o, None)
+}
+
+/// [`verify_irs`] with cooperative cancellation, checked before each obligation (cancelled
+/// obligations are UNKNOWN, never PROVED).
+pub fn verify_irs_cancellable(
+    solver: Option<&Solver>,
+    irs: &[TransformIr],
+    o: &VerifyOptions,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Report {
     let mut v = Verifier::new(solver);
     v.profile = o.profile.clone();
     v.samples = o.samples;
     v.keep_smt = o.keep_smt;
+    v.cancel = cancel;
     v.verify_chain(irs)
 }
 
@@ -134,11 +148,32 @@ pub fn verify_and_store(
     o: &VerifyOptions,
     solver: Option<&Solver>,
 ) -> Res<Stored> {
+    verify_and_store_cancellable(project, checked, name, o, solver, None, None)
+        .map(|s| s.expect("not cancelled"))
+}
+
+/// [`verify_and_store`] that a signal can cancel: `cancel` is checked between obligations and
+/// again, under `store_lock`, before anything is written. A cancelled run stores nothing and
+/// returns `Ok(None)`; holding `store_lock` while writing lets a forced exit wait for a write
+/// in progress, so the store never holds a partial result.
+pub fn verify_and_store_cancellable(
+    project: &Project,
+    checked: &[Checked],
+    name: &str,
+    o: &VerifyOptions,
+    solver: Option<&Solver>,
+    cancel: Option<Arc<AtomicBool>>,
+    store_lock: Option<&Mutex<()>>,
+) -> Res<Option<Stored>> {
     let irs: Vec<TransformIr> = checked
         .iter()
         .map(|c| c.ir().cloned())
         .collect::<Res<_>>()?;
-    let report = verify_irs(solver, &irs, o);
+    let report = verify_irs_cancellable(solver, &irs, o, cancel.clone());
+    let cancelled = || cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst));
+    if cancelled() {
+        return Ok(None);
+    }
     let mut s = Stored {
         meta: ResultMeta {
             id: String::new(),
@@ -167,8 +202,12 @@ pub fn verify_and_store(
             .map(|c| (c.source.clone(), c.target.clone()))
             .collect(),
     };
+    let _guard = store_lock.map(|l| l.lock().unwrap_or_else(|e| e.into_inner()));
+    if cancelled() {
+        return Ok(None);
+    }
     store::save(&project.store_dir(), &mut s)?;
-    Ok(s)
+    Ok(Some(s))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -343,6 +382,103 @@ pub fn run_tests(
     Ok(rep)
 }
 
+// ---------------------------------------------------------------- staleness
+
+/// Why a verification report no longer stands for the toolchain that reads it (§8.5: a proof
+/// may be reused only while every relevant version is unchanged): it was produced under a
+/// different verifier semantics, by a different compiler, or with a different solver name or
+/// version than `solver` (the solver configured now). With no configured solver the solver
+/// comparison is skipped, as on the server; the caller reports that separately. A compiler
+/// version change counts as stale even when the semantics are unchanged: the conservative
+/// choice, shared by the CLI and the server (specs/005-cli/decisions.md). The semantics check
+/// is defence in depth: the IR digest already covers the semantics version.
+pub fn staleness(report: &Report, solver: Option<&SolverInfo>) -> Option<String> {
+    staleness_of(
+        &report.semantics,
+        &report.compiler,
+        report
+            .solver
+            .as_ref()
+            .map(|s| (s.name.as_str(), s.version.as_str())),
+        solver,
+    )
+}
+
+/// [`staleness`] over the recorded fields (for callers holding the report as JSON).
+pub fn staleness_of(
+    semantics: &str,
+    compiler: &str,
+    recorded_solver: Option<(&str, &str)>,
+    solver: Option<&SolverInfo>,
+) -> Option<String> {
+    if semantics != contractlens_core::SEMANTICS_VERSION {
+        return Some(format!(
+            "proved under semantics {semantics} but this toolchain implements {}",
+            contractlens_core::SEMANTICS_VERSION
+        ));
+    }
+    if compiler != contractlens_core::COMPILER_VERSION {
+        return Some(format!(
+            "proved by compiler {compiler} but this toolchain runs {}",
+            contractlens_core::COMPILER_VERSION
+        ));
+    }
+    if let (Some((name, version)), Some(s)) = (recorded_solver, solver)
+        && (name != s.name || version != s.version)
+    {
+        return Some(format!(
+            "proved with solver {name} {version} but this toolchain uses {} {}",
+            s.name, s.version
+        ));
+    }
+    None
+}
+
+// ---------------------------------------------------------------- witnesses
+
+/// A witness that may be shown to a user: replayed by the reference interpreter.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShownWitness<'a> {
+    pub obligation: &'a str,
+    pub kind: &'a str,
+    pub status: Status,
+    /// `solver` (a COUNTEREXAMPLE's model) or `empirical` (a TESTED_FAIL sample).
+    pub source: &'static str,
+    pub witness: &'a contractlens_verify::Witness,
+}
+
+/// The validated witnesses of a report, one per obligation: the solver witness of a
+/// COUNTEREXAMPLE, else the witness of a TESTED_FAIL empirical run. A witness with
+/// `validated: false` (an unconfirmed solver candidate) is never returned (AGENTS.md: every
+/// counterexample shown was replayed by the interpreter).
+pub fn validated_witnesses(report: &Report) -> Vec<ShownWitness<'_>> {
+    let mut out = vec![];
+    for o in &report.results {
+        let pick = match (&o.witness, &o.empirical) {
+            (Some(w), _) if o.status == Status::Counterexample && w.validated => {
+                Some(("solver", w))
+            }
+            (_, Some(e)) if e.status == contractlens_verify::EmpiricalStatus::TestedFail => e
+                .witness
+                .as_ref()
+                .filter(|w| w.validated)
+                .map(|w| ("empirical", w)),
+            _ => None,
+        };
+        if let Some((source, witness)) = pick {
+            out.push(ShownWitness {
+                obligation: &o.id,
+                kind: &o.kind,
+                status: o.status,
+                source,
+                witness,
+            });
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------- gate
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -358,10 +494,28 @@ pub struct GateResult {
 }
 
 /// CI gate: fails on validated violations; under a strict policy also on UNKNOWN/unsupported
-/// obligations and on results that no longer match the current mapping and schemas.
-pub fn gate(project: &Project, stored: &Stored, strict: bool) -> GateResult {
+/// obligations and on results that no longer match the current mapping, schemas, semantics,
+/// compiler or solver (`solver`: the solver configured now, see [`staleness`]).
+pub fn gate(
+    project: &Project,
+    stored: &Stored,
+    strict: bool,
+    solver: Option<&SolverInfo>,
+) -> GateResult {
     let mut reasons = vec![];
     let mut stale = false;
+    if let Some(why) = staleness(&stored.report, solver) {
+        stale = true;
+        reasons.push(format!("stale proof: {why}"));
+    }
+    if solver.is_none()
+        && let Some(s) = &stored.report.solver
+    {
+        reasons.push(format!(
+            "no solver is configured, so the result's solver ({} {}) was not compared (informational)",
+            s.name, s.version
+        ));
+    }
     for (i, p) in stored.meta.mapping_paths.iter().enumerate() {
         match check(project, &project.root.join(p)) {
             Ok(c) => match &c.ir {
@@ -742,101 +896,4 @@ pub fn replay_bundle(
         mismatches,
         exit,
     })
-}
-
-// ---------------------------------------------------------------- doctor
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Check {
-    pub name: String,
-    pub ok: bool,
-    pub detail: String,
-}
-
-pub fn doctor(project: &Project) -> Vec<Check> {
-    let mut out = vec![];
-    out.push(Check {
-        name: "compiler".into(),
-        ok: true,
-        detail: format!(
-            "{} (semantics {}, IR {})",
-            contractlens_core::COMPILER_VERSION,
-            contractlens_core::SEMANTICS_VERSION,
-            contractlens_core::IR_VERSION
-        ),
-    });
-    match Solver::from_env() {
-        Ok(s) => out.push(Check {
-            name: "solver".into(),
-            ok: true,
-            detail: format!("{} {} via {}", s.info.name, s.info.version, s.info.mode),
-        }),
-        Err(e) => out.push(Check {
-            name: "solver".into(),
-            ok: false,
-            detail: format!("{e}; proofs will be UNKNOWN (set CONTRACTLENS_SOLVER)"),
-        }),
-    }
-    match runtime::locate() {
-        Ok(p) => out.push(Check {
-            name: "wasm-runtime".into(),
-            ok: true,
-            detail: p.display().to_string(),
-        }),
-        Err(e) => out.push(Check {
-            name: "wasm-runtime".into(),
-            ok: false,
-            detail: e,
-        }),
-    }
-    for (name, cmd, arg) in [
-        ("python", "python3", "--version"),
-        ("node", "node", "--version"),
-    ] {
-        let r = std::process::Command::new(cmd).arg(arg).output();
-        out.push(match r {
-            Ok(o) if o.status.success() => Check {
-                name: name.into(),
-                ok: true,
-                detail: String::from_utf8_lossy(&o.stdout).trim().to_string(),
-            },
-            _ => Check {
-                name: name.into(),
-                ok: false,
-                detail: format!("{cmd} not found (needed only to use generated {name} wrappers)"),
-            },
-        });
-    }
-    out.push(Check {
-        name: "project".into(),
-        ok: true,
-        detail: match &project.file {
-            Some(f) => format!("{} at {}", f.name, project.root.display()),
-            None => format!(
-                "no {} (ad hoc mode in {})",
-                crate::project::PROJECT_FILE,
-                project.root.display()
-            ),
-        },
-    });
-    let store = project.store_dir();
-    let writable = std::fs::create_dir_all(&store)
-        .and_then(|_| std::fs::write(store.join(".probe"), b"ok"))
-        .is_ok();
-    let _ = std::fs::remove_file(store.join(".probe"));
-    out.push(Check {
-        name: "store".into(),
-        ok: writable,
-        detail: format!(
-            "{} ({})",
-            store.display(),
-            if writable { "writable" } else { "not writable" }
-        ),
-    });
-    out.push(Check {
-        name: "model-provider".into(),
-        ok: true,
-        detail: "off (deterministic mode; AI suggestions are opt-in through the AI worker)".into(),
-    });
-    out
 }

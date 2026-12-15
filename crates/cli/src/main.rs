@@ -1,11 +1,15 @@
 //! `contractlens` command line interface. Exit codes: 0 completed as expected, 2 invalid or
-//! policy-blocked, 3 validated violation, 4 inconclusive/unsupported, 5 infrastructure error.
+//! policy-blocked, 3 validated violation, 4 inconclusive/unsupported, 5 infrastructure error,
+//! 128 + n cancelled by signal n (130 SIGINT/Ctrl-C, 143 SIGTERM/Ctrl-Break; nothing stored).
+//! See docs/cli.md.
+mod cancel;
+
 use clap::{Parser, Subcommand};
 use contractlens_compile::bundle;
 use contractlens_core::diag::{Diagnostic, Severity};
 use contractlens_engine::project::{PROJECT_FILE, Project, read_text};
 use contractlens_engine::{Failure, Res, exit, store, suggest};
-use contractlens_verify::{Report, Status};
+use contractlens_verify::{Profile, Report, Solver, SolverInfo, Status};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -18,6 +22,10 @@ struct Cli {
     /// Project directory or contractlens.yaml (default: discovered from the current directory).
     #[arg(long, global = true)]
     project: Option<PathBuf>,
+    /// Also write the machine-readable JSON document (the `--json` output, or the error) to
+    /// this file, e.g. as a CI artifact; the terminal output is unchanged.
+    #[arg(long, global = true, value_name = "FILE")]
+    report: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -31,7 +39,9 @@ enum Cmd {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Check toolchain, solver, runtime and project health.
+    /// Check versions and platform, the pinned solver (with a smoke query), the WASM runtime
+    /// and sandbox, memory, disk, the proof profile, capabilities and store permissions.
+    /// Exits 5 when a required check fails.
     Doctor,
     /// Schema operations.
     Schema {
@@ -45,15 +55,28 @@ enum Cmd {
     },
     /// Parse and type-check a mapping.
     Check { mapping: PathBuf },
+    /// List the obligations a verification will check, with the assumptions, legal domain and
+    /// proof profile. Read-only: no solver is called and nothing is stored.
+    Plan {
+        mapping: PathBuf,
+        /// Proof profile file, as for `verify --domain`.
+        #[arg(long)]
+        domain: Option<PathBuf>,
+    },
     /// Verify a mapping's obligations with the SMT solver and store the result.
     Verify {
         mapping: PathBuf,
-        /// Proof profile (YAML/JSON: maxVectorItems, timeoutMs, memoryMb, maxObligations, totalBudgetMs).
+        /// Proof profile (YAML/JSON with any of maxVectorItems, timeoutMs, memoryMb,
+        /// maxObligations, totalBudgetMs; missing keys keep the project profile, unknown keys
+        /// are refused).
         #[arg(long)]
         domain: Option<PathBuf>,
         /// Empirical fallback samples for UNKNOWN obligations (0 disables).
         #[arg(long, default_value_t = 2000)]
         samples: usize,
+        /// Without a solver, store the UNKNOWN/empirical result and exit 4 instead of 5.
+        #[arg(long)]
+        allow_no_solver: bool,
     },
     /// Show the validated counterexamples of a stored result.
     Counterexample { result: String },
@@ -93,6 +116,9 @@ enum Cmd {
         chain: PathBuf,
         #[arg(long, default_value_t = 2000)]
         samples: usize,
+        /// Without a solver, store the UNKNOWN/empirical result and exit 4 instead of 5.
+        #[arg(long)]
+        allow_no_solver: bool,
     },
     /// Semantic diff of two schema revisions (optionally restricted to a mapping's paths).
     Drift {
@@ -113,7 +139,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: FixturesCmd,
     },
-    /// CI gate on a stored result.
+    /// CI gate on a stored result. Stale: the mapping, schemas, semantics, compiler or solver
+    /// changed since the result was produced.
     Gate {
         result: String,
         /// Fail on UNKNOWN and stale results too (default from project policy).
@@ -138,7 +165,9 @@ enum SchemaCmd {
 
 #[derive(Subcommand)]
 enum MappingCmd {
-    /// Draft a mapping from names and types (deterministic; no model unless --model).
+    /// Draft a mapping from names and types (deterministic). The offline CLI never calls a
+    /// model: model-backed suggestions go through the API or MCP `suggest_mapping` with
+    /// project consent.
     Suggest {
         #[arg(long)]
         source: String,
@@ -146,7 +175,8 @@ enum MappingCmd {
         target: String,
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Ask the configured AI worker instead (opt-in; never approves anything).
+        /// Refused here (POLICY_DENIED, exit 2): the local CLI is offline. Use the API or MCP
+        /// `suggest_mapping` with project consent; suggestions never approve anything.
         #[arg(long)]
         model: bool,
     },
@@ -204,10 +234,28 @@ enum BundleCmd {
 
 struct Out {
     json: bool,
+    report: Option<PathBuf>,
 }
 
 impl Out {
+    /// Write the JSON document to `--report` (best effort; a write failure is reported).
+    fn save(&self, v: &serde_json::Value) {
+        if let Some(f) = &self.report {
+            let mut b = serde_json::to_vec_pretty(v).expect("json");
+            b.push(b'\n');
+            if let Err(e) = f
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|_| std::fs::write(f, b))
+            {
+                eprintln!("warning: could not write report {}: {e}", f.display());
+            }
+        }
+    }
+
     fn emit(&self, v: serde_json::Value, human: impl FnOnce() -> String) {
+        self.save(&v);
         if self.json {
             println!("{}", serde_json::to_string_pretty(&v).expect("json"));
         } else {
@@ -326,6 +374,33 @@ fn project(cli: &Cli) -> Res<Project> {
     }
 }
 
+/// The solver configured now, for staleness checks (None: not configured or not found).
+fn current_solver() -> Option<SolverInfo> {
+    Solver::from_env().ok().map(|s| s.info)
+}
+
+/// The newest stored `verified` result for exactly this IR digest that is not stale under the
+/// current toolchain (§8.5), or the reason the newest verified one is stale.
+fn current_verified(p: &Project, digest: &str) -> (Option<String>, Option<String>) {
+    let solver = current_solver();
+    let mut stale = None;
+    for m in store::list(&p.store_dir())
+        .into_iter()
+        .filter(|m| m.ir_digests == [digest] && m.verdict == "verified")
+    {
+        let why = match store::load(&p.store_dir(), &m.id) {
+            Ok(s) => contractlens_engine::staleness(&s.report, solver.as_ref()),
+            Err(e) => Some(e.to_string()),
+        };
+        match why {
+            None => return (Some(m.id), None),
+            Some(w) if stale.is_none() => stale = Some(format!("result {}: {w}", m.id)),
+            Some(_) => {}
+        }
+    }
+    (None, stale)
+}
+
 fn require_verified(
     p: &Project,
     c: &contractlens_engine::Checked,
@@ -335,18 +410,131 @@ fn require_verified(
         return Ok(None);
     }
     let ir = c.ir()?;
-    let d = ir.digest();
-    let hit = store::list(&p.store_dir())
-        .into_iter()
-        .find(|m| m.ir_digests == vec![d.clone()] && m.verdict == "verified");
-    match hit {
-        Some(m) => Ok(Some(m.id)),
-        None => Err(Failure::new(
+    match current_verified(p, &ir.digest()) {
+        (Some(id), _) => Ok(Some(id)),
+        (None, stale) => Err(Failure::new(
             exit::INVALID,
             "APPROVAL_REQUIRED",
-            "policy requires a `verified` result for this exact mapping IR; run `contractlens verify` or pass --allow-unverified",
+            match stale {
+                Some(why) => format!(
+                    "policy requires a current `verified` result for this exact mapping IR, but the verified result is stale ({why}); run `contractlens verify` again or pass --allow-unverified"
+                ),
+                None => "policy requires a `verified` result for this exact mapping IR; run `contractlens verify` or pass --allow-unverified".into(),
+            },
         )),
     }
+}
+
+/// Proof profile keys a `--domain` file may set.
+const PROFILE_KEYS: [&str; 5] = [
+    "maxVectorItems",
+    "timeoutMs",
+    "memoryMb",
+    "maxObligations",
+    "totalBudgetMs",
+];
+
+/// A `--domain` proof profile over `base`: missing keys keep `base`, unknown keys are refused
+/// (a typo must not silently fall back to a default bound).
+fn load_profile(base: &Profile, f: &Path) -> Res<Profile> {
+    let what = f.display().to_string();
+    let v: serde_json::Value = contractlens_engine::project::parse_config(&read_text(f)?, &what)?;
+    let obj = v.as_object().ok_or_else(|| {
+        Failure::invalid(format!(
+            "{what}: a proof profile is a mapping of {}",
+            PROFILE_KEYS.join(", ")
+        ))
+    })?;
+    let unknown: Vec<&str> = obj
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !PROFILE_KEYS.contains(k))
+        .collect();
+    if !unknown.is_empty() {
+        return Err(Failure::invalid(format!(
+            "{what}: unknown proof profile key(s) {}; allowed: {}",
+            unknown.join(", "),
+            PROFILE_KEYS.join(", ")
+        )));
+    }
+    let mut merged = serde_json::to_value(base).expect("profile");
+    for (k, x) in obj {
+        merged[k] = x.clone();
+    }
+    serde_json::from_value(merged).map_err(|e| Failure::invalid(format!("{what}: {e}")))
+}
+
+/// Exit code of a verification run: without a solver an undecided verdict is an
+/// infrastructure error (5) unless the run was explicitly empirical-only.
+fn verify_exit(verdict: &str, solver_error: Option<&String>, allow_no_solver: bool) -> u8 {
+    let code = contractlens_engine::verdict_exit(verdict);
+    match solver_error {
+        Some(_) if code == exit::INCONCLUSIVE && !allow_no_solver => exit::INFRA,
+        _ => code,
+    }
+}
+
+/// Verify `stages`, store the result unless a signal cancelled the run, and emit it.
+fn run_verification(
+    p: &Project,
+    out: &Out,
+    stages: &[contractlens_engine::Checked],
+    name: &str,
+    o: &contractlens_engine::VerifyOptions,
+    allow_no_solver: bool,
+    extra: serde_json::Value,
+    warnings: &[String],
+) -> Res<u8> {
+    let (solver, solver_error) = match Solver::from_env() {
+        Ok(s) => (Some(s), None),
+        Err(e) => (None, Some(e)),
+    };
+    let busy = cancel::Busy::start();
+    let stored = contractlens_engine::verify_and_store_cancellable(
+        p,
+        stages,
+        name,
+        o,
+        solver.as_ref(),
+        Some(cancel::flag()),
+        Some(&cancel::STORE_LOCK),
+    )?;
+    drop(busy);
+    let Some(s) = stored else {
+        return Err(Failure::new(
+            cancel::requested().unwrap_or(exit::CANCELLED_INT),
+            "CANCELLED",
+            "verification cancelled by signal; no result was stored",
+        ));
+    };
+    let code = verify_exit(&s.report.verdict, solver_error.as_ref(), allow_no_solver);
+    let error = (code == exit::INFRA).then(|| {
+        Failure::infra(format!(
+            "solver unavailable: {}; the result was stored with proof obligations UNKNOWN (pass --allow-no-solver for an empirical-only run)",
+            solver_error.as_deref().unwrap_or("not configured")
+        ))
+    });
+    let mut doc = serde_json::json!({"resultId": s.meta.id, "report": s.report, "repairs": contractlens_verify::repair::suggest(&s.report)});
+    if !warnings.is_empty() {
+        doc["warnings"] = serde_json::json!(warnings);
+    }
+    if let Some(m) = extra.as_object() {
+        for (k, v) in m {
+            doc[k] = v.clone();
+        }
+    }
+    if let Some(e) = &error {
+        doc["error"] = serde_json::to_value(e).expect("json");
+    }
+    out.emit(doc, || {
+        let mut t: Vec<String> = warnings.iter().map(|w| format!("warning: {w}")).collect();
+        t.push(report_text(&s.meta.id, &s.report));
+        t.join("\n")
+    });
+    if let (Some(e), false) = (&error, out.json) {
+        eprintln!("error: {e}");
+    }
+    Ok(code)
 }
 
 fn run(cli: &Cli, out: &Out) -> Res<u8> {
@@ -389,18 +577,17 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
         Cmd::Doctor => {
             let p = project(cli)?;
             let checks = contractlens_engine::doctor(&p);
-            let solver_ok = checks
-                .iter()
-                .find(|c| c.name == "solver")
-                .map(|c| c.ok)
-                .unwrap_or(false);
             out.emit(serde_json::to_value(&checks).expect("json"), || {
                 checks
                     .iter()
                     .map(|c| {
                         format!(
                             "{} {:<15} {}",
-                            if c.ok { "ok  " } else { "WARN" },
+                            match (c.ok, c.required) {
+                                (true, _) => "ok  ",
+                                (false, true) => "FAIL",
+                                (false, false) => "WARN",
+                            },
                             c.name,
                             c.detail
                         )
@@ -408,7 +595,11 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
                     .collect::<Vec<_>>()
                     .join("\n")
             });
-            Ok(if solver_ok { exit::OK } else { exit::INFRA })
+            Ok(if contractlens_engine::doctor::healthy(&checks) {
+                exit::OK
+            } else {
+                exit::INFRA
+            })
         }
         Cmd::Schema {
             cmd:
@@ -478,7 +669,7 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
                 return Err(Failure::new(
                     exit::INVALID,
                     "POLICY_DENIED",
-                    "model-backed suggestions are off by default; enable the AI worker and use the API or MCP `suggest_mapping` (suggestions are never approvals)",
+                    "the offline CLI never calls a model; model-backed suggestions go through the API or MCP `suggest_mapping` with project consent (suggestions are never approvals)",
                 ));
             }
             let p = project(cli)?;
@@ -525,90 +716,114 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
             );
             Ok(if ok { exit::OK } else { exit::INVALID })
         }
+        Cmd::Plan { mapping, domain } => {
+            let p = project(cli)?;
+            let c = contractlens_engine::check(&p, mapping)?;
+            let ir = c.ir()?;
+            let profile = match domain {
+                Some(f) => load_profile(&p.profile(), f)?,
+                None => p.profile(),
+            };
+            let obligations = contractlens_verify::plan(std::slice::from_ref(ir));
+            out.emit(
+                serde_json::json!({"mapping": mapping.display().to_string(), "mode": ir.mode, "irDigest": ir.digest(),
+                    "semantics": ir.semantics, "obligations": obligations, "assumptions": ir.assumptions,
+                    "sourceSchemaDigest": ir.source_schema_digest, "targetSchemaDigest": ir.target_schema_digest,
+                    "domain": ir.source, "profile": profile, "diagnostics": c.diagnostics}),
+                || {
+                    let mut t = vec![format!(
+                        "plan for {} (mode {}, IR {})",
+                        mapping.display(),
+                        serde_json::to_value(&ir.mode).expect("mode").as_str().unwrap_or(""),
+                        ir.digest()
+                    )];
+                    t.push(format!("obligations ({}):", obligations.len()));
+                    t.extend(obligations.iter().map(|o| format!("  {o}")));
+                    if !ir.assumptions.is_empty() {
+                        t.push("assumptions (approved domain rules):".into());
+                        t.extend(ir.assumptions.iter().map(|a| format!("  - {a}")));
+                    }
+                    t.push(format!(
+                        "profile: maxVectorItems {}, timeoutMs {}, memoryMb {}, maxObligations {}, totalBudgetMs {}",
+                        profile.max_vector_items, profile.timeout_ms, profile.memory_mb, profile.max_obligations, profile.total_budget_ms
+                    ));
+                    t.push("no solver was called; `contractlens verify` discharges these obligations".into());
+                    t.join("\n")
+                },
+            );
+            Ok(exit::OK)
+        }
         Cmd::Verify {
             mapping,
             domain,
             samples,
+            allow_no_solver,
         } => {
             let p = project(cli)?;
             let c = contractlens_engine::check(&p, mapping)?;
             c.ir()?;
             let profile = match domain {
-                Some(f) => contractlens_engine::project::parse_config(
-                    &read_text(f)?,
-                    &f.display().to_string(),
-                )?,
+                Some(f) => load_profile(&p.profile(), f)?,
                 None => p.profile(),
             };
-            let solver = contractlens_engine::solver();
             let o = contractlens_engine::VerifyOptions {
                 profile,
                 samples: *samples,
                 keep_smt: true,
             };
             let name = c.name();
-            let s = contractlens_engine::verify_and_store(
+            run_verification(
                 &p,
+                out,
                 std::slice::from_ref(&c),
                 &name,
                 &o,
-                solver.as_ref(),
-            )?;
-            out.emit(
-                serde_json::json!({"resultId": s.meta.id, "report": s.report, "repairs": contractlens_verify::repair::suggest(&s.report)}),
-                || report_text(&s.meta.id, &s.report),
-            );
-            Ok(contractlens_engine::verdict_exit(&s.report.verdict))
+                *allow_no_solver,
+                serde_json::json!({}),
+                &[],
+            )
         }
         Cmd::Counterexample { result } => {
             let p = project(cli)?;
             let s = store::load(&p.store_dir(), result)?;
-            let ws: Vec<_> = s
-                .report
-                .results
-                .iter()
-                .filter(|o| {
-                    o.status == Status::Counterexample
-                        || o.empirical.as_ref().is_some_and(|e| e.witness.is_some())
-                })
-                .collect();
-            out.emit(serde_json::to_value(&ws).expect("json"), || {
-                if ws.is_empty() {
-                    return format!("result {} has no counterexamples", s.meta.id);
-                }
-                let mut t = String::new();
-                for o in &ws {
-                    let w = o
-                        .witness
-                        .as_ref()
-                        .or(o.empirical.as_ref().and_then(|e| e.witness.as_ref()))
-                        .expect("witness");
-                    t.push_str(&format!(
-                        "{} ({}): {}\n",
-                        o.id,
-                        if o.status == Status::Counterexample {
-                            "solver, validated"
-                        } else {
-                            "empirical"
-                        },
-                        w.explanation
-                    ));
-                    for (i, x) in w.inputs.iter().enumerate() {
+            // Only interpreter-validated witnesses are shown, never an unconfirmed candidate.
+            let ws = contractlens_engine::validated_witnesses(&s.report);
+            out.emit(
+                serde_json::json!({"resultId": s.meta.id, "items": ws}),
+                || {
+                    if ws.is_empty() {
+                        return format!("result {} has no counterexamples", s.meta.id);
+                    }
+                    let mut t = String::new();
+                    for x in &ws {
+                        let w = x.witness;
                         t.push_str(&format!(
-                            "  input{}: {}\n",
-                            i + 1,
-                            serde_json::to_string_pretty(x)
-                                .expect("json")
-                                .replace('\n', "\n  ")
+                            "{} ({}): {}\n",
+                            x.obligation,
+                            if x.source == "solver" {
+                                "solver, validated"
+                            } else {
+                                "empirical, validated"
+                            },
+                            w.explanation
+                        ));
+                        for (i, x) in w.inputs.iter().enumerate() {
+                            t.push_str(&format!(
+                                "  input{}: {}\n",
+                                i + 1,
+                                serde_json::to_string_pretty(x)
+                                    .expect("json")
+                                    .replace('\n', "\n  ")
+                            ));
+                        }
+                        t.push_str(&format!(
+                            "  observed: {}\n",
+                            contractlens_core::value::canonical_json(&w.observed)
                         ));
                     }
-                    t.push_str(&format!(
-                        "  observed: {}\n",
-                        contractlens_core::value::canonical_json(&w.observed)
-                    ));
-                }
-                t.trim_end().to_string()
-            });
+                    t.trim_end().to_string()
+                },
+            );
             Ok(if ws.is_empty() {
                 exit::OK
             } else {
@@ -718,7 +933,11 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
             });
             Ok(if failed { exit::VIOLATION } else { exit::OK })
         }
-        Cmd::Compose { chain, samples } => {
+        Cmd::Compose {
+            chain,
+            samples,
+            allow_no_solver,
+        } => {
             let p = project(cli)?;
             let comp = contractlens_engine::load_composition(chain)?;
             let base = chain.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -732,23 +951,16 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
                 samples: *samples,
                 keep_smt: true,
             };
-            let s = contractlens_engine::verify_and_store(
+            run_verification(
                 &p,
+                out,
                 &stages,
                 &comp.name,
                 &o,
-                contractlens_engine::solver().as_ref(),
-            )?;
-            out.emit(
-                serde_json::json!({"resultId": s.meta.id, "warnings": warns, "report": s.report}),
-                || {
-                    let mut t: Vec<String> =
-                        warns.iter().map(|w| format!("warning: {w}")).collect();
-                    t.push(report_text(&s.meta.id, &s.report));
-                    t.join("\n")
-                },
-            );
-            Ok(contractlens_engine::verdict_exit(&s.report.verdict))
+                *allow_no_solver,
+                serde_json::json!({"warnings": warns}),
+                &warns,
+            )
         }
         Cmd::Drift {
             old,
@@ -812,7 +1024,13 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
         Cmd::Gate { result, strict } => {
             let p = project(cli)?;
             let s = store::load(&p.store_dir(), result)?;
-            let g = contractlens_engine::gate(&p, &s, *strict || p.policy().strict_gate);
+            let solver = current_solver();
+            let g = contractlens_engine::gate(
+                &p,
+                &s,
+                *strict || p.policy().strict_gate,
+                solver.as_ref(),
+            );
             out.emit(serde_json::to_value(&g).expect("json"), || {
                 let mut t = vec![format!(
                     "gate {} for result {} (verdict {}, {}{})",
@@ -895,10 +1113,7 @@ fn export_witness_fixtures(
     let digest = ir.digest();
     // Pinning the outputs of a rejected mapping would freeze the violation as "expected", so
     // a verified result for this exact IR is required regardless of the project policy.
-    let verified = store::list(&p.store_dir())
-        .into_iter()
-        .find(|m| m.ir_digests == vec![digest.clone()] && m.verdict == "verified")
-        .map(|m| m.id);
+    let (verified, _) = current_verified(&p, &digest);
     if verified.is_none() && !allow_unverified {
         return Err(Failure::new(
             exit::INVALID,
@@ -1137,12 +1352,11 @@ fn bundle_cmd(cli: &Cli, out: &Out, cmd: &BundleCmd) -> Res<u8> {
                 std::fs::read(b).map_err(|e| Failure::invalid(format!("{}: {e}", b.display())))?;
             let ks = keys(&p, trusted)?;
             let require = !allow_unsigned && p.policy().require_signature;
-            let r = contractlens_engine::replay_bundle(
-                &z,
-                &ks,
-                require,
-                contractlens_engine::solver().as_ref(),
-            )?;
+            // Replaying without the solver would turn every PROVED into an UNKNOWN "mismatch".
+            let solver = Solver::from_env().map_err(|e| {
+                Failure::infra(format!("solver unavailable: {e}; bundle replay re-runs the proofs and needs the pinned solver"))
+            })?;
+            let r = contractlens_engine::replay_bundle(&z, &ks, require, Some(&solver))?;
             out.emit(serde_json::to_value(&r).expect("json"), || {
                 let mut t = vec![format!(
                     "replay of {}: recorded {}, replayed {}",
@@ -1158,10 +1372,15 @@ fn bundle_cmd(cli: &Cli, out: &Out, cmd: &BundleCmd) -> Res<u8> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let out = Out { json: cli.json };
+    cancel::install();
+    let out = Out {
+        json: cli.json,
+        report: cli.report.clone(),
+    };
     match run(&cli, &out) {
         Ok(code) => ExitCode::from(code),
         Err(f) => {
+            out.save(&serde_json::json!({"error": f}));
             if cli.json {
                 println!(
                     "{}",
