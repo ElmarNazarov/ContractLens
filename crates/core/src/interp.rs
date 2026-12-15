@@ -16,6 +16,7 @@
 use crate::decimal::{
     div_round, fmt_decimal, in_i64, parse_decimal, pow10, rescale_exact, rescale_round,
 };
+use crate::dsl::Mode;
 use crate::ir::{Node, Op, Output, TransformIr};
 use crate::schema::Ty;
 use crate::value::{Value, check_value, from_json_typed, to_json_typed};
@@ -125,8 +126,39 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// Bring a computed value to the representation of its static type (decimal scale).
+/// Bring a computed value to the representation of its static type (decimal scale),
+/// recursively through vector items and record fields: a vector built from items of different
+/// scales (`[1.5, 1.50]`) is brought to the unified item type, so equality-based checks
+/// (uniqueness) and canonical output see one representation.
 fn conform(v: Value, ty: &Ty, at: &str) -> Result<Value, RtError> {
+    match (ty, v) {
+        (Ty::Vector { item, .. }, Value::List(xs)) if has_decimal(item) => Ok(Value::List(
+            xs.into_iter()
+                .map(|x| conform(x, item, at))
+                .collect::<Result<_, _>>()?,
+        )),
+        (Ty::Record { fields, .. }, Value::Rec(mut m)) if has_decimal(ty) => {
+            for f in fields {
+                if let Some(x) = m.remove(&f.name) {
+                    m.insert(f.name.clone(), conform(x, &f.ty, at)?);
+                }
+            }
+            Ok(Value::Rec(m))
+        }
+        (ty, v) => conform_scalar(v, ty, at),
+    }
+}
+
+fn has_decimal(t: &Ty) -> bool {
+    match t {
+        Ty::Decimal { .. } => true,
+        Ty::Vector { item, .. } => has_decimal(item),
+        Ty::Record { fields, .. } => fields.iter().any(|f| has_decimal(&f.ty)),
+        _ => false,
+    }
+}
+
+fn conform_scalar(v: Value, ty: &Ty, at: &str) -> Result<Value, RtError> {
     match (ty, &v) {
         (Ty::Decimal { scale, .. }, Value::Int(x)) => Ok(Value::Dec {
             units: chk(rescale_exact(*x, 0, *scale).ok_or_else(|| ovf(at))?, at)?,
@@ -186,24 +218,38 @@ pub fn ts_to_utc_date(s: &str) -> Option<String> {
     Some(format!("{yy:04}-{mm:02}-{dd:02}"))
 }
 
+/// Value of a literal node. A literal that does not denote a value of its type exactly (a
+/// malformed number, `1.234` at scale 2) yields [`Value::Missing`], never an approximation;
+/// the interpreter itself uses [`lit_value_checked`], which reports `E_INTERNAL`.
 pub fn lit_value(v: &serde_json::Value, ty: &Ty) -> Value {
+    lit_value_checked(v, ty, "").unwrap_or(Value::Missing)
+}
+
+/// Value of a literal node, or `E_INTERNAL` when the literal does not denote a value of its
+/// type exactly (only an IR that did not come from the type checker can contain one).
+pub fn lit_value_checked(v: &serde_json::Value, ty: &Ty, at: &str) -> Result<Value, RtError> {
     use serde_json::Value as J;
-    match v {
+    let bad = |m: &str| RtError::new("E_INTERNAL", at, format!("literal {v}: {m}"));
+    Ok(match v {
         J::Null => Value::Null,
         J::Bool(b) => Value::Bool(*b),
         J::Number(n) => {
-            let (u, s) = parse_decimal(&n.to_string()).unwrap_or((0, 0));
+            let (u, s) = parse_decimal(&n.to_string()).map_err(|_| bad("not a decimal"))?;
             match ty {
                 Ty::Decimal { scale, .. } => Value::Dec {
-                    units: rescale_exact(u, s, *scale).unwrap_or(u),
+                    units: rescale_exact(u, s, *scale)
+                        .ok_or_else(|| bad("not representable at its scale"))?,
                     scale: *scale,
                 },
-                _ => Value::Int(rescale_exact(u, s, 0).unwrap_or(u)),
+                Ty::Int { .. } => {
+                    Value::Int(rescale_exact(u, s, 0).ok_or_else(|| bad("not an integer"))?)
+                }
+                _ => return Err(bad("numeric literal of a non-numeric type")),
             }
         }
         J::String(s) => Value::Str(s.clone()),
-        _ => Value::Null,
-    }
+        _ => return Err(bad("composite literal")),
+    })
 }
 
 pub fn eval(n: &Node, env: &mut Env) -> Result<Value, RtError> {
@@ -213,11 +259,23 @@ pub fn eval(n: &Node, env: &mut Env) -> Result<Value, RtError> {
 
 fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
     let at = n.at.as_str();
+    // Operands are looked up, never indexed: an IR with the wrong arity (not produced by the
+    // type checker) is an internal error, not a panic.
     macro_rules! arg {
         ($i:expr) => {
-            eval(&n.args[$i], env)?
+            eval(
+                n.args.get($i).ok_or_else(|| {
+                    RtError::new("E_INTERNAL", at, format!("operand {} missing", $i))
+                })?,
+                env,
+            )?
         };
     }
+    let body = |i: usize| {
+        n.args
+            .get(i)
+            .ok_or_else(|| RtError::new("E_INTERNAL", at, format!("operand {i} missing")))
+    };
     macro_rules! lifted {
         ($v:expr) => {{
             let v = $v;
@@ -251,7 +309,7 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
                 _ => return Err(RtError::new("E_TYPE", at, "get on non-record")),
             }
         }
-        Op::Lit { value } => lit_value(value, &n.ty),
+        Op::Lit { value } => lit_value_checked(value, &n.ty, at)?,
         Op::Record { names } => {
             let mut m = BTreeMap::new();
             for (i, k) in names.iter().enumerate() {
@@ -461,6 +519,13 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
             scale,
             rounding,
         } => {
+            if *denom <= 0 {
+                return Err(RtError::new(
+                    "E_INTERNAL",
+                    at,
+                    "ratio denominator must be positive",
+                ));
+            }
             let v = lifted!(arg!(0));
             let (u, s) = v
                 .num()
@@ -585,7 +650,7 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
             let mut out = Vec::with_capacity(a.len());
             for x in a {
                 env.items.push(x);
-                let r = eval(&n.args[1], env);
+                let r = eval(body(1)?, env);
                 env.items.pop();
                 let r = r?;
                 if r.is_absent() {
@@ -627,7 +692,7 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
             let mut out = vec![];
             for x in a {
                 env.items.push(x.clone());
-                let r = eval(&n.args[1], env);
+                let r = eval(body(1)?, env);
                 env.items.pop();
                 match r? {
                     Value::Bool(true) => out.push(x),
@@ -649,7 +714,7 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
             for x in a {
                 env.items.push(x);
                 env.items.push(acc);
-                let r = eval(&n.args[2], env);
+                let r = eval(body(2)?, env);
                 env.items.pop();
                 env.items.pop();
                 acc = r?;
@@ -706,12 +771,17 @@ pub fn backward_value(
     target: &Value,
     complement: Option<&Value>,
 ) -> Result<Value, RtError> {
-    let Some(inv) = &ir.inverse else {
-        return Err(RtError::new(
-            "E_NO_INVERSE",
-            "/inverse",
-            "mapping has no verified inverse",
-        ));
+    // Defence in depth (CL-FR-16, spec 8.1): only bijective and lens mappings have inverse
+    // obligations, so an inverse in an IR of any other mode is never used.
+    let inv = match (&ir.inverse, ir.mode) {
+        (Some(inv), Mode::Bijective | Mode::Lens) => inv,
+        _ => {
+            return Err(RtError::new(
+                "E_NO_INVERSE",
+                "/inverse",
+                "mapping has no verified inverse",
+            ));
+        }
     };
     let out = run_outputs(inv, target, complement)?;
     check_value(&out, &ir.source, "")
@@ -768,6 +838,19 @@ pub fn complement_value(ir: &TransformIr, source: &Value) -> Option<Value> {
     Some(out)
 }
 
+/// Complements exist only in lens mode (CL-FR-17): any other IR has no lens operations,
+/// whatever it carries.
+fn lens_only(ir: &TransformIr) -> Result<(), RtError> {
+    if ir.mode != Mode::Lens || ir.complement.is_none() {
+        return Err(RtError::new(
+            "E_NO_COMPLEMENT",
+            "/complement",
+            "mapping is not a lens with a retained complement",
+        ));
+    }
+    Ok(())
+}
+
 /// A complement snapshot bound to mapping revision, entity key and version (§8.4).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -799,6 +882,7 @@ pub fn lens_get(
     version: u64,
     created_at: i64,
 ) -> Result<(serde_json::Value, ComplementSnapshot), RtError> {
+    lens_only(ir)?;
     let ir_digest = ir.digest();
     let v = from_json_typed(source, &ir.source, "")?;
     let view = forward_value(ir, &v)?;
@@ -837,6 +921,7 @@ pub fn lens_put(
     expected_version: Option<u64>,
     now: Option<i64>,
 ) -> Result<serde_json::Value, RtError> {
+    lens_only(ir)?;
     let Some(s) = snap else {
         return Err(RtError::new(
             "E_COMPLEMENT_MISSING",

@@ -48,7 +48,7 @@ impl Checked {
 /// Parse and type-check a mapping file against its resolved schemas.
 pub fn check(project: &Project, path: &Path) -> Res<Checked> {
     let text = read_text(path)?;
-    let (spec, _) = parse_mapping(&text, &Limits::for_mappings()).map_err(|d| {
+    let (spec, parsed) = parse_mapping(&text, &Limits::for_mappings()).map_err(|d| {
         Failure::invalid(format!("{} is not a valid mapping", path.display())).with_diags(d)
     })?;
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -59,6 +59,7 @@ pub fn check(project: &Project, path: &Path) -> Res<Checked> {
         source: &source,
         target: &target,
     });
+    contractlens_core::dsl::attach_spans(&parsed, &mut diagnostics);
     diagnostics.extend(
         source
             .diagnostics

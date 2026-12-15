@@ -58,6 +58,14 @@ impl SchemaRef {
     }
 }
 
+/// Domain-rule key that addresses the root record of the source (`domain`) or target
+/// (`targetDomain`) entity, e.g. `domain: {$: {closed: true}}`.
+pub const ROOT_KEY: &str = "$";
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 /// Restriction of the legal domain for one path. Enforced by the runtime guard *and* the
 /// proof, so a proof never covers a domain broader than the adapter accepts.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
@@ -82,6 +90,20 @@ pub struct DomainRule {
     pub not_null: bool,
     #[serde(default)]
     pub required: bool,
+    /// Close an open record: the runtime guard then rejects undeclared properties, so the
+    /// proof (which models declared fields only) covers every accepted input (spec 8.2).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub closed: bool,
+    /// Spec 7.1 form of `maxFractionDigits`: number of fraction digits of a decimal amount.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimal_scale: Option<u32>,
+    /// Spec 7.1 form of `min`: inclusive lower bound in minor units at `decimalScale`
+    /// (`minMinor / 10^decimalScale`, exact).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_minor: Option<i64>,
+    /// Spec 7.1 form of `max`: inclusive upper bound in minor units at `decimalScale`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_minor: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -101,6 +123,9 @@ pub struct PreserveSpec {
     /// Approved absolute numeric tolerance (exact decimal text).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tolerance: Option<String>,
+    /// Why the equivalence or tolerance is acceptable (provenance of the approval).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
 }
 
 impl PreserveItem {
@@ -110,8 +135,30 @@ impl PreserveItem {
                 path: p.clone(),
                 equiv: None,
                 tolerance: None,
+                rationale: None,
             },
             PreserveItem::Spec(s) => s.clone(),
+        }
+    }
+}
+
+/// Business severity of an allowed or prohibited loss (CL-FR-18).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum LossSeverity {
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+impl LossSeverity {
+    pub fn name(&self) -> &'static str {
+        match self {
+            LossSeverity::Low => "low",
+            LossSeverity::Medium => "medium",
+            LossSeverity::High => "high",
+            LossSeverity::Critical => "critical",
         }
     }
 }
@@ -135,8 +182,16 @@ pub struct LossPolicy {
     pub prohibited: Vec<String>,
     #[serde(default)]
     pub complement: ComplementMode,
+    /// Who reviewed the loss contract. Self-declared in the text: the binding approval is the
+    /// server's approval of the revision by a reviewer who is not its author.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewer: Option<String>,
+    /// Why the declared losses, equivalences and domain rules are acceptable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+    /// Severity of an allowed or prohibited loss, by its path in `allow` / `prohibited`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub severity: BTreeMap<String, LossSeverity>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
@@ -144,7 +199,8 @@ pub struct LossPolicy {
 pub struct ComplementSpec {
     /// Source paths retained in the complement.
     pub fields: Vec<String>,
-    /// Source path that identifies the entity the complement is bound to.
+    /// Source path that identifies the entity the complement is bound to (required: a
+    /// snapshot that is not bound to an entity could be replayed onto another one, spec 8.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// Retaining fields annotated `pii` requires this explicit approval flag.
@@ -514,13 +570,27 @@ pub fn parse_mapping(
     Ok((spec, parsed))
 }
 
+/// Fill in the line/column span of every diagnostic whose JSON pointer lies inside the parsed
+/// mapping document (CL-FR-11, CL-FR-13): type-check diagnostics carry pointers only. The
+/// nearest enclosing node with a span is used. A pointer that names nothing in the document
+/// (for example an inverse the compiler synthesized) keeps no span rather than pointing at the
+/// first line.
+#[cfg(feature = "yaml")]
+pub fn attach_spans(parsed: &crate::srcmap::Parsed, diags: &mut [Diagnostic]) {
+    for d in diags.iter_mut() {
+        if d.span.is_none() {
+            d.span = parsed.span_within(&d.path);
+        }
+    }
+}
+
 /// Decode the canonical JSON AST.
 pub fn from_json_value(
     v: &serde_json::Value,
     limits: &crate::limits::Limits,
 ) -> Result<MappingSpec, Vec<Diagnostic>> {
     let spec: MappingSpec = serde_path_to_error::deserialize(v).map_err(|e| {
-        let ptr = path_to_pointer(&e.path().to_string());
+        let ptr = path_to_pointer(e.path());
         let inner = e.into_inner().to_string();
         let code = if inner.contains("unknown variant") {
             "DSL_UNKNOWN_OP"
@@ -554,11 +624,11 @@ pub fn from_json_value(
         }
     };
     for (k, e) in &spec.mapping {
-        check(format!("/mapping/{k}"), e);
+        check(format!("/mapping/{}", esc(k)), e);
     }
     if let Some(inv) = &spec.inverse {
         for (k, e) in inv {
-            check(format!("/inverse/{k}"), e);
+            check(format!("/inverse/{}", esc(k)), e);
         }
     }
     if total > limits.max_expr_nodes {
@@ -566,41 +636,106 @@ pub fn from_json_value(
             "LIMIT_EXPR_NODES",
             "/mapping",
             format!(
-                "mapping has {total} expression nodes; limit {}",
+                "mapping has {total} expression nodes; limit {} (larger limits need an approved profile)",
                 limits.max_expr_nodes
             ),
         ));
     }
+    check_paths(&spec, &mut diags);
     if crate::diag::has_errors(&diags) {
         return Err(diags);
     }
     Ok(spec)
 }
 
-/// Convert serde_path_to_error's `a.b[0].c` into a JSON pointer `/a/b/0/c`.
-fn path_to_pointer(p: &str) -> String {
-    if p == "." || p.is_empty() {
-        return String::new();
-    }
+/// Escape a key for use as a JSON-pointer segment (RFC 6901).
+fn esc(k: &str) -> String {
+    k.replace('~', "~0").replace('/', "~1")
+}
+
+/// JSON pointer of a decoding error, built from the path segments themselves. Keys are written
+/// raw by serde_path_to_error's `Display`, so re-parsing that text is ambiguous (a key such as
+/// `x[` cannot be told apart from an index) and must not be relied on.
+fn path_to_pointer(p: &serde_path_to_error::Path) -> String {
+    use serde_path_to_error::Segment;
     let mut out = String::new();
-    for seg in p.split('.') {
-        let mut s = seg;
-        while let Some(i) = s.find('[') {
-            if i > 0 {
+    for seg in p.iter() {
+        match seg {
+            Segment::Seq { index } => out.push_str(&format!("/{index}")),
+            Segment::Map { key } | Segment::Enum { variant: key } => {
                 out.push('/');
-                out.push_str(&s[..i]);
+                out.push_str(&esc(key));
             }
-            let j = s[i..].find(']').map(|j| i + j).unwrap_or(s.len() - 1);
-            out.push('/');
-            out.push_str(&s[i + 1..j]);
-            s = &s[(j + 1).min(s.len())..];
-        }
-        if !s.is_empty() {
-            out.push('/');
-            out.push_str(s);
+            Segment::Unknown => {}
         }
     }
     out
+}
+
+/// Every path string of a spec must name a field: an empty path or an empty dotted segment
+/// (`a..b`, `.a`) is rejected while decoding (`DSL_PATH`), never resolved to "the whole
+/// value". [`ROOT_KEY`] is the only way to address a root record (domain rules).
+fn check_paths(spec: &MappingSpec, diags: &mut Vec<Diagnostic>) {
+    fn bad(p: &str) -> bool {
+        p.is_empty() || p.split('.').any(str::is_empty)
+    }
+    let mut chk = |p: &str, at: String| {
+        if bad(p) {
+            diags.push(Diagnostic::error(
+                "DSL_PATH",
+                at,
+                format!("'{p}' is not a field path (empty path or empty segment)"),
+            ));
+        }
+    };
+    for (key, rules) in [("domain", &spec.domain), ("targetDomain", &spec.target_domain)] {
+        for p in rules.keys() {
+            if p != ROOT_KEY {
+                chk(p, format!("/{key}/{}", esc(p)));
+            }
+        }
+    }
+    for (i, item) in spec.preserve.iter().enumerate() {
+        match item {
+            PreserveItem::Path(p) => chk(p, format!("/preserve/{i}")),
+            PreserveItem::Spec(s) => chk(&s.path, format!("/preserve/{i}/path")),
+        }
+    }
+    for (key, list) in [
+        ("allow", &spec.loss_policy.allow),
+        ("prohibited", &spec.loss_policy.prohibited),
+    ] {
+        for (i, p) in list.iter().enumerate() {
+            chk(p, format!("/lossPolicy/{key}/{i}"));
+        }
+    }
+    for p in spec.loss_policy.severity.keys() {
+        chk(p, format!("/lossPolicy/severity/{}", esc(p)));
+    }
+    if let Some(c) = &spec.complement {
+        for (i, p) in c.fields.iter().enumerate() {
+            chk(p, format!("/complement/fields/{i}"));
+        }
+        if let Some(k) = &c.key {
+            chk(k, "/complement/key".into());
+        }
+    }
+    fn walk(e: &Expr, at: &str, chk: &mut dyn FnMut(&str, String)) {
+        match e {
+            Expr::Field { path } | Expr::Complement { path } | Expr::Get { path, .. } => {
+                chk(path, format!("{at}/path"))
+            }
+            _ => {}
+        }
+        for (k, c) in e.children() {
+            walk(c, &format!("{at}{k}"), chk);
+        }
+    }
+    for (base, outs) in [("mapping", Some(&spec.mapping)), ("inverse", spec.inverse.as_ref())] {
+        for (k, e) in outs.into_iter().flatten() {
+            walk(e, &format!("/{base}/{}", esc(k)), &mut chk);
+        }
+    }
 }
 
 #[cfg(all(test, feature = "yaml"))]
