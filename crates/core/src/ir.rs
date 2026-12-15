@@ -159,6 +159,10 @@ pub struct ComplementIr {
     pub ttl_seconds: Option<u64>,
     /// Record type of the complement snapshot (projection of the source).
     pub ty: Ty,
+    /// Retained paths classified as PII (nested paths included), retained only with the
+    /// explicit `allowSensitive` approval.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sensitive: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -195,4 +199,263 @@ impl TransformIr {
     pub fn to_canonical_json(&self) -> String {
         crate::value::canonical_json(&serde_json::to_value(self).expect("ir"))
     }
+
+    /// Deserialize an IR received from outside the compiler (bundle, database, runtime blob)
+    /// and [`validate`](Self::validate) it. Use this instead of plain `serde_json` on every
+    /// load path: the interpreter assumes the shape the type checker produces.
+    pub fn from_json_validated(text: &str) -> Result<TransformIr, RtError> {
+        let ir: TransformIr = serde_json::from_str(text)
+            .map_err(|e| RtError::new("E_IR_INVALID", "", format!("malformed IR: {e}")))?;
+        ir.validate()?;
+        Ok(ir)
+    }
+
+    /// Structural validation of an IR (CL-FR-13): IR version, operator arity, literal and
+    /// result types, decimal scales, positive ratio denominators, `item`/`acc` scopes, unique
+    /// output names, depth and size bounds. A compiler-produced IR always passes; an IR that
+    /// fails is rejected with `E_IR_INVALID` instead of panicking or silently mis-evaluating.
+    pub fn validate(&self) -> Result<(), RtError> {
+        if self.kind != crate::IR_VERSION {
+            return Err(invalid(
+                "/kind",
+                format!("IR kind '{}' is not '{}'", self.kind, crate::IR_VERSION),
+            ));
+        }
+        let mut budget = MAX_IR_NODES;
+        check_outputs(&self.outputs, "/outputs", &mut budget)?;
+        if let Some(inv) = &self.inverse {
+            check_outputs(inv, "/inverse", &mut budget)?;
+        }
+        if let Some(c) = &self.complement
+            && !matches!(c.ty, Ty::Record { .. })
+        {
+            return Err(invalid("/complement/ty", "complement type must be a record"));
+        }
+        for (k, p) in self.preserve.iter().enumerate() {
+            if p.path.is_empty() {
+                return Err(invalid(&format!("/preserve/{k}"), "empty preserved path"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Upper bounds for [`TransformIr::validate`]: far above what the mapping limits allow the
+/// compiler to produce, low enough to keep evaluation of a hostile IR bounded.
+pub const MAX_IR_DEPTH: usize = 512;
+pub const MAX_IR_NODES: usize = 1_000_000;
+
+use crate::interp::RtError;
+
+fn invalid(at: &str, m: impl Into<String>) -> RtError {
+    RtError::new("E_IR_INVALID", at, m)
+}
+
+fn check_outputs(outs: &[Output], base: &str, budget: &mut usize) -> Result<(), RtError> {
+    let mut seen = std::collections::BTreeSet::new();
+    for (i, o) in outs.iter().enumerate() {
+        if !seen.insert(o.name.as_str()) {
+            return Err(invalid(
+                &format!("{base}/{i}"),
+                format!("duplicate output '{}'", o.name),
+            ));
+        }
+        let mut scopes = vec![];
+        check_node(&o.node, &mut scopes, 0, budget)?;
+    }
+    Ok(())
+}
+
+fn scale_ok(s: u32, at: &str) -> Result<(), RtError> {
+    if s > crate::decimal::MAX_SCALE {
+        return Err(invalid(at, format!("scale {s} exceeds 18")));
+    }
+    Ok(())
+}
+
+fn ty_scale_ok(t: &Ty, at: &str) -> Result<(), RtError> {
+    match t {
+        Ty::Decimal { scale, .. } => scale_ok(*scale, at),
+        Ty::Vector { item, .. } => ty_scale_ok(item, at),
+        Ty::Record { fields, .. } => {
+            for f in fields {
+                ty_scale_ok(&f.ty, at)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `scopes` mirrors the interpreter's `Env::items` stack: `true` marks a fold accumulator.
+fn check_node(
+    n: &Node,
+    scopes: &mut Vec<bool>,
+    depth: usize,
+    budget: &mut usize,
+) -> Result<(), RtError> {
+    let at = n.at.as_str();
+    if depth > MAX_IR_DEPTH {
+        return Err(invalid(at, "IR nesting too deep"));
+    }
+    if *budget == 0 {
+        return Err(invalid(at, "IR has too many nodes"));
+    }
+    *budget -= 1;
+    ty_scale_ok(&n.ty, at)?;
+    let argc = n.args.len();
+    let want = |k: usize| -> Result<(), RtError> {
+        if argc != k {
+            return Err(invalid(
+                at,
+                format!("operator takes {k} operand(s), got {argc}"),
+            ));
+        }
+        Ok(())
+    };
+    let is_bool = matches!(n.ty, Ty::Bool);
+    let ty_is = |ok: bool, what: &str| -> Result<(), RtError> {
+        if !ok {
+            return Err(invalid(
+                at,
+                format!("result type {} is not {what}", n.ty.kind_name()),
+            ));
+        }
+        Ok(())
+    };
+    // Children are evaluated with extra scopes for iteration bodies only.
+    let mut body_scopes: Option<(usize, Vec<bool>)> = None;
+    match &n.op {
+        Op::Field { path } | Op::Complement { path } => {
+            want(0)?;
+            if path.is_empty() {
+                return Err(invalid(at, "empty path"));
+            }
+        }
+        Op::Item { depth: d } | Op::Acc { depth: d } => {
+            want(0)?;
+            let acc = matches!(n.op, Op::Acc { .. });
+            match scopes.get(*d as usize) {
+                Some(a) if *a == acc => {}
+                _ => return Err(invalid(at, "item/acc refers to no enclosing scope")),
+            }
+        }
+        Op::Get { .. } => want(1)?,
+        Op::Lit { value } => {
+            want(0)?;
+            use serde_json::Value as J;
+            let ok = match value {
+                J::Null => matches!(n.ty, Ty::Null),
+                J::Bool(_) => is_bool,
+                J::Number(_) => {
+                    n.ty.is_numeric() && crate::interp::lit_value_checked(value, &n.ty, at).is_ok()
+                }
+                J::String(_) => n.ty.is_stringy(),
+                _ => false,
+            };
+            if !ok {
+                return Err(invalid(
+                    at,
+                    format!("literal {value} does not fit its type {}", n.ty.kind_name()),
+                ));
+            }
+        }
+        Op::Record { names } => {
+            want(names.len())?;
+            let uniq: std::collections::BTreeSet<&String> = names.iter().collect();
+            if uniq.len() != names.len() {
+                return Err(invalid(at, "duplicate record field"));
+            }
+        }
+        Op::MapEnum { .. } | Op::IsMissing | Op::IsNull | Op::IsPresent => {
+            want(1)?;
+            if !matches!(n.op, Op::MapEnum { .. }) {
+                ty_is(is_bool, "bool")?;
+            }
+        }
+        Op::If => want(3)?,
+        Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+            want(2)?;
+            ty_is(is_bool, "bool")?;
+        }
+        Op::And | Op::Or => ty_is(is_bool, "bool")?,
+        Op::Not => {
+            want(1)?;
+            ty_is(is_bool, "bool")?;
+        }
+        Op::Coalesce {
+            has_missing,
+            has_null,
+        } => want(1 + *has_missing as usize + *has_null as usize)?,
+        Op::Add | Op::Sub | Op::Mul => {
+            want(2)?;
+            ty_is(n.ty.is_numeric(), "numeric")?;
+        }
+        Op::Neg => {
+            want(1)?;
+            ty_is(n.ty.is_numeric(), "numeric")?;
+        }
+        Op::ExactMinorUnits { scale } => {
+            want(1)?;
+            scale_ok(*scale, at)?;
+            ty_is(matches!(n.ty, Ty::Int { .. }), "int")?;
+        }
+        Op::FromMinorUnits { scale } | Op::Rescale { scale, .. } => {
+            want(1)?;
+            scale_ok(*scale, at)?;
+            ty_is(
+                matches!(n.ty, Ty::Decimal { scale: s, .. } if s == *scale),
+                "a decimal at the operator's scale",
+            )?;
+        }
+        Op::ScaleRatio { denom, scale, .. } => {
+            want(1)?;
+            scale_ok(*scale, at)?;
+            if *denom <= 0 {
+                return Err(invalid(at, "ratio denominator must be positive"));
+            }
+            ty_is(
+                matches!(n.ty, Ty::Decimal { scale: s, .. } if s == *scale),
+                "a decimal at the operator's scale",
+            )?;
+        }
+        Op::CastExact { to } => {
+            want(1)?;
+            ty_is(&n.ty == to, "the cast target")?;
+        }
+        Op::ParseInt | Op::Len => {
+            want(1)?;
+            ty_is(matches!(n.ty, Ty::Int { .. }), "int")?;
+        }
+        Op::ToString | Op::TsDate | Op::Index { .. } => want(1)?,
+        Op::Split { sep, max_parts } => {
+            want(1)?;
+            if sep.is_empty() || *max_parts == 0 || *max_parts > crate::typecheck::MAX_SPLIT_PARTS
+            {
+                return Err(invalid(at, "split needs a separator and 1..=1024 parts"));
+            }
+        }
+        Op::Vmap | Op::Filter { .. } => {
+            want(2)?;
+            let mut s = scopes.clone();
+            s.push(false);
+            body_scopes = Some((1, s));
+        }
+        Op::Fold { .. } => {
+            want(3)?;
+            let mut s = scopes.clone();
+            s.push(false);
+            s.push(true);
+            body_scopes = Some((2, s));
+        }
+        // Variadic operators (vector, concat) take any number of operands.
+        _ => {}
+    }
+    for (i, a) in n.args.iter().enumerate() {
+        match &mut body_scopes {
+            Some((b, s)) if *b == i => check_node(a, s, depth + 1, budget)?,
+            _ => check_node(a, scopes, depth + 1, budget)?,
+        }
+    }
+    Ok(())
 }
