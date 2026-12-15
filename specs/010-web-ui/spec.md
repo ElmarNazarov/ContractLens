@@ -13,7 +13,9 @@ Next.js UI for projects, mappings, verification jobs (verdict strip, obligations
 
 ## Known gaps
 
-- CL-FR-32: Screens checked by hand in a browser; no automated accessibility (axe) or keyboard-navigation test yet.
-- CL-NFR-19: English/Russian catalogues are checked; keyboard usability is not tested automatically.
+- CL-FR-32: axe and keyboard checks run on every screen with recorded API responses
+  (`web/tests/e2e/screens.spec.ts`); the keyboard-only walkthrough against a real server
+  (`web/tests/e2e/walkthrough.spec.ts`) is not yet wired into CI.
+- CL-NFR-19: no graph view of mappings yet; catalogues, keyboard use and readable spans are tested.
 
 Non-goals and decisions are recorded in `decisions.md`.
