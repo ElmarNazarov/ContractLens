@@ -536,7 +536,77 @@
               "null"
             ],
             "items": {
-              "type": "object"
+              "type": "object",
+              "required": [
+                "id",
+                "kind",
+                "status"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "PROVED",
+                    "COUNTEREXAMPLE",
+                    "UNKNOWN",
+                    "NOT_APPLICABLE",
+                    "INVALID_DOMAIN"
+                  ]
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "empirical": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "status",
+                    "samples",
+                    "seed"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "TESTED_PASS",
+                        "TESTED_FAIL"
+                      ]
+                    },
+                    "samples": {
+                      "type": "integer"
+                    },
+                    "seed": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "narrowed": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "overApproximated": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "elapsedMs": {
+                  "type": "integer"
+                }
+              }
             }
           },
           "summary": {
