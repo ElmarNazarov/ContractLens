@@ -18,6 +18,9 @@ serde_path_to_error = "0.1.20"
 sha2 = "0.11.3"
 yaml-rust2 = { version = "0.13.2", optional = true }
 
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
 [features]
 default = ["yaml"]
 yaml = ["dep:yaml-rust2"]
