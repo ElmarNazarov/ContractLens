@@ -32,6 +32,12 @@ web:
 bench:
     {{dev}} cargo run --release --locked -p contractlens-cli --bin contractlens-bench -- bench/cases
 
+bench-compile:
+    {{dev}} cargo run --release --locked -p contractlens-cli --bin contractlens-bench -- --compile examples --out bench/results
+
+bench-parity:
+    {{dev}} cargo run --release --locked -p contractlens-cli --bin contractlens-bench -- --runtime-parity examples bench/cases --out bench/results
+
 openapi:
     python scripts/gen-openapi.py
 
