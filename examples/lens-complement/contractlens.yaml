@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+kind: Project
+name: lens-complement
+schemas:
+  erp: {file: schemas/erp.schema.json}
+  portal: {file: schemas/portal.schema.json}
+policy: {requireVerified: true, strictGate: true, requireSignature: true}
+trustedKeys: []
