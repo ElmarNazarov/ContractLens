@@ -77,9 +77,7 @@ fn back_to(inner: &Expr, src: &Ty, acc: Expr) -> Option<Expr> {
 fn acc_ty<'t>(acc: &Expr, tgt: &'t Ty) -> Option<&'t Ty> {
     match acc {
         Expr::Field { path } => tgt.field_at(&path_of(path)).map(|f| &f.ty),
-        Expr::Get { value, path } => acc_ty(value, tgt)?
-            .field_at(&path_of(path))
-            .map(|f| &f.ty),
+        Expr::Get { value, path } => acc_ty(value, tgt)?.field_at(&path_of(path)).map(|f| &f.ty),
         _ => None,
     }
 }

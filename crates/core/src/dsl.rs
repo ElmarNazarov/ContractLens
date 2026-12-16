@@ -688,7 +688,10 @@ fn check_paths(spec: &MappingSpec, diags: &mut Vec<Diagnostic>) {
             ));
         }
     };
-    for (key, rules) in [("domain", &spec.domain), ("targetDomain", &spec.target_domain)] {
+    for (key, rules) in [
+        ("domain", &spec.domain),
+        ("targetDomain", &spec.target_domain),
+    ] {
         for p in rules.keys() {
             if p != ROOT_KEY {
                 chk(p, format!("/{key}/{}", esc(p)));
@@ -731,7 +734,10 @@ fn check_paths(spec: &MappingSpec, diags: &mut Vec<Diagnostic>) {
             walk(c, &format!("{at}{k}"), chk);
         }
     }
-    for (base, outs) in [("mapping", Some(&spec.mapping)), ("inverse", spec.inverse.as_ref())] {
+    for (base, outs) in [
+        ("mapping", Some(&spec.mapping)),
+        ("inverse", spec.inverse.as_ref()),
+    ] {
         for (k, e) in outs.into_iter().flatten() {
             walk(e, &format!("/{base}/{}", esc(k)), &mut chk);
         }

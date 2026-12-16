@@ -1514,7 +1514,10 @@ pub fn apply_domain(
             }
             match &mut *ty {
                 Ty::Record { closed, .. } => *closed |= r.closed,
-                t => errs.push(format!("'{ROOT_KEY}' names the root, which is a {}", t.kind_name())),
+                t => errs.push(format!(
+                    "'{ROOT_KEY}' names the root, which is a {}",
+                    t.kind_name()
+                )),
             }
             for m in errs {
                 diags.push(Diagnostic::error("DOMAIN_INVALID", &at, m));
@@ -1596,11 +1599,16 @@ pub fn apply_domain(
                 // Spec 7.1 form: bounds in minor units at `decimalScale`, i.e. the exact
                 // decimal `minor * 10^-decimalScale` (no rounding: an unrepresentable bound is
                 // an error, like `min`/`max`).
-                let minor = [("minMinor", r.min_minor, true), ("maxMinor", r.max_minor, false)];
+                let minor = [
+                    ("minMinor", r.min_minor, true),
+                    ("maxMinor", r.max_minor, false),
+                ];
                 for (key, m, is_min) in minor {
                     let Some(m) = m else { continue };
                     let Some(ds) = r.decimal_scale else {
-                        errs.push(format!("'{key}' needs 'decimalScale' (the scale of the minor unit)"));
+                        errs.push(format!(
+                            "'{key}' needs 'decimalScale' (the scale of the minor unit)"
+                        ));
                         continue;
                     };
                     if ds > crate::decimal::MAX_SCALE {
@@ -1615,7 +1623,11 @@ pub fn apply_domain(
                         )),
                     }
                 }
-                if r.min.is_some() || r.max.is_some() || r.min_minor.is_some() || r.max_minor.is_some() {
+                if r.min.is_some()
+                    || r.max.is_some()
+                    || r.min_minor.is_some()
+                    || r.max_minor.is_some()
+                {
                     *min = Some(fmt_decimal(nlo, *scale));
                     *max = Some(fmt_decimal(nhi, *scale));
                 }
@@ -1839,7 +1851,13 @@ fn path_optional(t: &Ty, path: &[String]) -> bool {
 /// silent proof extension). Returns `(unbounded integers, (decimal path, precision))`.
 fn narrowed_numbers(t: &Ty) -> (Vec<String>, Vec<(String, u32)>) {
     fn go(t: &Ty, p: &str, ints: &mut Vec<String>, decs: &mut Vec<(String, u32)>) {
-        let shown = || if p.is_empty() { ROOT_KEY.to_string() } else { p.to_string() };
+        let shown = || {
+            if p.is_empty() {
+                ROOT_KEY.to_string()
+            } else {
+                p.to_string()
+            }
+        };
         match t {
             Ty::Int { min, max } if min.is_none() || max.is_none() => ints.push(shown()),
             Ty::Decimal { precision, .. } if *precision > crate::decimal::MAX_SCALE => {
@@ -2274,7 +2292,9 @@ pub fn compile_with(
             diags.push(Diagnostic::error(
                 "DSL_SEVERITY",
                 format!("/lossPolicy/severity/{p}"),
-                format!("severity given for '{p}', which is neither an allowed nor a prohibited loss"),
+                format!(
+                    "severity given for '{p}', which is neither an allowed nor a prohibited loss"
+                ),
             ));
         }
     }
@@ -2518,7 +2538,11 @@ pub fn compile_with(
 /// without one is flagged (the binding control is approval of the revision by a reviewer).
 fn loss_contract(spec: &MappingSpec, assumptions: &mut Vec<String>, diags: &mut Vec<Diagnostic>) {
     let lp = &spec.loss_policy;
-    let reviewer = lp.reviewer.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    let reviewer = lp
+        .reviewer
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
     let prov = |rationale: Option<&str>| {
         let mut s = match reviewer {
             Some(r) => format!("reviewer {r}"),

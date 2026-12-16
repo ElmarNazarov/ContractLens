@@ -48,10 +48,8 @@ impl Parsed {
             if let Some(s) = self.spans.get(&p) {
                 return Some(s.clone());
             }
-            match p.rfind('/') {
-                Some(i) => p.truncate(i),
-                None => return None,
-            }
+            let i = p.rfind('/')?;
+            p.truncate(i);
         }
     }
 }

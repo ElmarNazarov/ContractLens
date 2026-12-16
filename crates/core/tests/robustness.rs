@@ -64,13 +64,22 @@ fn decoding_errors_under_bracket_and_multibyte_keys_do_not_panic() {
 fn empty_paths_and_empty_segments_are_rejected_with_a_location() {
     let cases = [
         ("mapping:\n  a: {op: field, path: ''}\n", "/mapping/a/path"),
-        ("mapping:\n  a: {op: field, path: 'x..y'}\n", "/mapping/a/path"),
-        ("mapping:\n  a: {op: field, path: '.x'}\n", "/mapping/a/path"),
+        (
+            "mapping:\n  a: {op: field, path: 'x..y'}\n",
+            "/mapping/a/path",
+        ),
+        (
+            "mapping:\n  a: {op: field, path: '.x'}\n",
+            "/mapping/a/path",
+        ),
         (
             "mapping:\n  a: {op: get, value: {op: field, path: x}, path: 'y.'}\n",
             "/mapping/a/path",
         ),
-        ("preserve: ['']\nmapping:\n  a: {op: field, path: a}\n", "/preserve/0"),
+        (
+            "preserve: ['']\nmapping:\n  a: {op: field, path: a}\n",
+            "/preserve/0",
+        ),
         (
             "preserve: [{path: 'a..b'}]\nmapping:\n  a: {op: field, path: a}\n",
             "/preserve/0/path",
@@ -156,7 +165,10 @@ fn type_check_diagnostics_get_line_and_column() {
         target: &t,
     });
     assert!(ir.is_none());
-    assert!(d.iter().all(|x| x.span.is_none()), "compile itself has no text");
+    assert!(
+        d.iter().all(|x| x.span.is_none()),
+        "compile itself has no text"
+    );
     attach_spans(&parsed, &mut d);
     let e = d
         .iter()
@@ -226,20 +238,35 @@ fn syntax_errors_limits_and_api_version_are_diagnosed() {
 // --- core#25: IR validation and a panic-free interpreter ----------------------------------
 
 fn compiled(mapping: &str) -> TransformIr {
-    let s = schema("s", vec![f("a", int(0, 9)), f("d", Ty::Decimal {
-        precision: 18,
-        scale: 2,
-        min: None,
-        max: None,
-        max_fraction_digits: None,
-    })]);
-    let t = schema("t", vec![f("x", Ty::Decimal {
-        precision: 18,
-        scale: 2,
-        min: None,
-        max: None,
-        max_fraction_digits: None,
-    })]);
+    let s = schema(
+        "s",
+        vec![
+            f("a", int(0, 9)),
+            f(
+                "d",
+                Ty::Decimal {
+                    precision: 18,
+                    scale: 2,
+                    min: None,
+                    max: None,
+                    max_fraction_digits: None,
+                },
+            ),
+        ],
+    );
+    let t = schema(
+        "t",
+        vec![f(
+            "x",
+            Ty::Decimal {
+                precision: 18,
+                scale: 2,
+                min: None,
+                max: None,
+                max_fraction_digits: None,
+            },
+        )],
+    );
     let text = format!("{HEAD}mode: preserve_selected\npreserve: [a]\nmapping:\n  x: {mapping}\n");
     let (spec, _) = parse_mapping(&text, &Limits::for_mappings()).unwrap();
     let (ir, d) = compile(&CompileInput {
@@ -305,7 +332,10 @@ fn an_inexact_literal_is_an_error_not_an_approximation() {
     };
     *value = serde_json::from_str("1.234").unwrap();
     let ty = lit.ty.clone();
-    assert_eq!(lit_value(&serde_json::from_str("1.234").unwrap(), &ty), Value::Missing);
+    assert_eq!(
+        lit_value(&serde_json::from_str("1.234").unwrap(), &ty),
+        Value::Missing
+    );
     assert_eq!(ir.validate().unwrap_err().code, "E_IR_INVALID");
     assert_eq!(forward_json(&ir, &input()).unwrap_err().code, "E_INTERNAL");
 }
@@ -344,7 +374,9 @@ fn scopes_kinds_and_shapes_are_validated() {
     assert_eq!(ir.validate().unwrap_err().code, "E_IR_INVALID");
 
     assert_eq!(
-        TransformIr::from_json_validated("{\"kind\": 1}").unwrap_err().code,
+        TransformIr::from_json_validated("{\"kind\": 1}")
+            .unwrap_err()
+            .code,
         "E_IR_INVALID"
     );
 }
