@@ -36,6 +36,7 @@ spec:
           {{- end }}
           {{- end }}
           {{- include "cl.security" $ | nindent 10 }}
+          resources: {{- toYaml $cfg.resources | nindent 12 }}
       {{- if and (ne $name "mcp") $.Values.aiWorker.tokenSecret }}
       volumes:
         - {name: ai-token, secret: {secretName: {{ $.Values.aiWorker.tokenSecret }}, items: [{key: ai-token, path: ai-token}]}}

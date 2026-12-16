@@ -14,5 +14,7 @@ dist/
 sdk/typescript/dist/
 deploy/compose/.env
 deploy/compose/.pg_password
+deploy/compose/.api_tokens
+deploy/compose/.signing_key
 backups/
 bench/results/*.tmp

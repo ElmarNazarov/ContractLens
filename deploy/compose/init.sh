@@ -1,11 +1,22 @@
 #!/usr/bin/env sh
-# Generates local secrets for the Compose profile. Prints the API token once.
+# Generates the local secret files of the Compose profile. Prints the API token once.
+#   .pg_password  database password        (secret pg_password)
+#   .api_tokens   hashed API tokens        (secret api_tokens; re-read by the server on change)
+#   .signing_key  32-byte bundle signing seed, hex (secret signing_key)
+#   .env          non-secret settings for docker compose
+# The files are bind-mounted into the containers, which run as uid 10001: keep them readable
+# for that user and keep the directory private (see docs/operations/runbook.md, "Secrets").
 set -eu
 cd "$(dirname "$0")"
-[ -f .env ] && { echo ".env exists; delete it to regenerate"; exit 1; }
-PG=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
-TOKEN=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+for f in .env .pg_password .api_tokens .signing_key; do
+  [ -e "$f" ] && { echo "$f exists; delete the secret files to regenerate (see the runbook for rotation)"; exit 1; }
+done
+hex() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+PG=$(hex 24)
+TOKEN=$(hex 32)
 HASH=$(printf %s "$TOKEN" | sha256sum | cut -d' ' -f1)
 printf %s "$PG" > .pg_password
-printf 'PG_PASSWORD=%s\nCONTRACTLENS_TOKENS=admin:%s:operator\n' "$PG" "$HASH" > .env
+printf 'admin:%s:operator\n' "$HASH" > .api_tokens
+hex 32 > .signing_key
+printf '# Non-secret Compose settings; secrets live in .pg_password, .api_tokens, .signing_key.\n' > .env
 echo "API token (store it now, it is not saved): $TOKEN"

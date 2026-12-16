@@ -160,6 +160,16 @@ pub fn probe(args: &[String]) -> i32 {
     while i < args.len() {
         match args[i].as_str() {
             "--ready" => ready = true,
+            "--http" => {
+                i += 1;
+                return match args.get(i) {
+                    Some(target) => probe_http(target),
+                    None => {
+                        eprintln!("probe: --http needs HOST:PORT/PATH");
+                        2
+                    }
+                };
+            }
             "--max-age" => {
                 i += 1;
                 match args.get(i).and_then(|v| v.parse().ok()) {
@@ -205,6 +215,43 @@ pub fn probe(args: &[String]) -> i32 {
         return 1;
     }
     0
+}
+
+/// `probe --http HOST:PORT/PATH`: plain HTTP GET on the local listener (container health checks
+/// without curl in the image); exit 0 on a 2xx status.
+fn probe_http(target: &str) -> i32 {
+    use std::io::{Read, Write};
+    let (addr, path) = match target.find('/') {
+        Some(i) => (&target[..i], &target[i..]),
+        None => (target, "/health"),
+    };
+    let timeout = std::time::Duration::from_secs(3);
+    let result = (|| -> std::io::Result<String> {
+        let sock = std::net::ToSocketAddrs::to_socket_addrs(addr)?
+            .next()
+            .ok_or_else(|| std::io::Error::other("no address"))?;
+        let mut s = std::net::TcpStream::connect_timeout(&sock, timeout)?;
+        s.set_read_timeout(Some(timeout))?;
+        s.set_write_timeout(Some(timeout))?;
+        write!(
+            s,
+            "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+        )?;
+        let mut head = [0u8; 64];
+        let n = s.read(&mut head)?;
+        Ok(String::from_utf8_lossy(&head[..n]).to_string())
+    })();
+    match result {
+        Ok(head) if head.split(' ').nth(1).is_some_and(|c| c.starts_with('2')) => 0,
+        Ok(head) => {
+            eprintln!("probe: {target}: {}", head.lines().next().unwrap_or(""));
+            1
+        }
+        Err(e) => {
+            eprintln!("probe: {target}: {e}");
+            1
+        }
+    }
 }
 
 /// Transport security of the API listener (§17.3 "team OIDC plus TLS").
