@@ -522,7 +522,7 @@ fn approved_equivalences_tolerances_and_losses_are_listed_with_provenance() {
     let y = format!(
         "{}preserve:\n  - {{path: st, equiv: [[a, b]]}}\n{}",
         head("preserve_selected"),
-        copy_all(&["st"])
+        copy_all(&["st", "amt", "id"])
     );
     let (ir, d) = build(&y, &s, &t);
     let ir = ok(ir, &d);

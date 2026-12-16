@@ -111,7 +111,7 @@ PII paths. Results bound to `cl-sem-1` become stale.
 ## D-001-10: IR validation and runtime error codes (CL-FR-13)
 
 `TransformIr::validate()` checks IR version, operator arity, result and literal types, decimal
-scales, positive ratio denominators, `item`/`acc` scopes, unique outputs, depth (512) and size
+scales, positive ratio denominators, `item`/`acc` scopes, unique outputs, depth (256) and size
 (10^6 nodes). `TransformIr::from_json_validated` is the load path for IRs from outside the
 compiler. The interpreter itself no longer indexes operands unchecked and refuses a non-positive
 ratio denominator, so a malformed IR is `E_INTERNAL`, never a panic. All runtime error codes are

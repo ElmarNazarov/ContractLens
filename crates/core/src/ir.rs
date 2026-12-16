@@ -240,9 +240,10 @@ impl TransformIr {
     }
 }
 
-/// Upper bounds for [`TransformIr::validate`]: far above what the mapping limits allow the
-/// compiler to produce, low enough to keep evaluation of a hostile IR bounded.
-pub const MAX_IR_DEPTH: usize = 512;
+/// Upper bounds for [`TransformIr::validate`]: above what the mapping limits allow the
+/// compiler to produce (expression depth at most twice the document depth of 64), low enough
+/// to keep validation and evaluation of a hostile IR within a small thread stack.
+pub const MAX_IR_DEPTH: usize = 256;
 pub const MAX_IR_NODES: usize = 1_000_000;
 
 use crate::interp::RtError;
@@ -260,8 +261,18 @@ fn check_outputs(outs: &[Output], base: &str, budget: &mut usize) -> Result<(), 
                 format!("duplicate output '{}'", o.name),
             ));
         }
-        let mut scopes = vec![];
-        check_node(&o.node, &mut scopes, 0, budget)?;
+        // Iterative walk: a hostile IR must not overflow the validator's stack.
+        let mut work: Vec<(&Node, Vec<bool>, usize)> = vec![(&o.node, vec![], 0)];
+        while let Some((n, scopes, depth)) = work.pop() {
+            let body = check_node(n, &scopes, depth, budget)?;
+            for (i, a) in n.args.iter().enumerate().rev() {
+                let s = match &body {
+                    Some((b, s)) if *b == i => s.clone(),
+                    _ => scopes.clone(),
+                };
+                work.push((a, s, depth + 1));
+            }
+        }
     }
     Ok(())
 }
@@ -287,13 +298,14 @@ fn ty_scale_ok(t: &Ty, at: &str) -> Result<(), RtError> {
     }
 }
 
-/// `scopes` mirrors the interpreter's `Env::items` stack: `true` marks a fold accumulator.
+/// Check one node. `scopes` mirrors the interpreter's `Env::items` stack (`true` marks a fold
+/// accumulator). Returns the operand index of an iteration body and the scopes it sees.
 fn check_node(
     n: &Node,
-    scopes: &mut Vec<bool>,
+    scopes: &[bool],
     depth: usize,
     budget: &mut usize,
-) -> Result<(), RtError> {
+) -> Result<Option<(usize, Vec<bool>)>, RtError> {
     let at = n.at.as_str();
     if depth > MAX_IR_DEPTH {
         return Err(invalid(at, "IR nesting too deep"));
@@ -437,13 +449,13 @@ fn check_node(
         }
         Op::Vmap | Op::Filter { .. } => {
             want(2)?;
-            let mut s = scopes.clone();
+            let mut s = scopes.to_vec();
             s.push(false);
             body_scopes = Some((1, s));
         }
         Op::Fold { .. } => {
             want(3)?;
-            let mut s = scopes.clone();
+            let mut s = scopes.to_vec();
             s.push(false);
             s.push(true);
             body_scopes = Some((2, s));
@@ -451,11 +463,5 @@ fn check_node(
         // Variadic operators (vector, concat) take any number of operands.
         _ => {}
     }
-    for (i, a) in n.args.iter().enumerate() {
-        match &mut body_scopes {
-            Some((b, s)) if *b == i => check_node(a, s, depth + 1, budget)?,
-            _ => check_node(a, scopes, depth + 1, budget)?,
-        }
-    }
-    Ok(())
+    Ok(body_scopes)
 }
