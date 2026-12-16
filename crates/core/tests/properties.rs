@@ -60,14 +60,18 @@ fn leaf_ty() -> impl Strategy<Value = Ty> {
 fn arb_ty() -> impl Strategy<Value = Ty> {
     leaf_ty().prop_recursive(3, 24, 4, |inner| {
         prop_oneof![
-            prop::collection::btree_map(name(), (inner.clone(), any::<bool>(), any::<bool>()), 0..4)
-                .prop_map(|m| Ty::Record {
-                    fields: m
-                        .into_iter()
-                        .map(|(n, (t, req, nul))| Field::new(&n, t, req, nul))
-                        .collect(),
-                    closed: true,
-                }),
+            prop::collection::btree_map(
+                name(),
+                (inner.clone(), any::<bool>(), any::<bool>()),
+                0..4
+            )
+            .prop_map(|m| Ty::Record {
+                fields: m
+                    .into_iter()
+                    .map(|(n, (t, req, nul))| Field::new(&n, t, req, nul))
+                    .collect(),
+                closed: true,
+            }),
             (inner, 0u32..2, prop::option::of(2u32..5), any::<bool>()).prop_map(
                 |(item, min_len, max_len, unique)| Ty::Vector {
                     item: Box::new(item),
@@ -106,7 +110,9 @@ fn json_for(ty: &Ty) -> BoxedStrategy<J> {
                 .boxed()
         }
         Ty::Enum { values } => prop::sample::select(values).prop_map(J::String).boxed(),
-        Ty::String { min_len, max_len, .. } => {
+        Ty::String {
+            min_len, max_len, ..
+        } => {
             let hi = max_len.unwrap_or(8) as usize;
             prop::collection::vec(prop::char::range('a', '\u{f0}'), min_len as usize..=hi)
                 .prop_map(|c| J::String(c.into_iter().collect()))
@@ -202,10 +208,25 @@ fn fixed_schema(name: &str) -> SchemaIr {
         "E".into(),
         Ty::Record {
             fields: vec![
-                Field::new("i", Ty::Int { min: Some(-100), max: Some(100) }, true, false),
+                Field::new(
+                    "i",
+                    Ty::Int {
+                        min: Some(-100),
+                        max: Some(100),
+                    },
+                    true,
+                    false,
+                ),
                 Field::new("d", dec(2), false, true),
                 Field::new("s", Ty::string(), true, false),
-                Field::new("e", Ty::Enum { values: vec!["a".into(), "b".into()] }, true, false),
+                Field::new(
+                    "e",
+                    Ty::Enum {
+                        values: vec!["a".into(), "b".into()],
+                    },
+                    true,
+                    false,
+                ),
                 Field::new("b", Ty::Bool, true, false),
                 Field::new(
                     "v",
@@ -236,7 +257,14 @@ fn fixed_schema(name: &str) -> SchemaIr {
 
 fn arb_expr() -> impl Strategy<Value = J> {
     let rounding = prop::sample::select(vec![
-        "exact", "half_even", "half_up", "half_down", "down", "up", "floor", "ceiling",
+        "exact",
+        "half_even",
+        "half_up",
+        "half_down",
+        "down",
+        "up",
+        "floor",
+        "ceiling",
     ]);
     let leaf = prop_oneof![
         prop::sample::select(FIELDS.to_vec()).prop_map(|f| json!({"op": "field", "path": f})),
@@ -307,13 +335,22 @@ fn yaml(v: &J, reverse: bool) -> String {
             }
             let inner: Vec<String> = kv
                 .into_iter()
-                .map(|(k, v)| format!("{}: {}", serde_json::to_string(k).unwrap(), yaml(v, reverse)))
+                .map(|(k, v)| {
+                    format!(
+                        "{}: {}",
+                        serde_json::to_string(k).unwrap(),
+                        yaml(v, reverse)
+                    )
+                })
                 .collect();
             format!("{{{}}}", inner.join(", "))
         }
         J::Array(a) => format!(
             "[{}]",
-            a.iter().map(|x| yaml(x, reverse)).collect::<Vec<_>>().join(", ")
+            a.iter()
+                .map(|x| yaml(x, reverse))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         J::String(s) => serde_json::to_string(s).unwrap(),
         other => other.to_string(),

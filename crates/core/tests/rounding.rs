@@ -60,7 +60,13 @@ fn ir(src_scale: u32, out_scale: u32, expr: &str) -> TransformIr {
 }
 
 /// Run `x = expr(d)` for each mode and compare with the expected row (`None` = `E_INEXACT`).
-fn check_row(src_scale: u32, out_scale: u32, make: &dyn Fn(&str) -> String, input: &str, want: [Option<&str>; 8]) {
+fn check_row(
+    src_scale: u32,
+    out_scale: u32,
+    make: &dyn Fn(&str) -> String,
+    input: &str,
+    want: [Option<&str>; 8],
+) {
     for (mode, want) in MODES.iter().zip(want) {
         let ir = ir(src_scale, out_scale, &make(mode));
         let got = forward_json(&ir, &json!({ "d": input }));
@@ -74,9 +80,11 @@ fn check_row(src_scale: u32, out_scale: u32, make: &dyn Fn(&str) -> String, inpu
 
 #[test]
 fn rescale_to_fewer_digits_in_every_mode() {
-    let rescale =
-        |m: &str| format!("{{op: rescale, value: {{op: field, path: d}}, scale: 1, rounding: {m}}}");
+    let rescale = |m: &str| {
+        format!("{{op: rescale, value: {{op: field, path: d}}, scale: 1, rounding: {m}}}")
+    };
     //                 exact          half_even     half_up       half_down     down          up            floor         ceiling
+    #[rustfmt::skip]
     let rows: [(&str, [Option<&str>; 8]); 10] = [
         ("1.25", [None, Some("1.2"), Some("1.3"), Some("1.2"), Some("1.2"), Some("1.3"), Some("1.2"), Some("1.3")]),
         ("1.35", [None, Some("1.4"), Some("1.4"), Some("1.3"), Some("1.3"), Some("1.4"), Some("1.3"), Some("1.4")]),
@@ -94,8 +102,10 @@ fn rescale_to_fewer_digits_in_every_mode() {
     }
     // The witness pair of the 0.01-tolerance example: 0.995 and 1.005 both round half-even to
     // 1.00.
-    let rescale3 =
-        |m: &str| format!("{{op: rescale, value: {{op: field, path: d}}, scale: 2, rounding: {m}}}");
+    let rescale3 = |m: &str| {
+        format!("{{op: rescale, value: {{op: field, path: d}}, scale: 2, rounding: {m}}}")
+    };
+    #[rustfmt::skip]
     let rows3: [(&str, [Option<&str>; 8]); 2] = [
         ("0.995", [None, Some("1.00"), Some("1.00"), Some("0.99"), Some("0.99"), Some("1.00"), Some("0.99"), Some("1.00")]),
         ("1.005", [None, Some("1.00"), Some("1.01"), Some("1.00"), Some("1.00"), Some("1.01"), Some("1.00"), Some("1.01")]),
@@ -116,6 +126,7 @@ fn scale_ratio_in_every_mode() {
     };
     let thirds = ratio(1, 3);
     //                 exact          half_even      half_up        half_down      down           up             floor          ceiling
+    #[rustfmt::skip]
     let rows: [(&str, [Option<&str>; 8]); 5] = [
         ("1.00", [None, Some("0.33"), Some("0.33"), Some("0.33"), Some("0.33"), Some("0.34"), Some("0.33"), Some("0.34")]),
         ("2.00", [None, Some("0.67"), Some("0.67"), Some("0.67"), Some("0.66"), Some("0.67"), Some("0.66"), Some("0.67")]),
@@ -127,6 +138,7 @@ fn scale_ratio_in_every_mode() {
         check_row(2, 2, &thirds, input, want);
     }
     let halves = ratio(1, 2);
+    #[rustfmt::skip]
     let ties: [(&str, [Option<&str>; 8]); 3] = [
         ("0.01", [None, Some("0.00"), Some("0.01"), Some("0.00"), Some("0.00"), Some("0.01"), Some("0.00"), Some("0.01")]),
         ("-0.01", [None, Some("0.00"), Some("-0.01"), Some("0.00"), Some("0.00"), Some("-0.01"), Some("-0.01"), Some("0.00")]),
@@ -137,13 +149,9 @@ fn scale_ratio_in_every_mode() {
     }
     // Unit conversion with a ratio above one: 1.25 inches in centimetres (x 254 / 100).
     let cm = ratio(254, 100);
-    check_row(
-        2,
-        2,
-        &cm,
-        "1.25",
-        [None, Some("3.18"), Some("3.18"), Some("3.17"), Some("3.17"), Some("3.18"), Some("3.17"), Some("3.18")],
-    );
+    #[rustfmt::skip]
+    let want = [None, Some("3.18"), Some("3.18"), Some("3.17"), Some("3.17"), Some("3.18"), Some("3.17"), Some("3.18")];
+    check_row(2, 2, &cm, "1.25", want);
 }
 
 #[test]

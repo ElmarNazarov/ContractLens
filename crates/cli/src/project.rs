@@ -271,8 +271,7 @@ impl Project {
     /// longer matches reports `ANNOTATIONS_STALE`, which blocks compilation (CL-FR-08).
     fn apply_annotations(&self, s: &mut SchemaIr, path: &Path) -> Res<()> {
         let same = |a: &Path, b: &Path| {
-            a == b
-                || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+            a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
         };
         let mut names: Vec<String> = self
             .file

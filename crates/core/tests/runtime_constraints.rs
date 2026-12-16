@@ -205,11 +205,7 @@ fn constraints_are_enforced_on_computed_values() {
         }
     }
     let rec = |kv: &[(&str, Value)]| {
-        Value::Rec(
-            kv.iter()
-                .map(|(k, v)| (k.to_string(), v.clone()))
-                .collect(),
-        )
+        Value::Rec(kv.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
     };
     // Undeclared field: rejected by a closed target, tolerated by an open one.
     let extra = rec(&[("a", Value::Int(1)), ("z", Value::Int(2))]);

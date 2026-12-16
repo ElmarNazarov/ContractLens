@@ -19,7 +19,9 @@ const CASES: &[(&str, &str, &str)] = &[
 ];
 
 fn dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("golden")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("golden")
 }
 
 fn schema(name: &str) -> SchemaIr {

@@ -229,7 +229,10 @@ impl TransformIr {
         if let Some(c) = &self.complement
             && !matches!(c.ty, Ty::Record { .. })
         {
-            return Err(invalid("/complement/ty", "complement type must be a record"));
+            return Err(invalid(
+                "/complement/ty",
+                "complement type must be a record",
+            ));
         }
         for (k, p) in self.preserve.iter().enumerate() {
             if p.path.is_empty() {
@@ -442,8 +445,7 @@ fn check_node(
         Op::ToString | Op::TsDate | Op::Index { .. } => want(1)?,
         Op::Split { sep, max_parts } => {
             want(1)?;
-            if sep.is_empty() || *max_parts == 0 || *max_parts > crate::typecheck::MAX_SPLIT_PARTS
-            {
+            if sep.is_empty() || *max_parts == 0 || *max_parts > crate::typecheck::MAX_SPLIT_PARTS {
                 return Err(invalid(at, "split needs a separator and 1..=1024 parts"));
             }
         }

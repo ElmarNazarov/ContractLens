@@ -15,8 +15,7 @@ use serde_json::json;
 
 fn schema_with(name: &str, fields: Vec<Field>, closed: bool) -> SchemaIr {
     let mut s = SchemaIr::new(name, "test", "1", format!("sha256:{name}"));
-    s.entities
-        .insert("E".into(), Ty::Record { fields, closed });
+    s.entities.insert("E".into(), Ty::Record { fields, closed });
     s
 }
 
@@ -122,7 +121,10 @@ fn an_inverse_outside_bijective_or_lens_mode_is_rejected() {
         );
         let (ir, d) = build(&y, &s, &t);
         assert!(ir.is_none(), "{mode}: {d:?}");
-        let e = d.iter().find(|x| x.code == "DSL_INVERSE_MODE").expect("code");
+        let e = d
+            .iter()
+            .find(|x| x.code == "DSL_INVERSE_MODE")
+            .expect("code");
         assert_eq!(e.path, "/inverse");
     }
     let y = format!(
@@ -186,9 +188,12 @@ fn the_interpreter_never_runs_an_inverse_or_lens_outside_its_mode() {
         "E_NO_COMPLEMENT"
     );
     assert_eq!(
-        lens_put_json(&lens, &json!({"view": {"id": "A1", "active": true}, "snapshot": null}))
-            .unwrap_err()
-            .code,
+        lens_put_json(
+            &lens,
+            &json!({"view": {"id": "A1", "active": true}, "snapshot": null})
+        )
+        .unwrap_err()
+        .code,
         "E_NO_COMPLEMENT"
     );
 }
@@ -303,7 +308,10 @@ fn pii_nested_in_a_retained_complement_field_needs_approval() {
         .filter(|x| x.code == "POLICY_COMPLEMENT_PII")
         .map(|x| x.message.as_str())
         .collect();
-    assert!(msgs.iter().any(|m| m.contains("'contact.email'")), "{msgs:?}");
+    assert!(
+        msgs.iter().any(|m| m.contains("'contact.email'")),
+        "{msgs:?}"
+    );
     assert!(
         msgs.iter().any(|m| m.contains("'contacts[].phone'")),
         "{msgs:?}"
@@ -358,7 +366,10 @@ fn reversible_modes_refuse_open_records_unless_closed_by_an_approved_rule() {
         "{:?}",
         ir.assumptions
     );
-    assert_eq!(forward_json(&ir, &json!({"a": 1})).unwrap(), json!({"a": 1}));
+    assert_eq!(
+        forward_json(&ir, &json!({"a": 1})).unwrap(),
+        json!({"a": 1})
+    );
     let e = forward_json(&ir, &json!({"a": 1, "extra": "x"})).unwrap_err();
     assert_eq!(e.code, "E_DOMAIN");
 
@@ -463,7 +474,12 @@ fn explicit_loss_reports_the_undeclared_properties_it_drops() {
 fn root_domain_rules_accept_only_closed() {
     let s = schema_with("s", vec![f("a", int(0, 9))], false);
     let t = schema("t", vec![f("a", int(0, 9))]);
-    for rule in ["{required: true}", "{notNull: true}", "{min: '1'}", "{maxItems: 2}"] {
+    for rule in [
+        "{required: true}",
+        "{notNull: true}",
+        "{min: '1'}",
+        "{maxItems: 2}",
+    ] {
         let y = format!(
             "{}domain:\n  $: {rule}\n{}",
             head("preserve_selected"),
@@ -499,7 +515,11 @@ fn approved_equivalences_tolerances_and_losses_are_listed_with_provenance() {
     );
     let t = schema(
         "t",
-        vec![f("st", en(&["a", "b", "c"])), f("amt", dec(18, 2)), f("id", Ty::string())],
+        vec![
+            f("st", en(&["a", "b", "c"])),
+            f("amt", dec(18, 2)),
+            f("id", Ty::string()),
+        ],
     );
     let y = format!(
         "{}preserve:\n  - {{path: st, equiv: [[a, b]], rationale: same business state}}\n  - {{path: amt, tolerance: '0.01'}}\nlossPolicy:\n  allow: [note]\n  prohibited: [id]\n  severity: {{note: low, id: critical}}\n  reviewer: jane\n  rationale: ticket 42\n{}",
@@ -560,19 +580,59 @@ fn loss_contract_conflicts_and_malformed_weakenings_are_rejected() {
     );
     let t = schema(
         "t",
-        vec![f("st", en(&["a", "b", "c"])), f("amt", dec(18, 2)), f("name", Ty::string())],
+        vec![
+            f("st", en(&["a", "b", "c"])),
+            f("amt", dec(18, 2)),
+            f("name", Ty::string()),
+        ],
     );
     let m = copy_all(&["st", "amt", "name"]);
     let cases = [
-        ("explicit_loss", "lossPolicy: {allow: [name], prohibited: [name]}\n", "POLICY_CONFLICT"),
-        ("preserve_selected", "preserve: [{path: st, equiv: [[a, b]]}]\nlossPolicy: {prohibited: [st]}\n", "POLICY_CONFLICT"),
-        ("preserve_selected", "preserve: [{path: amt, tolerance: '0.01'}]\nlossPolicy: {prohibited: [amt]}\n", "POLICY_CONFLICT"),
-        ("preserve_selected", "preserve: [{path: st, equiv: [[a, b], [b, c]]}]\n", "DSL_EQUIV"),
-        ("preserve_selected", "preserve: [{path: name, equiv: [[x, y]]}]\n", "DSL_EQUIV"),
-        ("preserve_selected", "preserve: [{path: st, equiv: [[a, z]]}]\n", "DSL_EQUIV"),
-        ("preserve_selected", "preserve: [{path: amt, tolerance: '-0.01'}]\n", "DSL_TOLERANCE"),
-        ("preserve_selected", "preserve: [{path: name, tolerance: '1'}]\n", "DSL_TOLERANCE"),
-        ("preserve_selected", "preserve: [{path: amt, tolerance: 'abc'}]\n", "DSL_TOLERANCE"),
+        (
+            "explicit_loss",
+            "lossPolicy: {allow: [name], prohibited: [name]}\n",
+            "POLICY_CONFLICT",
+        ),
+        (
+            "preserve_selected",
+            "preserve: [{path: st, equiv: [[a, b]]}]\nlossPolicy: {prohibited: [st]}\n",
+            "POLICY_CONFLICT",
+        ),
+        (
+            "preserve_selected",
+            "preserve: [{path: amt, tolerance: '0.01'}]\nlossPolicy: {prohibited: [amt]}\n",
+            "POLICY_CONFLICT",
+        ),
+        (
+            "preserve_selected",
+            "preserve: [{path: st, equiv: [[a, b], [b, c]]}]\n",
+            "DSL_EQUIV",
+        ),
+        (
+            "preserve_selected",
+            "preserve: [{path: name, equiv: [[x, y]]}]\n",
+            "DSL_EQUIV",
+        ),
+        (
+            "preserve_selected",
+            "preserve: [{path: st, equiv: [[a, z]]}]\n",
+            "DSL_EQUIV",
+        ),
+        (
+            "preserve_selected",
+            "preserve: [{path: amt, tolerance: '-0.01'}]\n",
+            "DSL_TOLERANCE",
+        ),
+        (
+            "preserve_selected",
+            "preserve: [{path: name, tolerance: '1'}]\n",
+            "DSL_TOLERANCE",
+        ),
+        (
+            "preserve_selected",
+            "preserve: [{path: amt, tolerance: 'abc'}]\n",
+            "DSL_TOLERANCE",
+        ),
     ];
     for (mode, decl, code) in cases {
         let y = format!("{}{decl}{m}", head(mode));
@@ -584,7 +644,10 @@ fn loss_contract_conflicts_and_malformed_weakenings_are_rejected() {
 
 #[test]
 fn an_explicit_loss_prohibited_field_stays_in_the_preserved_projection() {
-    let s = schema("s", vec![f("a", int(0, 9)), f("b", int(0, 9)), f("c", int(0, 9))]);
+    let s = schema(
+        "s",
+        vec![f("a", int(0, 9)), f("b", int(0, 9)), f("c", int(0, 9))],
+    );
     let t = schema("t", vec![f("a", int(0, 9))]);
     // `b` is dropped although prohibited: the collision obligation over the preserved
     // projection (which contains `b`) must exist so the verifier reports the loss.
@@ -597,7 +660,11 @@ fn an_explicit_loss_prohibited_field_stays_in_the_preserved_projection() {
     let ir = ok(ir, &d);
     let paths: Vec<String> = ir.preserve.iter().map(|p| p.path.join(".")).collect();
     assert_eq!(paths, ["a", "b"]);
-    assert!(ir.preserve.iter().all(|p| p.equiv.is_none() && p.tolerance.is_none()));
+    assert!(
+        ir.preserve
+            .iter()
+            .all(|p| p.equiv.is_none() && p.tolerance.is_none())
+    );
 }
 
 // --- core#15: widening copies in bijective mappings ---------------------------------------
@@ -619,8 +686,18 @@ fn widening_copies_get_an_exact_synthesized_inverse() {
             json!("C-1"),
             json!("C-1"),
         ),
-        (Ty::Date, Ty::string(), json!("2024-02-29"), json!("2024-02-29")),
-        (en(&["a", "b"]), en(&["a", "b", "c"]), json!("b"), json!("b")),
+        (
+            Ty::Date,
+            Ty::string(),
+            json!("2024-02-29"),
+            json!("2024-02-29"),
+        ),
+        (
+            en(&["a", "b"]),
+            en(&["a", "b", "c"]),
+            json!("b"),
+            json!("b"),
+        ),
     ];
     for (st, tt, x, y) in cases {
         let s = schema("s", vec![f("v", st.clone())]);
@@ -637,7 +714,11 @@ fn widening_copies_get_an_exact_synthesized_inverse() {
     // A target value outside the source domain fails exactly instead of being guessed.
     let s = schema("s", vec![f("v", int(0, 1000))]);
     let t = schema("t", vec![f("v", dec(18, 2))]);
-    let (ir, d) = build(&format!("{}{}", head("bijective"), copy_all(&["v"])), &s, &t);
+    let (ir, d) = build(
+        &format!("{}{}", head("bijective"), copy_all(&["v"])),
+        &s,
+        &t,
+    );
     let ir = ok(ir, &d);
     assert_eq!(
         backward_json(&ir, &json!({"v": "7.50"}), None)
@@ -686,7 +767,11 @@ fn a_synthesized_inverse_that_does_not_type_check_is_unavailable_not_an_error() 
     );
     let (ir, d) = build(&y, &s, &t);
     assert!(ir.is_none());
-    assert!(d.iter().any(|x| x.severity == Severity::Error && x.path.starts_with("/inverse")), "{d:?}");
+    assert!(
+        d.iter()
+            .any(|x| x.severity == Severity::Error && x.path.starts_with("/inverse")),
+        "{d:?}"
+    );
 }
 
 // --- core#16: vectors are brought to their unified item type ------------------------------
@@ -840,12 +925,13 @@ lossPolicy:
     });
     let ir = ok(ir, &d);
     let Some(Field {
-        ty: Ty::Decimal {
-            min,
-            max,
-            max_fraction_digits,
-            ..
-        },
+        ty:
+            Ty::Decimal {
+                min,
+                max,
+                max_fraction_digits,
+                ..
+            },
         ..
     }) = ir.source.field_at(&["amount".to_string()])
     else {
@@ -860,7 +946,8 @@ lossPolicy:
     )
     .unwrap();
     assert_eq!(out["total_cents"], json!(1234));
-    let too_big = json!({"order_id": "O1", "currency": "EUR", "amount": "1000000.01", "status": "NEW"});
+    let too_big =
+        json!({"order_id": "O1", "currency": "EUR", "amount": "1000000.01", "status": "NEW"});
     assert_eq!(forward_json(&ir, &too_big).unwrap_err().code, "E_DOMAIN");
 }
 
@@ -894,7 +981,10 @@ fn minor_unit_bounds_are_exact_and_need_a_scale() {
     else {
         panic!()
     };
-    assert_eq!((min.as_deref(), max.as_deref()), (Some("-0.50"), Some("0.50")));
+    assert_eq!(
+        (min.as_deref(), max.as_deref()),
+        (Some("-0.50"), Some("0.50"))
+    );
 }
 
 // --- core#19: typed-node budget -------------------------------------------------------------
@@ -902,12 +992,7 @@ fn minor_unit_bounds_are_exact_and_need_a_scale() {
 #[test]
 fn typed_node_budget_defaults_to_1000_and_can_be_raised_by_approval() {
     // A record with n fields has n + 1 type nodes.
-    let wide = |n: usize| {
-        schema(
-            "s",
-            (0..n).map(|i| f(&format!("f{i}"), Ty::Bool)).collect(),
-        )
-    };
+    let wide = |n: usize| schema("s", (0..n).map(|i| f(&format!("f{i}"), Ty::Bool)).collect());
     let t = schema("t", vec![f("f0", Ty::Bool)]);
     let y = format!("{}{}", head("preserve_selected"), copy_all(&["f0"]));
     let (spec, _) = parse_mapping(&y, &Limits::for_mappings()).unwrap();
@@ -966,7 +1051,10 @@ fn mapping_expression_budget_defaults_to_1000_nodes() {
 // --- core#12: annotation sets ---------------------------------------------------------------
 
 fn annotated_schema() -> SchemaIr {
-    schema("orders", vec![f("email", Ty::string()), f("amt", dec(18, 2))])
+    schema(
+        "orders",
+        vec![f("email", Ty::string()), f("amt", dec(18, 2))],
+    )
 }
 
 fn set(fields: serde_json::Value) -> AnnotationSet {
@@ -987,7 +1075,13 @@ fn annotation_sets_apply_only_when_approved_reviewed_current_and_supported() {
     assert!(good.names("orders") && !good.names("other"));
     let mut s = annotated_schema();
     assert!(good.apply(&mut s).is_empty());
-    assert!(s.entities["E"].field_at(&["email".into()]).unwrap().annotations.pii);
+    assert!(
+        s.entities["E"]
+            .field_at(&["email".into()])
+            .unwrap()
+            .annotations
+            .pii
+    );
 
     let check = |a: AnnotationSet, code: &str| {
         let mut s = annotated_schema();
