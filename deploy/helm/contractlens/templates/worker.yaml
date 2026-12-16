@@ -35,12 +35,14 @@ spec:
           volumeMounts:
             - {name: cas, mountPath: /var/lib/contractlens}
             - {name: tmp, mountPath: /tmp}
+            {{- include "cl.s3.mount" . | nindent 12 }}
             {{- if .Values.signingKeySecret }}
             - {name: signing, mountPath: /secrets/signing, readOnly: true}
             {{- end }}
       volumes:
         - {name: cas, persistentVolumeClaim: {claimName: {{ .Release.Name }}-cas}}
         - {name: tmp, emptyDir: {}}
+        {{- include "cl.s3.volume" . | nindent 8 }}
         {{- if .Values.signingKeySecret }}
         - {name: signing, secret: {secretName: {{ .Values.signingKeySecret }}}}
         {{- end }}

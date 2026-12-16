@@ -1,5 +1,7 @@
 # Team profile on one host: PostgreSQL, API, networkless solver worker, web UI.
-# Optional profiles: `ai` (suggestion worker, provider off unless configured), `mcp` (HTTP MCP bridge).
+# Optional profiles: `ai` (suggestion worker, provider off unless configured), `mcp` (HTTP MCP bridge),
+# `backup` (scheduled backups every 15 minutes into the `backups` volume; docs/operations/backup.md).
+# Overrides: docker-compose.s3.yml (S3-compatible CAS), docker-compose.pitr.yml (WAL archiving).
 # With the `ai` profile set CONTRACTLENS_AI_WORKER_URL=http://ai-worker:8090 and a random
 # CONTRACTLENS_AI_TOKEN in .env: the API then authenticates to the AI worker with that token.
 # First run: ./deploy/compose/init.sh  (creates .env with a random API token)
@@ -81,7 +83,30 @@ services:
     ports: ["127.0.0.1:${CONTRACTLENS_MCP_PORT:-8765}:8765"]
     networks: [frontend]
 
-volumes: {pg: {}, data: {}}
+  backup:
+    profiles: [backup]
+    image: postgres:17-alpine
+    entrypoint: ["sh", "/backup/backup-loop.sh"]
+    environment:
+      CONTRACTLENS_BACKUP_MODE: direct
+      PGHOST: postgres
+      PGUSER: contractlens
+      PGDATABASE: contractlens
+      CONTRACTLENS_BACKUP_INTERVAL: ${CONTRACTLENS_BACKUP_INTERVAL:-900}
+      CONTRACTLENS_BACKUP_KEEP: ${CONTRACTLENS_BACKUP_KEEP:-96}
+      CONTRACTLENS_BACKUP_METRICS_FILE: /backups/metrics/contractlens_backup.prom
+    secrets: [pg_password]
+    volumes:
+      - data:/var/lib/contractlens
+      - backups:/backups
+      - ../../scripts/backup.sh:/backup/backup.sh:ro
+      - ./backup-loop.sh:/backup/backup-loop.sh:ro
+    networks: [backend]
+    depends_on: {postgres: {condition: service_healthy}}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+
+volumes: {pg: {}, data: {}, backups: {}}
 networks:
   backend: {internal: true}
   frontend: {}
