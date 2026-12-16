@@ -13,11 +13,15 @@ pub const MAX_MEMORY_PAGES: u32 = 1024;
 /// `share/contractlens`, and the cargo target directory of the checkout this binary was built
 /// from (`CARGO_TARGET_DIR` at run or build time, else `<workspace>/target`). There is no
 /// current-directory fallback: a module planted in an untrusted working tree is never picked up,
-/// so a relative `CARGO_TARGET_DIR` at run time is ignored.
+/// so a relative `CARGO_TARGET_DIR` at run time is ignored. `CONTRACTLENS_RUNTIME_WASM=off`
+/// disables the WASM backend (interpreter-only environments): no candidate is returned.
 pub fn candidates() -> Vec<PathBuf> {
     const WASM: &str = "wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm";
     let mut cands = vec![];
     if let Ok(p) = std::env::var("CONTRACTLENS_RUNTIME_WASM") {
+        if p == "off" {
+            return cands;
+        }
         cands.push(PathBuf::from(p));
     }
     if let Ok(exe) = std::env::current_exe()
@@ -46,6 +50,9 @@ pub fn locate() -> Result<PathBuf, String> {
             return Ok(c.clone());
         }
     }
+    if cands.is_empty() {
+        return Err("WASM backend disabled (CONTRACTLENS_RUNTIME_WASM=off)".into());
+    }
     Err(format!(
         "WASM runtime module not found (looked in: {}); build it with `cargo build -p contractlens-wasm-runtime --profile wasm --target wasm32-unknown-unknown` or set CONTRACTLENS_RUNTIME_WASM",
         cands
@@ -56,16 +63,81 @@ pub fn locate() -> Result<PathBuf, String> {
     ))
 }
 
-/// Expected runtime digest: `CONTRACTLENS_RUNTIME_SHA256` at run time, else the value baked in
-/// when this crate was compiled with that variable set. Nothing in this repository (build
-/// script, Dockerfiles, CI) sets it, so the pin is opt-in: by default it is `None`, no digest is
-/// enforced and [`load`] warns once on stderr (see [`unpinned_warning`]). Deployments that need
-/// the guarantee must set it to the digest of the audited runtime they ship.
+/// Pin baked into this binary at build time (`CONTRACTLENS_RUNTIME_SHA256` set while compiling
+/// this crate; the release images and CI release job do this, see deploy/docker/server.Dockerfile).
+pub const BAKED_PIN: Option<&str> = option_env!("CONTRACTLENS_RUNTIME_SHA256");
+
+/// Whether this build refuses an unpinned runtime (cargo feature `require-runtime-pin`, enabled
+/// for release images). Development builds only warn.
+pub const PIN_REQUIRED: bool = cfg!(feature = "require-runtime-pin");
+
+fn nonempty(p: Option<&str>) -> Option<&str> {
+    p.map(str::trim).filter(|p| !p.is_empty())
+}
+
+/// The pin in force, from the baked pin and the `CONTRACTLENS_RUNTIME_SHA256` run-time value.
+/// A baked pin always wins: a run-time value can only repeat it (a different one is refused, so
+/// the environment cannot redirect a release binary to another module). Without a baked pin the
+/// run-time value is used. `required` makes "no pin at all" an error (fail closed).
+pub fn pin_policy(
+    baked: Option<&str>,
+    runtime: Option<&str>,
+    required: bool,
+) -> Result<Option<String>, String> {
+    let norm = |d: &str| d.strip_prefix("sha256:").unwrap_or(d).to_ascii_lowercase();
+    match (nonempty(baked), nonempty(runtime)) {
+        (Some(b), Some(r)) if norm(b) != norm(r) => Err(format!(
+            "CONTRACTLENS_RUNTIME_SHA256={r} conflicts with the runtime digest {b} pinned in this build"
+        )),
+        (Some(b), _) => Ok(Some(b.to_string())),
+        (None, Some(r)) => Ok(Some(r.to_string())),
+        (None, None) if required => Err(
+            "no WASM runtime digest is pinned and this build requires one (feature require-runtime-pin): rebuild with CONTRACTLENS_RUNTIME_SHA256 set to the audited runtime digest, or set it at run time".into(),
+        ),
+        (None, None) => Ok(None),
+    }
+}
+
+/// Expected runtime digest (see [`pin_policy`]): `None` means unpinned (development builds warn
+/// once on stderr, see [`unpinned_warning`]).
 pub fn pinned_digest() -> Option<String> {
-    std::env::var("CONTRACTLENS_RUNTIME_SHA256")
-        .ok()
-        .or_else(|| option_env!("CONTRACTLENS_RUNTIME_SHA256").map(str::to_string))
-        .filter(|p| !p.trim().is_empty())
+    pin_policy(
+        BAKED_PIN,
+        std::env::var("CONTRACTLENS_RUNTIME_SHA256").ok().as_deref(),
+        false,
+    )
+    .ok()
+    .flatten()
+}
+
+/// Human-readable pin status for `doctor`: (ok, detail).
+pub fn pin_status(runtime: &[u8]) -> (bool, String) {
+    let got = contractlens_core::digest::sha256(runtime);
+    match pin_policy(
+        BAKED_PIN,
+        std::env::var("CONTRACTLENS_RUNTIME_SHA256").ok().as_deref(),
+        PIN_REQUIRED,
+    ) {
+        Err(e) => (false, e),
+        Ok(None) => (
+            true,
+            format!("{got} (NOT pinned: set CONTRACTLENS_RUNTIME_SHA256 to enforce it)"),
+        ),
+        Ok(Some(pin)) => match check_digest(runtime, &pin) {
+            Ok(()) => (
+                true,
+                format!(
+                    "{got} (pinned{})",
+                    if nonempty(BAKED_PIN).is_some() {
+                        " in this build"
+                    } else {
+                        " at run time"
+                    }
+                ),
+            ),
+            Err(e) => (false, e),
+        },
+    }
 }
 
 /// Refuse a runtime whose SHA-256 differs from `pin` (bare hex or `sha256:<hex>`).
@@ -98,14 +170,52 @@ pub fn unpinned_warning(path: &std::path::Path, runtime: &[u8]) -> Option<String
 
 pub fn load() -> Result<Vec<u8>, String> {
     static WARNED: std::sync::Once = std::sync::Once::new();
+    let pin = pin_policy(
+        BAKED_PIN,
+        std::env::var("CONTRACTLENS_RUNTIME_SHA256").ok().as_deref(),
+        PIN_REQUIRED,
+    )?;
     let p = locate()?;
     let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-    if let Some(pin) = pinned_digest() {
+    if let Some(pin) = pin {
         check_digest(&bytes, &pin).map_err(|e| format!("{}: {e}", p.display()))?;
     } else if let Some(w) = unpinned_warning(&p, &bytes) {
         WARNED.call_once(|| eprintln!("{w}"));
     }
     Ok(bytes)
+}
+
+/// Why a runtime could not be patched with an IR.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PatchError {
+    /// The canonical IR does not fit the runtime's IR blob: a typed resource limit of the
+    /// artifact format (RESOURCE_LIMIT, exit 4), not an infrastructure failure.
+    TooLarge { bytes: usize, capacity: usize },
+    /// The runtime file is not a WebAssembly module.
+    NotWasm,
+    /// The runtime module does not have the expected shape (memory section, blob marker).
+    Malformed(String),
+}
+
+impl std::fmt::Display for PatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PatchError::TooLarge { bytes, capacity } => write!(
+                f,
+                "transform IR is {bytes} bytes; the WASM artifact format holds at most {capacity} (split the mapping or reduce the embedded schemas)"
+            ),
+            PatchError::NotWasm => write!(f, "runtime is not a WebAssembly module"),
+            PatchError::Malformed(m) => write!(f, "runtime module is malformed: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for PatchError {}
+
+impl From<PatchError> for String {
+    fn from(e: PatchError) -> String {
+        e.to_string()
+    }
 }
 
 /// Produce a self-contained module for `ir`. The blob is located by its magic, which must
@@ -186,12 +296,25 @@ pub fn cap_memory(module: &[u8], max_pages: u32) -> Result<Vec<u8>, String> {
     Err("runtime defines no memory".into())
 }
 
-pub fn patch(runtime: &[u8], ir: &TransformIr) -> Result<Vec<u8>, String> {
-    if runtime.get(..4) != Some(b"\0asm") {
-        return Err("runtime is not a WebAssembly module".into());
+/// Bytes of `ir` as patched into the blob (canonical JSON), checked against [`CAPACITY`].
+pub fn ir_blob(ir: &TransformIr) -> Result<Vec<u8>, PatchError> {
+    let json = ir.to_canonical_json().into_bytes();
+    if json.len() > CAPACITY {
+        return Err(PatchError::TooLarge {
+            bytes: json.len(),
+            capacity: CAPACITY,
+        });
     }
+    Ok(json)
+}
+
+pub fn patch(runtime: &[u8], ir: &TransformIr) -> Result<Vec<u8>, PatchError> {
+    if runtime.get(..4) != Some(b"\0asm") {
+        return Err(PatchError::NotWasm);
+    }
+    let json = ir_blob(ir)?;
     // Rewritten first: it shifts byte offsets, and the blob is located afterwards.
-    let runtime = &cap_memory(runtime, MAX_MEMORY_PAGES)?;
+    let runtime = &cap_memory(runtime, MAX_MEMORY_PAGES).map_err(PatchError::Malformed)?;
     let hits: Vec<usize> = runtime
         .windows(MAGIC.len())
         .enumerate()
@@ -199,21 +322,14 @@ pub fn patch(runtime: &[u8], ir: &TransformIr) -> Result<Vec<u8>, String> {
         .map(|(i, _)| i)
         .collect();
     if hits.len() != 1 {
-        return Err(format!(
+        return Err(PatchError::Malformed(format!(
             "runtime must contain exactly one IR blob marker, found {}",
             hits.len()
-        ));
-    }
-    let json = ir.to_canonical_json().into_bytes();
-    if json.len() > CAPACITY {
-        return Err(format!(
-            "transform IR is {} bytes, the runtime blob holds at most {CAPACITY}",
-            json.len()
-        ));
+        )));
     }
     let start = hits[0] + MAGIC.len();
     if runtime.len() < start + 4 + CAPACITY {
-        return Err("runtime blob is truncated".into());
+        return Err(PatchError::Malformed("runtime blob is truncated".into()));
     }
     let mut out = runtime.to_vec();
     out[start..start + 4].copy_from_slice(&(json.len() as u32).to_le_bytes());
@@ -257,6 +373,31 @@ mod tests {
         check_digest(wasm, d.trim_start_matches("sha256:")).unwrap();
         let e = check_digest(wasm, &"0".repeat(64)).unwrap_err();
         assert!(e.contains("does not match"), "{e}");
+    }
+
+    #[test]
+    fn pin_policy_fails_closed_when_required() {
+        let d = "sha256:".to_string() + &"a".repeat(64);
+        // Development: no pin is allowed (warned about elsewhere).
+        assert_eq!(pin_policy(None, None, false), Ok(None));
+        assert_eq!(pin_policy(None, Some(" "), false), Ok(None));
+        // Release (require-runtime-pin): no pin at all is refused.
+        let e = pin_policy(None, None, true).unwrap_err();
+        assert!(e.contains("requires"), "{e}");
+        // A baked pin wins and cannot be redirected by the environment.
+        assert_eq!(pin_policy(Some(&d), None, true), Ok(Some(d.clone())));
+        assert_eq!(
+            pin_policy(
+                Some(&d),
+                Some(&d.to_uppercase().replace("SHA256:", "")),
+                true
+            ),
+            Ok(Some(d.clone()))
+        );
+        let e = pin_policy(Some(&d), Some(&"b".repeat(64)), false).unwrap_err();
+        assert!(e.contains("conflicts"), "{e}");
+        // Without a baked pin the run-time value applies.
+        assert_eq!(pin_policy(None, Some(&d), true), Ok(Some(d.clone())));
     }
 
     #[test]
