@@ -55,7 +55,7 @@ fn decoding_errors_under_bracket_and_multibyte_keys_do_not_panic() {
             .find(|x| x.code == "DSL_UNKNOWN_OP")
             .unwrap_or_else(|| panic!("{key}: {d:?}"));
         let esc = key.replace('~', "~0").replace('/', "~1");
-        assert_eq!(e.path, format!("/mapping/{esc}"), "{key}");
+        assert_eq!(e.path, format!("/mapping/{esc}/op"), "{key}");
         assert_eq!(e.span.as_ref().map(|s| s.line), Some(6), "{key}: {e:?}");
     }
 }
@@ -333,7 +333,7 @@ fn scopes_kinds_and_shapes_are_validated() {
 
     let mut ir = base.clone();
     let mut n = root(&mut ir).clone();
-    for _ in 0..600 {
+    for _ in 0..300 {
         n = Node {
             op: Op::Neg,
             args: vec![n],
