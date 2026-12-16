@@ -141,6 +141,11 @@ pub struct Field {
     pub annotations: Annotations,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceLoc>,
+    /// Declared deprecated by the source schema (JSON Schema/OpenAPI `deprecated`, GraphQL
+    /// `@deprecated`, OData `Core.Revisions`). Informational: it never changes the domain, but
+    /// schema drift reports a change of it (CL-FR-26).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub deprecated: bool,
 }
 
 impl Field {
@@ -153,6 +158,7 @@ impl Field {
             default: None,
             annotations: Annotations::default(),
             source: None,
+            deprecated: false,
         }
     }
 }
@@ -183,6 +189,10 @@ pub struct SchemaIr {
     pub unsupported: Vec<OpaqueConstraint>,
     #[serde(default)]
     pub diagnostics: Vec<Diagnostic>,
+    /// Enum values declared deprecated, by enum entity name (GraphQL `@deprecated` on a value,
+    /// OData `Core.Revisions` on a member). Informational, like [`Field::deprecated`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deprecated_values: BTreeMap<String, Vec<String>>,
 }
 
 impl SchemaIr {
@@ -197,6 +207,7 @@ impl SchemaIr {
             root: None,
             unsupported: vec![],
             diagnostics: vec![],
+            deprecated_values: BTreeMap::new(),
         }
     }
     pub fn digest(&self) -> String {
@@ -209,6 +220,20 @@ impl SchemaIr {
     /// would inline into more type nodes (e.g. a DAG of definitions that reference each
     /// other twice) is cut off with `Opaque` instead of growing exponentially.
     pub fn resolve_entity(&self, name: Option<&str>) -> Result<Ty, String> {
+        let mut total = MAX_EXPANDED_NODES;
+        self.resolve_entity_budgeted(name, &mut total)
+    }
+
+    /// [`Self::resolve_entity`] drawing on a node budget shared by several resolutions (e.g. every
+    /// entity of a document), so that many entities that each stay under
+    /// [`MAX_EXPANDED_NODES`] cannot add up to an unbounded amount of work (CL-NFR-02). One
+    /// resolution never uses more than [`MAX_EXPANDED_NODES`]; the nodes it used are deducted
+    /// from `total`. With `total` exhausted the result is `Opaque` (budget exceeded).
+    pub fn resolve_entity_budgeted(
+        &self,
+        name: Option<&str>,
+        total: &mut usize,
+    ) -> Result<Ty, String> {
         let n = match name.or(self.root.as_deref()) {
             Some(n) => n.to_string(),
             None if self.entities.len() == 1 => {
@@ -227,8 +252,11 @@ impl SchemaIr {
             .get(&n)
             .ok_or_else(|| format!("entity '{n}' not found in schema '{}'", self.name))?;
         let mut stack = vec![n.clone()];
-        let mut budget = MAX_EXPANDED_NODES;
-        Ok(self.expand(t, &mut stack, 0, &mut budget))
+        let start = MAX_EXPANDED_NODES.min(*total);
+        let mut budget = start;
+        let r = self.expand(t, &mut stack, 0, &mut budget);
+        *total -= start - budget;
+        Ok(r)
     }
 
     fn expand(&self, t: &Ty, stack: &mut Vec<String>, depth: usize, budget: &mut usize) -> Ty {
