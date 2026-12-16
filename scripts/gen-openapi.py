@@ -1,4 +1,5 @@
-"""Regenerate schemas/openapi.json from the axum router in crates/server/src/api.rs.
+"""Regenerate schemas/openapi.json from the axum router in crates/server/src/api.rs (handlers
+in api.rs and retention.rs).
 
 Request bodies are derived from the serde request structs the handlers parse (field names,
 types, required fields and `deny_unknown_fields`); success status codes and media types from
@@ -16,8 +17,9 @@ import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
 API = root / "crates/server/src/api.rs"
+HANDLER_SOURCES = [API, root / "crates/server/src/retention.rs"]
 SOURCES = [
-    API,
+    *HANDLER_SOURCES,
     root / "crates/verify/src/smt.rs",
     root / "crates/cli/src/engine.rs",
 ]
@@ -134,8 +136,50 @@ RESPONSES = {
             },
             "aiConsent": {"type": "boolean"},
             "allowSelfApproval": {"type": "boolean"},
+            "retention": ref("Policy"),
+            "legalHold": ref("LegalHold"),
         },
     ),
+    "LegalHold": obj(["setBy", "reason"], {"setAt": TS}),
+    "Retention": {
+        "type": "object",
+        "required": ["projectId", "policy", "defaults", "min", "max", "legalHold"],
+        "properties": {
+            "projectId": {"type": "string"},
+            "policy": {"allOf": [ref("Policy")], "description": "The periods in force (project setting within the server limits, or the defaults)"},
+            "configured": {"anyOf": [ref("Policy"), {"type": "null"}]},
+            "defaults": ref("Policy"),
+            "min": ref("Policy"),
+            "max": ref("Policy"),
+            "legalHold": {"anyOf": [ref("LegalHold"), {"type": "null"}]},
+        },
+    },
+    "Deletion": {
+        "type": "object",
+        "required": ["id", "deleted"],
+        "properties": {
+            "id": {"type": "string"},
+            "deleted": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "Deleted documents by kind"},
+            "casObjects": {"type": "string"},
+        },
+    },
+    "MaintenanceReport": {
+        "type": "object",
+        "required": ["dryRun", "skipped", "sweep", "reap"],
+        "properties": {
+            "dryRun": {"type": "boolean"},
+            "skipped": {"type": "boolean", "description": "Another process was running maintenance; nothing was done"},
+            "sweep": {
+                "type": "object",
+                "properties": {
+                    "projects": {"type": "integer"},
+                    "held": {"type": "integer"},
+                    "expired": {"type": "object", "additionalProperties": {"type": "integer"}},
+                },
+            },
+            "reap": {"type": "object", "additionalProperties": {"type": ["integer", "boolean"]}},
+        },
+    },
     "Schema": obj(
         ["id", "projectId", "name"], {"latestRevision": {"type": "integer"}, "latestRevisionId": {"type": "string"}, "createdAt": TS}
     ),
@@ -195,6 +239,9 @@ RESPONSES = {
             "createdAt": TS,
             "staleAt": {**NULLABLE_TS, "description": "Set when a drift check invalidated this result; gates refuse stale jobs"},
             "staleReason": {"type": "string"},
+            "purgedAt": {**TS, "description": "Set when retention expired the result (a tombstone: result is null)"},
+            "purgedVerdict": {"type": ["string", "null"]},
+            "purgeReason": {"type": "string"},
         },
     ),
     "JobSummary": obj(
@@ -234,7 +281,13 @@ RESPONSES = {
     ),
     "Bundle": obj(
         ["id", "projectId", "mappingVersionId", "verificationJobId", "sha256"],
-        {"size": {"type": "integer"}, "signed": {"type": "boolean"}, "createdAt": TS},
+        {
+            "sha256": {"type": ["string", "null"], "description": "Null once retention expired the bundle"},
+            "size": {"type": "integer"},
+            "signed": {"type": "boolean"},
+            "createdAt": TS,
+            "purgedAt": TS,
+        },
     ),
     "WebhookBinding": obj(
         ["id", "projectId", "provider", "repository", "secretRef", "createdBy"],
@@ -320,6 +373,13 @@ RESPONSE_OF = {
     "create_webhook_binding": "WebhookBinding",
     "list_webhook_bindings": "WebhookBindingPage",
     "webhook": "Object",
+    "get_retention": "Retention",
+    "set_retention": "Retention",
+    "set_legal_hold": "Retention",
+    "delete_project": "Deletion",
+    "delete_schema": "Deletion",
+    "delete_bundle": "Deletion",
+    "run_maintenance": "MaintenanceReport",
 }
 STATUS_TEXT = {"200": "OK", "201": "Created", "202": "Accepted"}
 
@@ -327,7 +387,7 @@ STATUS_TEXT = {"200": "OK", "201": "Created", "202": "Accepted"}
 def handlers(src: str) -> dict:
     """Handler source by name (from `async fn name(` to the next top-level item)."""
     out = {}
-    for m in re.finditer(r"^async fn (\w+)\((.*?)^\}", src, re.S | re.M):
+    for m in re.finditer(r"^(?:pub )?async fn (\w+)\((.*?)^\}", src, re.S | re.M):
         out[m.group(1)] = m.group(0)
     return out
 
@@ -377,14 +437,16 @@ def problem_codes() -> list:
 
 def build() -> dict:
     src = API.read_text(encoding="utf-8")
-    hs = handlers(src)
+    hs = {}
+    for path in HANDLER_SOURCES:
+        hs.update(handlers(path.read_text(encoding="utf-8")))
     paths = {}
     for m in re.finditer(r'\.route\(\s*"([^"]+)",\s*([^)]+\)(?:\s*\.\w+\([^)]+\))*),?\s*\)', src):
         p, h = m.group(1), m.group(2)
         if p == "/openapi.json":
             continue
         ops = {}
-        for meth, fn in re.findall(r"(get|post)\((\w+)\)", h):
+        for meth, fn in re.findall(r"(get|post|put|patch|delete)\((\w+)\)", h):
             code = hs[fn]
             params = [{"name": n, "in": "path", "required": True, "schema": {"type": "string"}} for n in re.findall(r"\{(\w+)\}", p)]
             op = {
@@ -407,6 +469,12 @@ def build() -> dict:
                 op["parameters"].append(
                     {"name": "limit", "in": "query", "required": False, "schema": {"type": "integer", "minimum": 1, "maximum": 200}}
                 )
+            if "Query<CascadeQuery>" in code:
+                op["parameters"].append({"name": "cascade", "in": "query", "required": False, "schema": {"type": "boolean"}})
+            if meth in ("put", "patch"):
+                rb = request_body(code)
+                if rb:
+                    op["requestBody"] = rb
             if meth == "post":
                 if "idem_begin(" in code or "enqueue(" in code:
                     op["parameters"].append(
@@ -425,7 +493,7 @@ def build() -> dict:
                     if rb:
                         op["requestBody"] = rb
             ops[meth] = op
-        paths["/v1" + p] = ops
+        paths.setdefault("/v1" + p, {}).update(ops)
     schemas = {
         "Problem": {
             "type": "object",

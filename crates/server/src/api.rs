@@ -2,6 +2,10 @@
 use crate::auth::{Perm, Principal, Role, require};
 use crate::db::{new_id, now_ms};
 use crate::problem::{ApiResult, Problem};
+use crate::retention::{
+    delete_bundle, delete_project, delete_schema, get_retention, run_maintenance, set_legal_hold,
+    set_retention,
+};
 use crate::state::{AppState, St};
 use axum::body::{Bytes, HttpBody};
 use axum::extract::{Path, Query, Request, State};
@@ -9,7 +13,7 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
 use contractlens_core::dsl::parse_mapping;
@@ -108,6 +112,16 @@ pub fn router(st: St) -> Router {
         .route("/bundles/{id}/download", get(bundle_download))
         .route("/bundles/{id}/verify", post(bundle_verify))
         .route("/webhooks/{provider}", post(webhook))
+        // Retention, legal hold and deletion (CL-FR-37); handlers in retention.rs.
+        .route("/projects/{id}", delete(delete_project))
+        .route(
+            "/projects/{id}/retention",
+            get(get_retention).put(set_retention),
+        )
+        .route("/projects/{id}/legal-hold", post(set_legal_hold))
+        .route("/schemas/{id}", delete(delete_schema))
+        .route("/bundles/{id}", delete(delete_bundle))
+        .route("/maintenance/run", post(run_maintenance))
         .route("/openapi.json", get(openapi));
     Router::new()
         .route("/health", get(|| async { Json(json!({"status": "ok"})) }))
@@ -696,7 +710,7 @@ async fn new_schema_revision(
     let id = new_id("srev");
     let doc = json!({
         "id": id, "projectId": schema["projectId"], "schemaId": schema["id"], "revision": rev, "createdAt": now_ms(), "createdBy": p.id,
-        "format": ir.format, "digest": ir.digest(), "sourceDigest": ir.source_digest, "textRef": st.cas_put(b.text.as_bytes())?,
+        "format": ir.format, "digest": ir.digest(), "sourceDigest": ir.source_digest, "textRef": st.cas_put(b.text.as_bytes()).await?,
         "ir": ir, "diagnostics": ir.diagnostics, "unsupported": ir.unsupported,
     });
     save(st, "schema_revision", &doc).await?;
@@ -1413,9 +1427,15 @@ async fn create_job(
     }
     let doc = json!({"id": id, "projectId": pid, "kind": kind, "state": "queued", "input": input, "createdBy": p.id, "createdAt": now_ms(),
                      "attempts": 0, "cancelRequested": false, "result": null, "error": null});
-    save(st, "job", &doc).await?;
+    // The job and its `queued` event (with its outbox entry) are stored atomically.
     st.db
-        .append_event(id, json!({"type": "queued", "at": now_ms()}))
+        .put_with_events(
+            "job",
+            id,
+            pid,
+            &doc,
+            vec![json!({"type": "queued", "at": now_ms()})],
+        )
         .await
         .map_err(Problem::internal)?;
     Ok(doc)
@@ -1773,40 +1793,40 @@ async fn cancel_job(
 ) -> ApiResult<Json<Value>> {
     let p = who(&st, &h)?;
     let (_, proj) = scoped(&st, &p, "job", &id, Perm::Operate).await?;
-    // Atomic against the worker: a job that finished meanwhile stays finished.
+    // Atomic against the worker: a job that finished meanwhile stays finished. The state
+    // change and its events are stored in one transaction.
+    let by = p.id.clone();
     let updated = st
         .db
-        .update("job", &id, |j| match j["state"].as_str().unwrap_or("") {
-            "queued" => {
-                j["state"] = json!("cancelled");
-                j["finishedAt"] = now_ms().into();
-                true
-            }
-            "running" if j["cancelRequested"] != json!(true) => {
-                j["cancelRequested"] = json!(true);
-                true
-            }
-            _ => false, // idempotent on terminal and already cancelled jobs
-        })
+        .update_with_events(
+            "job",
+            &id,
+            |j| match j["state"].as_str().unwrap_or("") {
+                "queued" => {
+                    j["state"] = json!("cancelled");
+                    j["finishedAt"] = now_ms().into();
+                    true
+                }
+                "running" if j["cancelRequested"] != json!(true) => {
+                    j["cancelRequested"] = json!(true);
+                    true
+                }
+                _ => false, // idempotent on terminal and already cancelled jobs
+            },
+            |j| {
+                let mut evs = vec![json!({"type": "cancel_requested", "at": now_ms(), "by": by})];
+                if j["state"] == "cancelled" {
+                    evs.push(json!({"type": "cancelled", "at": now_ms()}));
+                }
+                evs
+            },
+        )
         .await
         .map_err(Problem::internal)?;
     let j = match updated {
-        Some(j) => {
+        Some((j, _)) => {
             if let Some(flag) = st.cancels.lock().await.get(&id) {
                 flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            }
-            st.db
-                .append_event(
-                    &id,
-                    json!({"type": "cancel_requested", "at": now_ms(), "by": p.id}),
-                )
-                .await
-                .map_err(Problem::internal)?;
-            if j["state"] == "cancelled" {
-                st.db
-                    .append_event(&id, json!({"type": "cancelled", "at": now_ms()}))
-                    .await
-                    .map_err(Problem::internal)?;
             }
             st.audit(
                 j["projectId"].as_str().unwrap_or(""),
@@ -1862,7 +1882,7 @@ async fn download_artifact(
     let a = j["result"]["artifacts"]
         .get(n)
         .ok_or_else(Problem::not_found)?;
-    let bytes = st.cas_get(a["sha256"].as_str().unwrap_or(""))?;
+    let bytes = st.cas_get(a["sha256"].as_str().unwrap_or("")).await?;
     let name = a["path"]
         .as_str()
         .unwrap_or("artifact")
@@ -2253,7 +2273,7 @@ async fn create_bundle(
     let verified =
         contractlens_compile::bundle::verify(&zip, &[], false).map_err(Problem::internal)?;
     let bid = new_id("bdl");
-    let digest = st.cas_put(&zip)?;
+    let digest = st.cas_put(&zip).await?;
     let doc = json!({"id": bid, "projectId": pid, "mappingVersionId": id, "verificationJobId": job["id"], "sha256": digest, "size": zip.len(),
                      "signed": st.signing_key.is_some(), "manifest": verified.manifest, "createdAt": now_ms(), "createdBy": p.id});
     save(&st, "bundle", &doc).await?;
@@ -2293,7 +2313,7 @@ async fn bundle_download(
 ) -> ApiResult<Response> {
     let p = who(&st, &h)?;
     let (b, _) = scoped(&st, &p, "bundle", &id, Perm::Read).await?;
-    let bytes = st.cas_get(b["sha256"].as_str().unwrap_or(""))?;
+    let bytes = st.cas_get(b["sha256"].as_str().unwrap_or("")).await?;
     st.audit(
         b["projectId"].as_str().unwrap_or(""),
         &p,
@@ -2337,7 +2357,7 @@ async fn bundle_verify(
     } else {
         body(&raw)?
     };
-    let zip = st.cas_get(b["sha256"].as_str().unwrap_or(""))?;
+    let zip = st.cas_get(b["sha256"].as_str().unwrap_or("")).await?;
     let mut keys = vec![];
     for k in &req.trusted_keys {
         keys.push(
