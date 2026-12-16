@@ -47,9 +47,46 @@ networkPolicy:
         podSelector: {matchLabels: {k8s-app: kube-dns}}
 
 storage:
-  # Shared content-addressed store for API and workers (ReadWriteMany).
+  # Shared data volume of API and workers (ReadWriteMany): the filesystem CAS (cas.kind fs)
+  # and temporary files.
   size: 20Gi
   storageClassName: ""
+
+cas:
+  # Content-addressed store: fs (the shared volume above) or s3 (a private S3-compatible bucket).
+  kind: fs
+  s3:
+    bucket: ""
+    endpoint: ""          # e.g. https://s3.storage.svc:9000 (empty: AWS S3 in `region`)
+    region: us-east-1
+    prefix: contractlens/cas
+    allowHttp: false      # plain HTTP only for a private in-cluster endpoint
+    # Existing Secret with key credentials.json: {"accessKeyId": .., "secretAccessKey": ..}.
+    # Mounted as a file; credentials are never passed through the environment.
+    credentialsSecret: ""
+    # NetworkPolicy peers of the S3 endpoint (ipBlock or selectors) and its port: API and
+    # workers get egress to exactly these. Required for kind s3.
+    egressTo: []
+    port: 443
+
+migrations:
+  # Run `contractlens-server migrate` as a pre-install/pre-upgrade hook Job, so schema
+  # changes are applied once, before new pods start (they also refuse a newer schema).
+  job: true
+
+backup:
+  # Scheduled backups (CronJob): metadata dump + data volume archive + manifest + SHA256SUMS
+  # into a dedicated volume; the newest `keep` are kept (older ones expire by rotation).
+  # Copy them off the cluster as well. docs/operations/backup.md.
+  enabled: false
+  schedule: "*/15 * * * *"
+  keep: 96
+  image: postgres:17-alpine
+  size: 50Gi
+  storageClassName: ""
+  # Dump the metadata database before every `helm upgrade` (pre-upgrade hook).
+  preUpgrade: true
+  resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
 
 ingress:
   enabled: false

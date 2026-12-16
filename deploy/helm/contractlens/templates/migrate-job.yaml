@@ -1,0 +1,53 @@
+{{- if .Values.migrations.job }}
+# Schema migrations (CL-FR-38): `contractlens-server migrate` once per install/upgrade,
+# before new API and worker pods start. Migrations take an advisory lock, so a server that
+# starts concurrently waits instead of racing; a database newer than the image is refused.
+# The NetworkPolicy is a hook too, so it exists before the Job's pod on a first install.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-migrate
+  labels: {{- include "cl.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-20"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: migrate}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    {{- include "cl.egress.postgres" . | nindent 4 }}
+    {{- include "cl.egress.dns" . | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate-{{ .Release.Revision }}
+  labels: {{- include "cl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels: {{- include "cl.labels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 10001}
+      containers:
+        - name: migrate
+          image: {{ .Values.image.server }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate"]
+          env:
+            - name: CONTRACTLENS_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ .Values.existingSecret }}, key: database-url}}
+          {{- include "cl.security" . | nindent 10 }}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+{{- end }}

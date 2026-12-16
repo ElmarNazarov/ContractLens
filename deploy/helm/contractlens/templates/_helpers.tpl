@@ -26,6 +26,41 @@ securityContext:
 - name: CONTRACTLENS_AI_WORKER_URL
   value: http://{{ .Release.Name }}-ai-worker:8090
 {{- end }}
+{{- if eq .Values.cas.kind "s3" }}
+- name: CONTRACTLENS_CAS_KIND
+  value: s3
+- name: CONTRACTLENS_CAS_BUCKET
+  value: {{ required "cas.s3.bucket is required for cas.kind s3" .Values.cas.s3.bucket | quote }}
+- name: CONTRACTLENS_CAS_ENDPOINT
+  value: {{ .Values.cas.s3.endpoint | quote }}
+- name: CONTRACTLENS_CAS_REGION
+  value: {{ .Values.cas.s3.region | quote }}
+- name: CONTRACTLENS_CAS_PREFIX
+  value: {{ .Values.cas.s3.prefix | quote }}
+- name: CONTRACTLENS_CAS_ALLOW_HTTP
+  value: {{ .Values.cas.s3.allowHttp | quote }}
+- name: CONTRACTLENS_CAS_CREDENTIALS_FILE
+  value: /secrets/s3/credentials.json
+{{- end }}
+{{- end }}
+{{- define "cl.s3.mount" -}}
+{{- if eq .Values.cas.kind "s3" }}
+- {name: s3-credentials, mountPath: /secrets/s3, readOnly: true}
+{{- end }}
+{{- end }}
+{{- define "cl.s3.volume" -}}
+{{- if eq .Values.cas.kind "s3" }}
+- {name: s3-credentials, secret: {secretName: {{ required "cas.s3.credentialsSecret is required for cas.kind s3" .Values.cas.s3.credentialsSecret }}, items: [{key: credentials.json, path: credentials.json}]}}
+{{- end }}
+{{- end }}
+{{- define "cl.egress.s3" -}}
+{{- if eq .Values.cas.kind "s3" }}
+{{- if not .Values.cas.s3.egressTo }}
+{{- fail "cas.s3.egressTo must select the S3 endpoint (an empty list would not restrict the destination)" }}
+{{- end }}
+- to: {{- toYaml .Values.cas.s3.egressTo | nindent 4 }}
+  ports: [{port: {{ .Values.cas.s3.port }}, protocol: TCP}]
+{{- end }}
 {{- end }}
 {{- define "cl.egress.postgres" -}}
 - to: {{- toYaml .Values.networkPolicy.postgres.to | nindent 4 }}

@@ -14,5 +14,8 @@ dist/
 sdk/typescript/dist/
 deploy/compose/.env
 deploy/compose/.pg_password
+deploy/compose/.s3_config
+deploy/compose/.s3_credentials
+restore-drill-report.json
 backups/
 bench/results/*.tmp
