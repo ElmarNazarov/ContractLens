@@ -150,6 +150,28 @@
         },
         "additionalProperties": false
       },
+      "BundleVerification": {
+        "type": "object",
+        "required": [
+          "valid"
+        ],
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "jobId": {
+            "type": "string",
+            "description": "The bundle_replay job (replay requests only)"
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "The replay job is still running; poll the job"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
       "BundleVerifyReq": {
         "type": "object",
         "properties": {
@@ -374,7 +396,8 @@
             "enum": [
               "verification",
               "compile",
-              "drift"
+              "drift",
+              "bundle_replay"
             ]
           },
           "state": {
@@ -426,6 +449,10 @@
           },
           "staleReason": {
             "type": "string"
+          },
+          "releases": {
+            "type": "integer",
+            "description": "Times a draining worker handed the job back to the queue"
           }
         }
       },
@@ -466,7 +493,8 @@
             "enum": [
               "verification",
               "compile",
-              "drift"
+              "drift",
+              "bundle_replay"
             ]
           },
           "state": {
@@ -839,6 +867,42 @@
         ],
         "additionalProperties": false
       },
+      "NewServicePrincipal": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "A label for people (1..100 characters), e.g. the CI pipeline it serves."
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Service (default), Developer or Operator; roles that approve or manage cannot be given to a service principal."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ttlSeconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Token lifetime in seconds (default 30 days, at most 90 days)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
       "NewWebhookBinding": {
         "type": "object",
         "properties": {
@@ -1008,6 +1072,112 @@
           }
         }
       },
+      "ProjectQuota": {
+        "type": "object",
+        "required": [
+          "projectId",
+          "limits",
+          "usage"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "limits": {
+            "type": "object",
+            "required": [
+              "maxQueuedJobs",
+              "maxRunningJobs",
+              "maxStorageBytes",
+              "maxModelCallsPerDay"
+            ],
+            "properties": {
+              "maxQueuedJobs": {
+                "type": "integer"
+              },
+              "maxRunningJobs": {
+                "type": "integer"
+              },
+              "maxStorageBytes": {
+                "type": "integer",
+                "description": "0 means unlimited"
+              },
+              "maxModelCallsPerDay": {
+                "type": "integer"
+              }
+            }
+          },
+          "usage": {
+            "type": "object",
+            "required": [
+              "storageBytes",
+              "modelCallsToday"
+            ],
+            "properties": {
+              "storageBytes": {
+                "type": "integer"
+              },
+              "modelCallsToday": {
+                "type": "integer"
+              }
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "description": "Per-project values an instance operator set"
+          }
+        }
+      },
+      "QuotaReq": {
+        "type": "object",
+        "properties": {
+          "maxQueuedJobs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxRunningJobs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxStorageBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxModelCallsPerDay": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "RevokeReq": {
         "type": "object",
         "properties": {
@@ -1018,6 +1188,24 @@
         "required": [
           "reason"
         ],
+        "additionalProperties": false
+      },
+      "RotateServicePrincipal": {
+        "type": "object",
+        "properties": {
+          "ttlSeconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Lifetime of the new token in seconds (default 30 days, at most 90 days)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "additionalProperties": false
       },
       "Schema": {
@@ -1146,6 +1334,95 @@
           },
           "revision": {
             "$ref": "#/components/schemas/SchemaRevision"
+          }
+        }
+      },
+      "ServicePrincipal": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "name",
+          "principal",
+          "role",
+          "expiresAt",
+          "createdBy"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "principal": {
+            "type": "string",
+            "description": "svc:<id>, the member name in the project"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "Developer",
+              "Operator",
+              "Service"
+            ]
+          },
+          "expiresAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          },
+          "rotatedAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          },
+          "revokedAt": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "Unix time in milliseconds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revokedBy": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "description": "Returned once, on create and rotate; only its hash is stored"
+          }
+        }
+      },
+      "ServicePrincipalPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServicePrincipal"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -1623,6 +1900,272 @@
             "description": "OK",
             "content": {
               "application/x-ndjson": {}
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/quota": {
+      "get": {
+        "operationId": "get_quota",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectQuota"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_quota",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectQuota"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotaReq"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/service-principals": {
+      "post": {
+        "operationId": "create_service_principal",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrincipal"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewServicePrincipal"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "list_service_principals",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrincipalPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/service-principals/{id}/rotate": {
+      "post": {
+        "operationId": "rotate_service_principal",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrincipal"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateServicePrincipal"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/service-principals/{id}/revoke": {
+      "post": {
+        "operationId": "revoke_service_principal",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrincipal"
+                }
+              }
             }
           },
           "default": {
@@ -3754,7 +4297,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Validation"
+                  "$ref": "#/components/schemas/BundleVerification"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleVerification"
                 }
               }
             }
@@ -3827,7 +4380,6 @@
           }
         }
       }
-    },
-    "/v1/health": {}
+    }
   }
 }

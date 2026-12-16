@@ -1,5 +1,9 @@
 """Regenerate schemas/openapi.json from the axum router in crates/server/src/api.rs.
 
+Handlers live in api.rs, auth.rs (service principals) and quota.rs (project quotas). The
+unversioned operational endpoints (/health, /ready, /metrics) are outside /v1 and are documented
+in docs/operations/ instead.
+
 Request bodies are derived from the serde request structs the handlers parse (field names,
 types, required fields and `deny_unknown_fields`); success status codes and media types from
 the handler bodies; response schemas from the component table below, which mirrors the JSON
@@ -16,8 +20,12 @@ import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
 API = root / "crates/server/src/api.rs"
+AUTH = root / "crates/server/src/auth.rs"
+QUOTA = root / "crates/server/src/quota.rs"
 SOURCES = [
     API,
+    AUTH,
+    QUOTA,
     root / "crates/verify/src/smt.rs",
     root / "crates/cli/src/engine.rs",
 ]
@@ -185,7 +193,7 @@ RESPONSES = {
     "Job": obj(
         ["id", "projectId", "kind", "state"],
         {
-            "kind": {"type": "string", "enum": ["verification", "compile", "drift"]},
+            "kind": {"type": "string", "enum": ["verification", "compile", "drift", "bundle_replay"]},
             "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
             "input": {"type": "object"},
             "result": {"type": ["object", "null"]},
@@ -195,12 +203,13 @@ RESPONSES = {
             "createdAt": TS,
             "staleAt": {**NULLABLE_TS, "description": "Set when a drift check invalidated this result; gates refuse stale jobs"},
             "staleReason": {"type": "string"},
+            "releases": {"type": "integer", "description": "Times a draining worker handed the job back to the queue"},
         },
     ),
     "JobSummary": obj(
         ["id", "kind", "state"],
         {
-            "kind": {"type": "string", "enum": ["verification", "compile", "drift"]},
+            "kind": {"type": "string", "enum": ["verification", "compile", "drift", "bundle_replay"]},
             "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
             "verdict": {"type": ["string", "null"]},
             "createdAt": TS,
@@ -242,6 +251,51 @@ RESPONSES = {
     ),
     "AuditEvent": obj(["id", "projectId", "principal", "action", "target"], {"at": TS, "details": {"type": "object"}}),
     "Validation": {"type": "object", "required": ["valid"], "properties": {"valid": {"type": "boolean"}}},
+    "BundleVerification": {
+        "type": "object",
+        "required": ["valid"],
+        "properties": {
+            "valid": {"type": "boolean"},
+            "jobId": {"type": "string", "description": "The bundle_replay job (replay requests only)"},
+            "pending": {"type": "boolean", "description": "The replay job is still running; poll the job"},
+            "message": {"type": "string"},
+        },
+    },
+    "ProjectQuota": obj(
+        ["projectId", "limits", "usage"],
+        {
+            "limits": obj(
+                ["maxQueuedJobs", "maxRunningJobs", "maxStorageBytes", "maxModelCallsPerDay"],
+                {
+                    "maxQueuedJobs": {"type": "integer"},
+                    "maxRunningJobs": {"type": "integer"},
+                    "maxStorageBytes": {"type": "integer", "description": "0 means unlimited"},
+                    "maxModelCallsPerDay": {"type": "integer"},
+                },
+            ),
+            "overrides": {"type": "object", "description": "Per-project values an instance operator set"},
+            "usage": obj(
+                ["storageBytes", "modelCallsToday"],
+                {
+                    "storageBytes": {"type": "integer"},
+                    "modelCallsToday": {"type": "integer"},
+                },
+            ),
+        },
+    ),
+    "ServicePrincipal": obj(
+        ["id", "projectId", "name", "principal", "role", "expiresAt", "createdBy"],
+        {
+            "principal": {"type": "string", "description": "svc:<id>, the member name in the project"},
+            "role": {"type": "string", "enum": ["Developer", "Operator", "Service"]},
+            "createdAt": TS,
+            "expiresAt": TS,
+            "rotatedAt": TS,
+            "revokedAt": NULLABLE_TS,
+            "revokedBy": {"type": "string"},
+            "token": {"type": "string", "description": "Returned once, on create and rotate; only its hash is stored"},
+        },
+    ),
     "Object": {"type": "object"},
 }
 for item in [
@@ -256,6 +310,7 @@ for item in [
     "Composition",
     "AuditEvent",
     "WebhookBinding",
+    "ServicePrincipal",
 ]:
     RESPONSES[item + "Page"] = {
         "type": "object",
@@ -316,10 +371,16 @@ RESPONSE_OF = {
     "get_bundle": "Bundle",
     "bundle_manifest": "Object",
     "bundle_download": None,
-    "bundle_verify": "Validation",
+    "bundle_verify": "BundleVerification",
     "create_webhook_binding": "WebhookBinding",
     "list_webhook_bindings": "WebhookBindingPage",
     "webhook": "Object",
+    "get_quota": "ProjectQuota",
+    "put_quota": "ProjectQuota",
+    "create_service_principal": "ServicePrincipal",
+    "list_service_principals": "ServicePrincipalPage",
+    "rotate_service_principal": "ServicePrincipal",
+    "revoke_service_principal": "ServicePrincipal",
 }
 STATUS_TEXT = {"200": "OK", "201": "Created", "202": "Accepted"}
 
@@ -327,7 +388,7 @@ STATUS_TEXT = {"200": "OK", "201": "Created", "202": "Accepted"}
 def handlers(src: str) -> dict:
     """Handler source by name (from `async fn name(` to the next top-level item)."""
     out = {}
-    for m in re.finditer(r"^async fn (\w+)\((.*?)^\}", src, re.S | re.M):
+    for m in re.finditer(r"^(?:pub(?:\(crate\))? )?async fn (\w+)\((.*?)^\}", src, re.S | re.M):
         out[m.group(1)] = m.group(0)
     return out
 
@@ -377,14 +438,18 @@ def problem_codes() -> list:
 
 def build() -> dict:
     src = API.read_text(encoding="utf-8")
-    hs = handlers(src)
+    hs = {}
+    for path in (API, AUTH, QUOTA):
+        hs.update(handlers(path.read_text(encoding="utf-8")))
+    # Only the /v1 router; the operational endpoints outside it are not part of the API.
+    v1 = src[src.index("let v1 = Router::new()") : src.index('.route("/openapi.json"')]
     paths = {}
-    for m in re.finditer(r'\.route\(\s*"([^"]+)",\s*([^)]+\)(?:\s*\.\w+\([^)]+\))*),?\s*\)', src):
+    for m in re.finditer(r'\.route\(\s*"([^"]+)",\s*([^)]+\)(?:\s*\.\w+\([^)]+\))*),?\s*\)', v1):
         p, h = m.group(1), m.group(2)
         if p == "/openapi.json":
             continue
         ops = {}
-        for meth, fn in re.findall(r"(get|post)\((\w+)\)", h):
+        for meth, fn in re.findall(r"(get|post|put)\((\w+)\)", h):
             code = hs[fn]
             params = [{"name": n, "in": "path", "required": True, "schema": {"type": "string"}} for n in re.findall(r"\{(\w+)\}", p)]
             op = {
@@ -402,11 +467,15 @@ def build() -> dict:
                 op["parameters"].append({"name": "Last-Event-ID", "in": "header", "required": False, "schema": {"type": "string"}})
                 op["parameters"].append({"name": "after", "in": "query", "required": False, "schema": {"type": "integer", "minimum": 0}})
                 op["responses"]["200"]["description"] = "Server-sent events; resume with Last-Event-ID"
-            if "Query(q): Query<Page>" in code:
+            if "Query(q): Query<Page>" in code or "Query<crate::api::Page>" in code:
                 op["parameters"].append({"name": "cursor", "in": "query", "required": False, "schema": {"type": "string"}})
                 op["parameters"].append(
                     {"name": "limit", "in": "query", "required": False, "schema": {"type": "integer", "minimum": 1, "maximum": 200}}
                 )
+            if meth == "put":
+                rb = request_body(code)
+                if rb:
+                    op["requestBody"] = rb
             if meth == "post":
                 if "idem_begin(" in code or "enqueue(" in code:
                     op["parameters"].append(
@@ -425,6 +494,8 @@ def build() -> dict:
                     if rb:
                         op["requestBody"] = rb
             ops[meth] = op
+        if not ops:
+            raise SystemExit(f"gen-openapi: no operations parsed for route {p}")
         paths["/v1" + p] = ops
     schemas = {
         "Problem": {
