@@ -4,7 +4,7 @@
 // the server's diagnostics. It edits text only; nothing typed here is executed. Tab leaves
 // the editor (no tab capture), so keyboard users can always move on.
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
-import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from "@codemirror/language";
@@ -48,6 +48,9 @@ const theme = EditorView.theme({
   ".cm-content": { caretColor: "var(--ink)" },
 });
 
+/** Marks a document replaced from the `value` prop, which is not a user edit. */
+const external = Annotation.define<boolean>();
+
 const attributes = (label: string, describedBy?: string) =>
   EditorView.contentAttributes.of({ "aria-label": label, ...(describedBy ? { "aria-describedby": describedBy } : {}) });
 
@@ -79,7 +82,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
           theme,
           attrs.current.of(attributes(label, describedBy)),
           EditorView.updateListener.of((u) => {
-            if (u.docChanged) onChangeRef.current(u.state.doc.toString());
+            if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) onChangeRef.current(u.state.doc.toString());
           }),
         ],
       }),
@@ -98,7 +101,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
 
   useEffect(() => {
     const v = view.current;
-    if (v && v.state.doc.toString() !== value) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } });
+    if (v && v.state.doc.toString() !== value) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, annotations: external.of(true) });
   }, [value]);
 
   useEffect(() => {
