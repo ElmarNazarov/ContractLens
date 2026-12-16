@@ -3,14 +3,62 @@
 //! Supported: object/properties/required/additionalProperties:false, string (min/maxLength,
 //! pattern, format date-time/date), integer (bounds, int32/int64), number with an exact decimal
 //! scale (`multipleOf: 0.01` or `x-scale`), boolean, enum/const of strings, arrays
-//! (items/minItems/maxItems/uniqueItems), nullability (`type: [T, "null"]`, OAS 3.0 `nullable`),
-//! local `$ref` to `$defs`/`definitions`/`components/schemas`, single-branch `allOf`.
-//! Everything else is retained as an opaque type or constraint with its JSON pointer.
+//! (items/minItems/maxItems/uniqueItems), nullability (`type: [T, "null"]`; OAS 3.0 `nullable`
+//! only in OpenAPI 3.0 documents, on a schema that declares `type` and is not a `$ref`),
+//! local `$ref` to `$defs`/`definitions`/`components/schemas`, single-branch `allOf`,
+//! `deprecated`. Everything else is retained as an opaque type or constraint with its JSON
+//! pointer. Fields and diagnostics carry the source line of their pointer.
+//!
+//! OpenAPI payloads: request bodies and responses (also through local `components/requestBodies`,
+//! `components/responses` and `components/pathItems` references) whose media type is
+//! `application/json` or any `+json` type, parameters ignored. Other media types and unresolved
+//! references are retained as unsupported. `readOnly`/`writeOnly` properties are present in only
+//! one direction: they are modeled as optional and retained as unsupported.
+//!
+//! Entity names are distinct: a definition, generated payload name or root title that would
+//! reuse a taken name gets a deterministic `name_2`, `name_3`, ... and a `SCHEMA_NAME_COLLISION`
+//! warning; references resolve to the definition they point at.
 use crate::ImportOptions;
 use contractlens_core::decimal::{parse_decimal, pow10};
-use contractlens_core::diag::Diagnostic;
+use contractlens_core::diag::{Diagnostic, Span};
 use contractlens_core::schema::{Annotations, Field, OpaqueConstraint, SchemaIr, SourceLoc, Ty};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The document kind, which decides the meaning of OAS 3.0 `nullable`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dialect {
+    Oas30,
+    Oas31,
+    JsonSchema,
+}
+
+impl Dialect {
+    fn of(doc: &Value) -> Dialect {
+        match doc.get("openapi").and_then(|v| v.as_str()) {
+            Some(v) if v.starts_with("3.0") => Dialect::Oas30,
+            Some(v) if v.starts_with("3.1") => Dialect::Oas31,
+            _ => Dialect::JsonSchema,
+        }
+    }
+}
+
+/// HTTP methods of an OpenAPI path item.
+const METHODS: &[&str] = &[
+    "get", "put", "post", "delete", "options", "head", "patch", "trace",
+];
+
+/// Media types whose payload is JSON: `application/json` and any `+json` type, parameters
+/// (`; charset=utf-8`) ignored.
+fn is_json_media_type(mt: &str) -> bool {
+    let base = mt
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    base == "application/json" || (base.contains('/') && base.ends_with("+json"))
+}
 
 const ANNOTATION_KEYWORDS: &[&str] = &[
     "title",
@@ -33,12 +81,19 @@ const ANNOTATION_KEYWORDS: &[&str] = &[
 struct Ctx<'a> {
     schema: SchemaIr,
     opts: &'a ImportOptions,
-    nodes: usize,
+    /// Dialect of the main document.
+    dialect: Dialect,
+    /// Source spans of the main document by JSON pointer.
+    spans: contractlens_core::srcmap::Parsed,
     /// URIs of the approved remote documents being converted (innermost last): a local `#...`
     /// reference inside one resolves against that document, not the main one.
     remote_stack: Vec<String>,
+    /// Approved remote documents that were parsed: dialect and source spans.
+    remote_docs: BTreeMap<String, (Dialect, contractlens_core::srcmap::Parsed)>,
     /// Entities created from approved remote documents, named `uri#fragment`.
-    remote_entities: std::collections::BTreeSet<String>,
+    remote_entities: BTreeSet<String>,
+    /// Entity names of the main document's definitions by reference (`#/$defs/Name`, ...).
+    names: BTreeMap<String, String>,
 }
 
 fn esc(k: &str) -> String {
@@ -55,17 +110,139 @@ impl Ctx<'_> {
         });
     }
 
-    /// Register a definition of the main document; it never replaces an approved remote entity.
+    /// Register a definition of the main document; it never replaces an approved remote entity
+    /// (names are made distinct beforehand, see [`Ctx::fresh`]).
     fn define(&mut self, name: String, t: Ty, ptr: &str) {
-        if self.remote_entities.contains(&name) {
+        if self.remote_entities.contains(&name) || self.schema.entities.contains_key(&name) {
+            let other = if self.remote_entities.contains(&name) {
+                "an approved remote reference"
+            } else {
+                "another entity"
+            };
             self.schema.diagnostics.push(Diagnostic::error(
                 "REF_NAME_COLLISION",
                 ptr,
-                format!("definition '{name}' collides with an approved remote reference"),
+                format!("definition '{name}' collides with {other}"),
             ));
             return;
         }
         self.schema.entities.insert(name, t);
+    }
+
+    /// A name for a new entity that no definition or entity uses: `base` when free, else
+    /// `base_2`, ... with a `SCHEMA_NAME_COLLISION` warning.
+    fn fresh(&mut self, base: &str, ptr: &str) -> String {
+        let n = crate::fresh_name(base, &|x: &str| {
+            self.schema.entities.contains_key(x) || self.names.values().any(|v| v == x)
+        });
+        if n != base {
+            self.schema.diagnostics.push(Diagnostic::warning(
+                "SCHEMA_NAME_COLLISION",
+                ptr,
+                format!("entity name '{base}' is already taken; '{ptr}' is entity '{n}'"),
+            ));
+        }
+        n
+    }
+
+    /// Source span of a pointer: `uri#/pointer` for approved remote documents, otherwise a
+    /// pointer into the main document.
+    fn span(&self, ptr: &str) -> Option<Span> {
+        match ptr.split_once('#') {
+            Some((uri, frag)) => self.remote_docs.get(uri).and_then(|d| d.1.span_of(frag)),
+            None => self.spans.span_of(ptr),
+        }
+    }
+
+    /// Dialect of the document being converted.
+    fn dialect(&self) -> Dialect {
+        match self.remote_stack.last() {
+            Some(uri) => self
+                .remote_docs
+                .get(uri)
+                .map_or(Dialect::JsonSchema, |d| d.0),
+            None => self.dialect,
+        }
+    }
+
+    /// OAS 3.0 `nullable`: honoured only in an OpenAPI 3.0 document, on a schema that declares
+    /// `type` itself and is not a `$ref` (OAS 3.0.3). Anywhere else it is not a keyword (null is
+    /// rejected), so the type is not widened and a `nullable: true` is retained as unsupported.
+    fn nullable_keyword(&mut self, obj: &serde_json::Map<String, Value>, ptr: &str) -> bool {
+        let Some(v) = obj.get("nullable") else {
+            return false;
+        };
+        let dialect = self.dialect();
+        if dialect != Dialect::Oas30 {
+            self.schema.diagnostics.push(Diagnostic::warning(
+                "SCHEMA_NULLABLE_DIALECT",
+                ptr,
+                "`nullable` is an OpenAPI 3.0 keyword; OpenAPI 3.1 and JSON Schema do not widen the type (use type: [T, \"null\"])",
+            ));
+        }
+        if dialect == Dialect::Oas30
+            && !obj.contains_key("$ref")
+            && obj.contains_key("type")
+            && v.is_boolean()
+        {
+            return v == &Value::Bool(true);
+        }
+        if v != &Value::Bool(false) {
+            let reason = if dialect != Dialect::Oas30 {
+                "`nullable` is not a keyword of this dialect; null stays rejected"
+            } else if obj.contains_key("$ref") {
+                "`nullable` next to `$ref` is ignored in OpenAPI 3.0"
+            } else {
+                "`nullable` without `type` in the same schema does not widen it (OpenAPI 3.0.3)"
+            };
+            self.unsupported(ptr, "nullable", v, reason);
+        }
+        false
+    }
+
+    /// A `maxLength`/`maxItems` facet: a value beyond `u32` is unbounded and retained.
+    fn max_facet(
+        &mut self,
+        obj: &serde_json::Map<String, Value>,
+        k: &str,
+        ptr: &str,
+    ) -> Option<u32> {
+        let x = obj.get(k)?;
+        match x.as_u64().map(u32::try_from) {
+            Some(Ok(n)) => Some(n),
+            _ => {
+                self.unsupported(
+                    ptr,
+                    k,
+                    x,
+                    "facet beyond the modeled 32-bit range: left unbounded",
+                );
+                None
+            }
+        }
+    }
+
+    /// A `minLength`/`minItems` facet: a value beyond `u32` is clamped to `u32::MAX` and retained.
+    fn min_facet(&mut self, obj: &serde_json::Map<String, Value>, k: &str, ptr: &str) -> u32 {
+        let Some(x) = obj.get(k) else {
+            return 0;
+        };
+        match x.as_u64().map(u32::try_from) {
+            Some(Ok(n)) => n,
+            Some(Err(_)) => {
+                self.unsupported(
+                    ptr,
+                    k,
+                    x,
+                    "facet beyond the modeled 32-bit range: clamped to 4294967295",
+                );
+                u32::MAX
+            }
+            None => {
+                self.unsupported(ptr, k, x, "facet is not a non-negative integer");
+                0
+            }
+        }
     }
 
     /// Record every constraint keyword next to a combinator that is resolved on its own
@@ -96,18 +273,24 @@ impl Ctx<'_> {
         }
     }
 
-    fn ref_type(&mut self, r: &str, ptr: &str) -> Ty {
+    /// The type of a `$ref`. `depth` is the nesting depth of the referring schema: it carries
+    /// over into approved remote documents, so a chain of remote references is bounded by the
+    /// depth limit like nesting is.
+    fn ref_type(&mut self, r: &str, ptr: &str, depth: usize) -> Ty {
         if r.starts_with('#')
             && let Some(base) = self.remote_stack.last().cloned()
         {
-            return self.ref_type(&format!("{base}{r}"), ptr);
+            return self.ref_type(&format!("{base}{r}"), ptr, depth);
         }
         for pre in ["#/$defs/", "#/definitions/", "#/components/schemas/"] {
             if let Some(name) = r.strip_prefix(pre)
                 && !name.contains('/')
             {
+                // A reference to a definition that does not exist keeps its pointer as name, so
+                // it can never resolve to a different definition of the same short name; the
+                // reference check reports it as unresolved.
                 return Ty::Ref {
-                    name: name.replace("~1", "/").replace("~0", "~"),
+                    name: self.names.get(r).cloned().unwrap_or_else(|| r.to_string()),
                 };
             }
         }
@@ -137,25 +320,31 @@ impl Ctx<'_> {
                         reason: format!("approved $ref {uri} digest mismatch"),
                     };
                 }
-                let doc = match contractlens_core::srcmap::parse(text, &self.opts.limits) {
-                    Ok(p) => p.value,
-                    Err(d) => {
-                        self.schema.diagnostics.push(Diagnostic::error(
-                            "REF_PARSE",
-                            ptr,
-                            d.message,
-                        ));
-                        return Ty::Opaque {
-                            reason: format!("approved $ref {uri} failed to parse"),
-                        };
+                if !self.remote_docs.contains_key(uri) {
+                    match contractlens_core::srcmap::parse(text, &self.opts.limits) {
+                        Ok(p) => {
+                            self.remote_docs
+                                .insert(uri.to_string(), (Dialect::of(&p.value), p));
+                        }
+                        Err(d) => {
+                            self.schema.diagnostics.push(Diagnostic::error(
+                                "REF_PARSE",
+                                ptr,
+                                d.message,
+                            ));
+                            return Ty::Opaque {
+                                reason: format!("approved $ref {uri} failed to parse"),
+                            };
+                        }
                     }
-                };
+                }
+                let doc = &self.remote_docs[uri].1.value;
                 let target = if frag.is_empty() {
-                    Some(&doc)
+                    Some(doc)
                 } else {
                     doc.pointer(frag)
                 };
-                match target {
+                match target.cloned() {
                     Some(t) => {
                         // Namespaced by document and fragment so that it can never be confused
                         // with a local definition of the same short name.
@@ -180,7 +369,7 @@ impl Ctx<'_> {
                                 },
                             );
                             self.remote_stack.push(uri.to_string());
-                            let (t2, _) = self.conv(&t.clone(), &name, 0);
+                            let (t2, _) = self.conv(&t, &name, depth + 1);
                             self.remote_stack.pop();
                             self.schema.entities.insert(name.clone(), t2);
                         }
@@ -222,7 +411,6 @@ impl Ctx<'_> {
 
     /// Convert a schema node into (type, nullable).
     fn conv(&mut self, v: &Value, ptr: &str, depth: usize) -> (Ty, bool) {
-        self.nodes += 1;
         if depth > self.opts.limits.max_depth {
             self.schema.diagnostics.push(Diagnostic::error(
                 "LIMIT_DEPTH",
@@ -262,24 +450,16 @@ impl Ctx<'_> {
                     self.unsupported(ptr, k, &obj[k], "keyword next to $ref is not modeled");
                 }
             }
-            let nullable = obj
-                .get("nullable")
-                .and_then(|x| x.as_bool())
-                .unwrap_or(false);
-            return (self.ref_type(r, ptr), nullable);
+            let nullable = self.nullable_keyword(obj, ptr);
+            return (self.ref_type(r, ptr, depth), nullable);
         }
         if let Some(Value::Array(all)) = obj.get("allOf")
             && all.len() == 1
         {
             self.unsupported_siblings(obj, ptr, "allOf");
+            let nullable = self.nullable_keyword(obj, ptr);
             let (t, n) = self.conv(&all[0], &format!("{ptr}/allOf/0"), depth + 1);
-            return (
-                t,
-                n || obj
-                    .get("nullable")
-                    .and_then(|x| x.as_bool())
-                    .unwrap_or(false),
-            );
+            return (t, n || nullable);
         }
         for comb in ["oneOf", "anyOf"] {
             if let Some(Value::Array(br)) = obj.get(comb) {
@@ -290,6 +470,7 @@ impl Ctx<'_> {
                     .collect();
                 if non_null.len() == 1 && br.len() == 2 {
                     self.unsupported_siblings(obj, ptr, comb);
+                    self.nullable_keyword(obj, ptr);
                     let (t, _) = self.conv(
                         non_null[0].1,
                         &format!("{ptr}/{comb}/{}", non_null[0].0),
@@ -311,10 +492,7 @@ impl Ctx<'_> {
                 );
             }
         }
-        let mut nullable = obj
-            .get("nullable")
-            .and_then(|x| x.as_bool())
-            .unwrap_or(false);
+        let mut nullable = self.nullable_keyword(obj, ptr);
         let mut types: Vec<String> = match obj.get("type") {
             Some(Value::String(t)) => vec![t.clone()],
             Some(Value::Array(a)) => a
@@ -380,7 +558,8 @@ impl Ctx<'_> {
                         "exclusiveMaximum",
                         "format",
                     ]);
-                    let (mut min, mut max) = match obj.get("format").and_then(|f| f.as_str()) {
+                    let format = obj.get("format").and_then(|f| f.as_str());
+                    let (mut min, mut max) = match format {
                         Some("int32") => (Some(i32::MIN as i64), Some(i32::MAX as i64)),
                         Some("int64") | None => (None, None),
                         Some(f) => {
@@ -468,6 +647,15 @@ impl Ctx<'_> {
                             "exclusive integer bound at the 64-bit limit is not representable",
                         );
                     }
+                    // JSON integers are unbounded; without int32/int64 or both bounds the
+                    // modeled domain is the 64-bit range (CL-NFR-03: noted, never silent).
+                    if format.is_none() && (min.is_none() || max.is_none()) {
+                        self.schema.diagnostics.push(Diagnostic::warning(
+                            "SCHEMA_NUMERIC_NARROWED",
+                            ptr,
+                            "integer without format or bounds is limited to the 64-bit range",
+                        ));
+                    }
                     Ty::Int { min, max }
                 }
                 Some("number") => {
@@ -479,10 +667,12 @@ impl Ctx<'_> {
                         "exclusiveMinimum",
                         "exclusiveMaximum",
                     ]);
+                    // An x-scale beyond u32 is never truncated: it is out of the modeled range
+                    // (opaque below, like any scale above 18).
                     let scale = obj
                         .get("x-scale")
                         .and_then(|x| x.as_u64())
-                        .map(|x| x as u32)
+                        .map(|x| u32::try_from(x).unwrap_or(u32::MAX))
                         .or_else(|| {
                             obj.get("multipleOf")
                                 .and_then(|m| parse_decimal(&m.to_string()).ok())
@@ -513,12 +703,64 @@ impl Ctx<'_> {
                     }
                     match scale {
                         Some(s) if s <= 18 => {
-                            let precision = obj
-                                .get("x-precision")
-                                .and_then(|x| x.as_u64())
-                                .map(|x| x as u32)
-                                .unwrap_or(18)
-                                .min(18);
+                            let declared = obj.get("x-precision").map(|x| x.as_u64());
+                            let precision = match declared {
+                                Some(Some(p)) if p <= 18 => p as u32,
+                                Some(Some(p)) if p > 18 => {
+                                    self.schema.diagnostics.push(Diagnostic::warning(
+                                        "SCHEMA_NUMERIC_NARROWED",
+                                        ptr,
+                                        format!(
+                                            "x-precision {p} is narrowed to 18 digits: |x| < 10^{}",
+                                            18 - s
+                                        ),
+                                    ));
+                                    18
+                                }
+                                Some(_) => {
+                                    let x = obj["x-precision"].clone();
+                                    self.unsupported(
+                                        ptr,
+                                        "x-precision",
+                                        &x,
+                                        "x-precision must be a positive integer",
+                                    );
+                                    18
+                                }
+                                None => {
+                                    self.schema.diagnostics.push(Diagnostic::warning(
+                                        "DECIMAL_PRECISION_DEFAULT",
+                                        ptr,
+                                        format!(
+                                            "no x-precision: precision defaulted to 18 digits, |x| < 10^{}",
+                                            18 - s
+                                        ),
+                                    ));
+                                    // A JSON number is unbounded: unless both declared bounds
+                                    // fit the default precision, the domain is narrowed.
+                                    let fits = |k: &str| {
+                                        obj.get(k)
+                                            .and_then(|x| parse_decimal(&x.to_string()).ok())
+                                            .is_some_and(|(u, sc)| {
+                                                // 10^n beyond i128 exceeds every parsed value.
+                                                10i128.checked_pow(18 - s + sc).is_none_or(|p| {
+                                                    u.unsigned_abs() < p.unsigned_abs()
+                                                })
+                                            })
+                                    };
+                                    if !(fits("minimum") && fits("maximum")) {
+                                        self.schema.diagnostics.push(Diagnostic::warning(
+                                            "SCHEMA_NUMERIC_NARROWED",
+                                            ptr,
+                                            format!(
+                                                "number without x-precision or bounds within 18 digits is limited to |x| < 10^{}",
+                                                18 - s
+                                            ),
+                                        ));
+                                    }
+                                    18
+                                }
+                            };
                             Ty::Decimal {
                                 precision,
                                 scale: s,
@@ -566,10 +808,7 @@ impl Ctx<'_> {
                     if let Some(ns) = obj.get("x-identifier").and_then(|x| x.as_str()) {
                         Ty::Identifier {
                             namespace: ns.into(),
-                            max_len: obj
-                                .get("maxLength")
-                                .and_then(|x| x.as_u64())
-                                .map(|x| x as u32),
+                            max_len: self.max_facet(obj, "maxLength", ptr),
                             pattern: obj
                                 .get("pattern")
                                 .and_then(|x| x.as_str())
@@ -601,15 +840,8 @@ impl Ctx<'_> {
                                         contractlens_core::schema::pattern_matches(p, "").is_ok()
                                     });
                                 Ty::String {
-                                    min_len: obj
-                                        .get("minLength")
-                                        .and_then(|x| x.as_u64())
-                                        .unwrap_or(0)
-                                        as u32,
-                                    max_len: obj
-                                        .get("maxLength")
-                                        .and_then(|x| x.as_u64())
-                                        .map(|x| x as u32),
+                                    min_len: self.min_facet(obj, "minLength", ptr),
+                                    max_len: self.max_facet(obj, "maxLength", ptr),
                                     pattern: pat,
                                     format: None,
                                 }
@@ -642,11 +874,8 @@ impl Ctx<'_> {
                     };
                     Ty::Vector {
                         item: Box::new(item),
-                        min_len: obj.get("minItems").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
-                        max_len: obj
-                            .get("maxItems")
-                            .and_then(|x| x.as_u64())
-                            .map(|x| x as u32),
+                        min_len: self.min_facet(obj, "minItems", ptr),
+                        max_len: self.max_facet(obj, "maxItems", ptr),
                         unique: obj
                             .get("uniqueItems")
                             .and_then(|x| x.as_bool())
@@ -667,25 +896,46 @@ impl Ctx<'_> {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    // Set lookups keep wide objects linear (CL-NFR-02).
+                    let required_set: BTreeSet<&str> =
+                        required.iter().map(String::as_str).collect();
                     let mut fields = vec![];
                     if let Some(Value::Object(props)) = obj.get("properties") {
                         for (k, pv) in props {
                             let pptr = format!("{ptr}/properties/{}", esc(k));
                             let (t, n) = self.conv(pv, &pptr, depth + 1);
-                            let mut f = Field::new(k, t, required.contains(k), n);
+                            // readOnly properties are absent from requests and writeOnly ones
+                            // from responses: optional here (wider, sound for sources) and
+                            // retained (target validity stays unknown).
+                            let mut one_way = false;
+                            for kw in ["readOnly", "writeOnly"] {
+                                if let Some(x) = pv.get(kw).filter(|x| **x == Value::Bool(true)) {
+                                    one_way = true;
+                                    self.unsupported(
+                                        &pptr,
+                                        kw,
+                                        x,
+                                        "property is present in one direction only; modeled as optional",
+                                    );
+                                }
+                            }
+                            let mut f =
+                                Field::new(k, t, required_set.contains(k.as_str()) && !one_way, n);
                             f.annotations = self.annotations(pv);
+                            f.deprecated = pv.get("deprecated") == Some(&Value::Bool(true));
                             if let Some(d) = pv.get("default") {
                                 f.default = Some(d.clone());
                             }
                             f.source = Some(SourceLoc {
+                                line: self.span(&pptr).map(|s| s.line),
                                 pointer: pptr,
-                                line: None,
                             });
                             fields.push(f);
                         }
                     }
+                    let declared: BTreeSet<&str> = fields.iter().map(|f| f.name.as_str()).collect();
                     for r in &required {
-                        if !fields.iter().any(|f| &f.name == r) {
+                        if !declared.contains(r.as_str()) {
                             self.schema.diagnostics.push(Diagnostic::warning(
                                 "SCHEMA_REQUIRED_UNDECLARED",
                                 ptr,
@@ -752,8 +1002,8 @@ pub fn import(
     openapi: bool,
     opts: &ImportOptions,
 ) -> Result<SchemaIr, Vec<Diagnostic>> {
-    let parsed = contractlens_core::srcmap::parse(text, &opts.limits).map_err(|d| vec![d])?;
-    let doc = parsed.value;
+    let contractlens_core::srcmap::Parsed { value: doc, spans } =
+        contractlens_core::srcmap::parse(text, &opts.limits).map_err(|d| vec![d])?;
     let (format, version) = if openapi {
         let v = doc
             .get("openapi")
@@ -780,79 +1030,112 @@ pub fn import(
     let mut ctx = Ctx {
         schema: SchemaIr::new(name, format, &version, digest.to_string()),
         opts,
-        nodes: 0,
+        dialect: if openapi {
+            Dialect::of(&doc)
+        } else {
+            Dialect::JsonSchema
+        },
+        spans: contractlens_core::srcmap::Parsed {
+            value: Value::Null,
+            spans,
+        },
         remote_stack: vec![],
-        remote_entities: Default::default(),
+        remote_docs: BTreeMap::new(),
+        remote_entities: BTreeSet::new(),
+        names: BTreeMap::new(),
     };
-    if openapi {
-        if let Some(Value::Object(schemas)) = doc.pointer("/components/schemas") {
-            for (k, v) in schemas {
-                let ptr = format!("/components/schemas/{}", esc(k));
-                let (t, _) = ctx.conv(v, &ptr, 0);
-                ctx.define(k.clone(), t, &ptr);
+    // Name every definition before converting anything, so that references resolve to the
+    // definition they point at even when two containers share a key.
+    let containers: &[&str] = if openapi {
+        &["components/schemas"]
+    } else {
+        &["$defs", "definitions"]
+    };
+    let mut defs: Vec<(String, String)> = vec![];
+    for c in containers {
+        if let Some(Value::Object(d)) = doc.pointer(&format!("/{c}")) {
+            for k in d.keys() {
+                let ptr = format!("/{c}/{}", esc(k));
+                let n = ctx.fresh(k, &ptr);
+                ctx.names.insert(format!("#{ptr}"), n.clone());
+                defs.push((ptr, n));
             }
         }
+    }
+    for (ptr, n) in &defs {
+        if let Some(v) = doc.pointer(ptr) {
+            let (t, _) = ctx.conv(v, ptr, 0);
+            ctx.define(n.clone(), t, ptr);
+        }
+    }
+    if openapi {
         if let Some(Value::Object(paths)) = doc.get("paths") {
             for (p, item) in paths {
-                let Some(ops) = item.as_object() else {
+                let item_ptr = format!("/paths/{}", esc(p));
+                let Some((item, item_ptr)) = ctx.component(&doc, item, &item_ptr, "pathItems")
+                else {
                     continue;
                 };
-                for (method, op) in ops {
+                for method in METHODS {
+                    let Some(op) = item.get(*method) else {
+                        continue;
+                    };
                     let opid = op
                         .get("operationId")
                         .and_then(|x| x.as_str())
                         .map(String::from)
                         .unwrap_or_else(|| format!("{method}{}", p.replace(['/', '{', '}'], "_")));
-                    let base = format!("/paths/{}/{method}", esc(p));
-                    if let Some(s) = op.pointer("/requestBody/content/application~1json/schema")
-                        && s.get("$ref").is_none()
+                    let base = format!("{item_ptr}/{method}");
+                    if let Some(rb) = op.get("requestBody")
+                        && let Some((rb, rb_ptr)) =
+                            ctx.component(&doc, rb, &format!("{base}/requestBody"), "requestBodies")
                     {
-                        let (t, _) = ctx.conv(
-                            s,
-                            &format!("{base}/requestBody/content/application~1json/schema"),
-                            0,
-                        );
-                        ctx.define(format!("{opid}_request"), t, &base);
+                        ctx.payloads(&rb, &rb_ptr, &format!("{opid}_request"));
                     }
                     if let Some(Value::Object(resps)) = op.get("responses") {
                         for (code, r) in resps {
-                            if let Some(s) = r.pointer("/content/application~1json/schema")
-                                && s.get("$ref").is_none()
-                            {
-                                let (t, _) = ctx.conv(
-                                    s,
-                                    &format!(
-                                        "{base}/responses/{code}/content/application~1json/schema"
-                                    ),
-                                    0,
-                                );
-                                ctx.define(format!("{opid}_response_{code}"), t, &base);
+                            let r_ptr = format!("{base}/responses/{}", esc(code));
+                            if let Some((r, r_ptr)) = ctx.component(&doc, r, &r_ptr, "responses") {
+                                ctx.payloads(&r, &r_ptr, &format!("{opid}_response_{code}"));
                             }
                         }
                     }
                 }
             }
         }
-    } else {
-        for defs in ["$defs", "definitions"] {
-            if let Some(Value::Object(d)) = doc.get(defs) {
-                for (k, v) in d {
-                    let ptr = format!("/{defs}/{}", esc(k));
-                    let (t, _) = ctx.conv(v, &ptr, 0);
-                    ctx.define(k.clone(), t, &ptr);
-                }
+    } else if doc.get("type").is_some()
+        || doc.get("properties").is_some()
+        || doc.get("$ref").is_some()
+    {
+        // A root that is only a local reference (with annotations) is the referenced definition.
+        let pure_ref = doc.as_object().is_some_and(|o| {
+            o.keys().all(|k| {
+                k == "$ref"
+                    || k == "$defs"
+                    || k == "definitions"
+                    || k.starts_with("x-")
+                    || ANNOTATION_KEYWORDS.contains(&k.as_str())
+            })
+        });
+        let target = doc
+            .get("$ref")
+            .and_then(|r| r.as_str())
+            .and_then(|r| ctx.names.get(r))
+            .cloned();
+        match target {
+            Some(t) if pure_ref => ctx.schema.root = Some(t),
+            _ => {
+                let title = doc
+                    .get("title")
+                    .and_then(|t| t.as_str())
+                    .map(|s| s.replace(' ', ""))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "Root".into());
+                let root_name = ctx.fresh(&title, "");
+                let (t, _) = ctx.conv(&doc, "", 0);
+                ctx.define(root_name.clone(), t, "");
+                ctx.schema.root = Some(root_name);
             }
-        }
-        let root_name = doc
-            .get("title")
-            .and_then(|t| t.as_str())
-            .map(|s| s.replace(' ', ""))
-            .unwrap_or_else(|| "Root".into());
-        if doc.get("type").is_some() || doc.get("properties").is_some() || doc.get("$ref").is_some()
-        {
-            let (t, _) = ctx.conv(&doc, "", 0);
-            ctx.define(root_name.clone(), t, "");
-            ctx.schema.root = Some(root_name);
         }
     }
     if ctx.schema.entities.is_empty() {
@@ -862,6 +1145,89 @@ pub fn import(
             "no schema entities found",
         )]);
     }
-    let _ = ctx.nodes;
-    Ok(crate::finish(ctx.schema))
+    let mut diags = std::mem::take(&mut ctx.schema.diagnostics);
+    for d in diags.iter_mut() {
+        if d.span.is_none() {
+            d.span = ctx.span(&d.path);
+        }
+    }
+    ctx.schema.diagnostics = diags;
+    Ok(ctx.schema)
+}
+
+impl Ctx<'_> {
+    /// Follow local `$ref`s of an OpenAPI component object (`#/components/{kind}/Name`) up to
+    /// the depth limit. A remote, dangling, cyclic or other reference is retained as unsupported.
+    fn component(
+        &mut self,
+        doc: &Value,
+        v: &Value,
+        ptr: &str,
+        kind: &str,
+    ) -> Option<(Value, String)> {
+        let prefix = format!("#/components/{kind}/");
+        let mut cur = v.clone();
+        let mut cur_ptr = ptr.to_string();
+        for _ in 0..=self.opts.limits.max_depth {
+            let Some(r) = cur.get("$ref").and_then(|r| r.as_str()).map(String::from) else {
+                return Some((cur, cur_ptr));
+            };
+            let target = r
+                .strip_prefix(&prefix)
+                .filter(|n| !n.contains('/'))
+                .and_then(|_| doc.pointer(&r[1..]));
+            match target {
+                Some(t) => {
+                    cur = t.clone();
+                    cur_ptr = r[1..].to_string();
+                }
+                None => {
+                    self.unsupported(
+                        &cur_ptr,
+                        "$ref",
+                        &Value::String(r),
+                        &format!("reference does not resolve to a local components/{kind} entry; its payloads are not modeled"),
+                    );
+                    return None;
+                }
+            }
+        }
+        self.unsupported(
+            ptr,
+            "$ref",
+            v.get("$ref").unwrap_or(&Value::Null),
+            "reference chain exceeds the depth limit (cyclic?); its payloads are not modeled",
+        );
+        None
+    }
+
+    /// Entities for the JSON payloads of a request body or response object. A payload that is a
+    /// reference to a named schema is that schema; other media types are retained.
+    fn payloads(&mut self, obj: &Value, ptr: &str, base_name: &str) {
+        let Some(Value::Object(content)) = obj.get("content") else {
+            return;
+        };
+        for (mt, m) in content {
+            let mptr = format!("{ptr}/content/{}", esc(mt));
+            if !is_json_media_type(mt) {
+                self.unsupported(
+                    &mptr,
+                    "content",
+                    &Value::String(mt.clone()),
+                    "payload media type is not JSON; its schema is not modeled",
+                );
+                continue;
+            }
+            let Some(sch) = m.get("schema") else {
+                continue;
+            };
+            if sch.get("$ref").is_some() {
+                continue;
+            }
+            let sptr = format!("{mptr}/schema");
+            let n = self.fresh(base_name, &sptr);
+            let (t, _) = self.conv(sch, &sptr, 0);
+            self.define(n, t, &sptr);
+        }
+    }
 }

@@ -1,6 +1,13 @@
 //! PostgreSQL / MySQL DDL subset (CL-FR-05). The text is tokenized and parsed declaratively;
 //! nothing is ever executed. Only `CREATE TABLE` and `CREATE TYPE ... AS ENUM` contribute
 //! shapes; every other statement is reported and ignored.
+//!
+//! Tables and enum types keep their unqualified names unless two of them share one: then
+//! schema-qualified tables are named `schema_table` and an enum type that shares a table's name
+//! is named `name_type` (with a `SCHEMA_NAME_COLLISION` warning). Tables whose columns come
+//! from elsewhere (`INHERITS`, `LIKE`, `PARTITION OF`, `AS SELECT`) are opaque. PostgreSQL arrays
+//! are opaque (their elements may be null and dimensions are not enforced). `DEFAULT` does not
+//! restrict values: it is noted, not retained as a constraint.
 use crate::ImportOptions;
 use contractlens_core::decimal::parse_decimal;
 use contractlens_core::diag::{Diagnostic, Span};
@@ -147,7 +154,8 @@ fn group(toks: &[(T, usize)], i: usize) -> Option<(Vec<(T, usize)>, usize)> {
     None
 }
 
-fn nums(inner: &[(T, usize)]) -> Vec<u32> {
+/// Integer arguments of a type, signed (`numeric(5,-2)` has a negative scale).
+fn nums(inner: &[(T, usize)]) -> Vec<i64> {
     inner
         .iter()
         .filter_map(|t| {
@@ -158,6 +166,49 @@ fn nums(inner: &[(T, usize)]) -> Vec<u32> {
             }
         })
         .collect()
+}
+
+/// A possibly schema-qualified name starting at token `i`: (schema, name, index after it).
+/// A three-part name keeps its last two parts.
+fn qualified(toks: &[(T, usize)], mut i: usize) -> Option<(Option<String>, String, usize)> {
+    let mut name = ident(&toks.get(i)?.0)?;
+    let mut schema = None;
+    i += 1;
+    while toks.get(i).map(|t| &t.0) == Some(&T::P('.')) {
+        let Some(next) = toks.get(i + 1).and_then(|t| ident(&t.0)) else {
+            break;
+        };
+        schema = Some(std::mem::replace(&mut name, next));
+        i += 2;
+    }
+    Some((schema, name, i))
+}
+
+/// Enum types declared by `CREATE TYPE ... AS ENUM`, by (schema, name), with their entity names.
+#[derive(Default)]
+struct EnumTypes {
+    by_name: Vec<(Option<String>, String, String)>,
+}
+
+impl EnumTypes {
+    /// Entity name of a (possibly qualified) type reference; `None` when it is not an enum type
+    /// or an unqualified name is ambiguous.
+    fn lookup(&self, schema: Option<&str>, name: &str) -> Option<&str> {
+        let same = |e: &&(Option<String>, String, String)| e.1.eq_ignore_ascii_case(name);
+        if let Some(sc) = schema {
+            return self
+                .by_name
+                .iter()
+                .filter(same)
+                .find(|e| e.0.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(sc)))
+                .map(|e| e.2.as_str());
+        }
+        let cands: Vec<_> = self.by_name.iter().filter(same).collect();
+        match cands.as_slice() {
+            [one] => Some(one.2.as_str()),
+            many => many.iter().find(|e| e.0.is_none()).map(|e| e.2.as_str()),
+        }
+    }
 }
 
 fn strs(inner: &[(T, usize)]) -> Vec<String> {
@@ -174,8 +225,8 @@ fn strs(inner: &[(T, usize)]) -> Vec<String> {
 }
 
 /// Parse a column type starting at token index i; returns (type, next index).
-fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, usize) {
-    let Some(name) = toks.get(i).and_then(|t| ident(&t.0)) else {
+fn col_type(toks: &[(T, usize)], i: usize, enum_types: &EnumTypes) -> (Ty, usize) {
+    let Some((schema, name, mut i)) = qualified(toks, i) else {
         return (
             Ty::Opaque {
                 reason: "missing type".into(),
@@ -184,7 +235,6 @@ fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, us
         );
     };
     let lname = name.to_ascii_lowercase();
-    i += 1;
     let mut args: Option<Vec<(T, usize)>> = None;
     if let Some((g, j)) = group(toks, i) {
         args = Some(g);
@@ -196,7 +246,20 @@ fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, us
             .enumerate()
             .all(|(k, w)| toks.get(i + k).is_some_and(|t| kw(&t.0, w)))
     };
+    let len_arg = |args: &Option<Vec<(T, usize)>>| {
+        args.as_ref()
+            .and_then(|a| nums(a).first().copied())
+            .and_then(|n| u32::try_from(n).ok())
+    };
     let ty = match lname.as_str() {
+        _ if schema.is_some() && enum_types.lookup(schema.as_deref(), &name).is_none() => {
+            Ty::Opaque {
+                reason: format!(
+                    "SQL type {}.{name} not modeled",
+                    schema.as_deref().unwrap_or("")
+                ),
+            }
+        }
         "smallint" | "int2" => Ty::Int {
             min: Some(i16::MIN as i64),
             max: Some(i16::MAX as i64),
@@ -219,19 +282,23 @@ fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, us
             max: None,
         },
         "numeric" | "decimal" | "dec" => match args.as_ref().map(|a| nums(a)) {
-            Some(n) if n.len() == 2 && n[0] <= 18 => Ty::Decimal {
-                precision: n[0],
-                scale: n[1],
+            Some(n) if n.len() == 2 && (1..=18).contains(&n[0]) && n[1] >= 0 => Ty::Decimal {
+                precision: n[0] as u32,
+                scale: n[1] as u32,
                 min: None,
                 max: None,
                 max_fraction_digits: None,
             },
-            Some(n) if n.len() == 1 && n[0] <= 18 => Ty::Decimal {
-                precision: n[0],
+            Some(n) if n.len() == 1 && (1..=18).contains(&n[0]) => Ty::Decimal {
+                precision: n[0] as u32,
                 scale: 0,
                 min: None,
                 max: None,
                 max_fraction_digits: None,
+            },
+            Some(n) if n.len() == 2 && n[1] < 0 => Ty::Opaque {
+                reason: "numeric with a negative scale (rounding to tens/hundreds) is not modeled"
+                    .into(),
             },
             _ => Ty::Opaque {
                 reason: "numeric without precision/scale ≤ 18".into(),
@@ -246,16 +313,25 @@ fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, us
             }
         }
         "varchar" | "nvarchar" | "char" | "nchar" | "character" | "text" | "citext" | "string" => {
+            let mut varying = matches!(lname.as_str(), "varchar" | "nvarchar");
             if follows(i, &["varying"]) {
+                varying = true;
                 i += 1;
                 if let Some((g, j)) = group(toks, i) {
                     args = Some(g);
                     i = j;
                 }
             }
+            // `char`, `character` and `nchar` without a length are CHAR(1) in PostgreSQL and
+            // MySQL; `varchar` and `character varying` without one are unbounded.
+            let fixed = matches!(lname.as_str(), "char" | "nchar" | "character") && !varying;
             Ty::String {
                 min_len: 0,
-                max_len: args.as_ref().and_then(|a| nums(a).first().copied()),
+                max_len: len_arg(&args).or(if fixed && args.is_none() {
+                    Some(1)
+                } else {
+                    None
+                }),
                 pattern: None,
                 format: None,
             }
@@ -287,29 +363,44 @@ fn col_type(toks: &[(T, usize)], mut i: usize, enum_types: &[String]) -> (Ty, us
             v.dedup();
             Ty::Enum { values: v }
         }
-        other if enum_types.iter().any(|e| e.eq_ignore_ascii_case(other)) => Ty::Ref {
-            name: enum_types
-                .iter()
-                .find(|e| e.eq_ignore_ascii_case(other))
-                .cloned()
-                .unwrap_or_default(),
-        },
-        other => Ty::Opaque {
-            reason: format!("SQL type {other} not modeled"),
+        _ => match enum_types.lookup(schema.as_deref(), &name) {
+            Some(e) => Ty::Ref {
+                name: e.to_string(),
+            },
+            None => Ty::Opaque {
+                reason: format!("SQL type {lname} not modeled"),
+            },
         },
     };
-    // Postgres arrays: type[]
-    if toks.get(i).map(|t| &t.0) == Some(&T::P('['))
-        && toks.get(i + 1).map(|t| &t.0) == Some(&T::P(']'))
-    {
+    // PostgreSQL arrays (`type[]`, `type[3][]`, `type ARRAY`, `type ARRAY[3]`): elements may be
+    // null and declared dimensions are not enforced, so no vector type is sound.
+    let mut array = false;
+    loop {
+        if toks.get(i).map(|t| &t.0) == Some(&T::P('[')) {
+            let mut j = i + 1;
+            while toks.get(j).is_some_and(|t| matches!(t.0, T::Num(_))) {
+                j += 1;
+            }
+            if toks.get(j).map(|t| &t.0) == Some(&T::P(']')) {
+                array = true;
+                i = j + 1;
+                continue;
+            }
+        }
+        if toks.get(i).is_some_and(|t| kw(&t.0, "array")) {
+            array = true;
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    if array {
         return (
-            Ty::Vector {
-                item: Box::new(ty),
-                min_len: 0,
-                max_len: None,
-                unique: false,
+            Ty::Opaque {
+                reason: "PostgreSQL array: elements may be null and dimensions are not enforced"
+                    .into(),
             },
-            i + 2,
+            i,
         );
     }
     (ty, i)
@@ -329,7 +420,7 @@ fn tokens_text(toks: &[(T, usize)]) -> String {
 
 /// Whether the column item names a known column type after its first token. `KEY` and `INDEX`
 /// are not reserved in PostgreSQL, so `key varchar(10)` is a column, `KEY idx (a)` an index.
-fn starts_column(item: &[(T, usize)], enum_types: &[String]) -> bool {
+fn starts_column(item: &[(T, usize)], enum_types: &EnumTypes) -> bool {
     // MySQL index definitions: `KEY (cols)`, `KEY name (cols)`, `KEY name USING ...`. A
     // parenthesised list of column names after the optional name is an index even when the
     // name happens to be a type name (`KEY date (d)`); type arguments are numbers.
@@ -436,19 +527,31 @@ fn apply_check(expr: &[(T, usize)], fields: &mut [Field]) -> bool {
         return false;
     };
     let rest = &expr[1..];
-    // col IN ('a', 'b')
+    // col IN ('a', 'b'): the column type intersected with the listed strings. Only a plain
+    // string or an enum column is narrowed to an enum; other column kinds (identifiers, dates,
+    // timestamps) keep their type and the CHECK is retained.
     if rest.first().is_some_and(|t| kw(&t.0, "in")) {
         if let Some((g, j)) = group(rest, 1)
             && j == rest.len()
+            && g.iter().all(|t| matches!(t.0, T::Str(_) | T::P(',')))
         {
-            let vs = strs(&g);
-            if !vs.is_empty() && f.ty.is_stringy() {
-                let mut vs = vs;
-                vs.sort();
-                vs.dedup();
-                f.ty = Ty::Enum { values: vs };
-                return true;
+            let mut vs = strs(&g);
+            vs.sort();
+            vs.dedup();
+            let keep: Vec<String> = match &f.ty {
+                Ty::String { .. } => vs
+                    .into_iter()
+                    .filter(|v| f.ty.check_string(v).is_ok())
+                    .collect(),
+                Ty::Enum { values } => vs.into_iter().filter(|v| values.contains(v)).collect(),
+                _ => return false,
+            };
+            // An empty intersection is not an enum type: retained instead.
+            if keep.is_empty() {
+                return false;
             }
+            f.ty = Ty::Enum { values: keep };
+            return true;
         }
         return false;
     }
@@ -540,21 +643,127 @@ pub fn import(
         .map(|x| x.to_vec())
         .filter(|x| !x.is_empty())
         .collect();
-    let mut enum_types: Vec<String> = vec![];
-    // First pass: enum types.
+    // First pass: enum types and table names, so that entity names can be made distinct.
+    struct Decl {
+        table: bool,
+        schema: Option<String>,
+        name: String,
+        values: Vec<String>,
+        line: usize,
+    }
+    let mut decls: Vec<Decl> = vec![];
     for st in &stmts {
-        if st.len() > 5
-            && kw(&st[0].0, "create")
-            && kw(&st[1].0, "type")
-            && kw(&st[3].0, "as")
-            && kw(&st[4].0, "enum")
-            && let (Some(n), Some((g, _))) = (ident(&st[2].0), group(st, 5))
-        {
-            let mut v = strs(&g);
-            v.sort();
-            v.dedup();
-            enum_types.push(n.clone());
-            s.entities.insert(n, Ty::Enum { values: v });
+        if kw(&st[0].0, "create") && st.get(1).is_some_and(|t| kw(&t.0, "type")) {
+            if let Some((schema, n, k)) = qualified(st, 2)
+                && st.get(k).is_some_and(|t| kw(&t.0, "as"))
+                && st.get(k + 1).is_some_and(|t| kw(&t.0, "enum"))
+                && let Some((g, _)) = group(st, k + 2)
+            {
+                let mut v = strs(&g);
+                v.sort();
+                v.dedup();
+                decls.push(Decl {
+                    table: false,
+                    schema,
+                    name: n,
+                    values: v,
+                    line: st[0].1,
+                });
+            }
+        } else if let Some((schema, n, _)) = table_name(st) {
+            decls.push(Decl {
+                table: true,
+                schema,
+                name: n,
+                values: vec![],
+                line: st[0].1,
+            });
+        }
+    }
+    let mut names: Vec<String> = Vec::with_capacity(decls.len());
+    {
+        let same_kind = |d: &Decl| {
+            decls
+                .iter()
+                .filter(|e| e.table == d.table && e.name.eq_ignore_ascii_case(&d.name))
+                .count()
+        };
+        let mut taken: std::collections::BTreeSet<String> = Default::default();
+        for (k, d) in decls.iter().enumerate() {
+            if decls[..k].iter().any(|e| {
+                e.table == d.table
+                    && e.name.eq_ignore_ascii_case(&d.name)
+                    && e.schema.as_deref().map(str::to_ascii_lowercase)
+                        == d.schema.as_deref().map(str::to_ascii_lowercase)
+            }) {
+                let mut diag = Diagnostic::error(
+                    "SQL_DUPLICATE_DEFINITION",
+                    d.name.clone(),
+                    format!(
+                        "{} '{}' is defined more than once",
+                        if d.table { "table" } else { "type" },
+                        d.name
+                    ),
+                );
+                diag.span = Some(Span {
+                    line: d.line,
+                    col: 1,
+                });
+                return Err(vec![diag]);
+            }
+            let preferred = match (&d.schema, same_kind(d) > 1) {
+                (Some(sc), true) => format!("{sc}_{}", d.name),
+                _ if !d.table
+                    && decls
+                        .iter()
+                        .any(|e| e.table && e.name.eq_ignore_ascii_case(&d.name)) =>
+                {
+                    format!("{}_type", d.name)
+                }
+                _ => d.name.clone(),
+            };
+            let n = crate::fresh_name(&preferred, &|x: &str| {
+                taken.iter().any(|t| t.eq_ignore_ascii_case(x))
+            });
+            if n != d.name {
+                let mut diag = Diagnostic::warning(
+                    "SCHEMA_NAME_COLLISION",
+                    n.clone(),
+                    format!(
+                        "{} '{}{}' shares its name with another definition; it is entity '{n}'",
+                        if d.table { "table" } else { "type" },
+                        d.schema
+                            .as_deref()
+                            .map(|x| format!("{x}."))
+                            .unwrap_or_default(),
+                        d.name
+                    ),
+                );
+                diag.span = Some(Span {
+                    line: d.line,
+                    col: 1,
+                });
+                s.diagnostics.push(diag);
+            }
+            taken.insert(n.clone());
+            names.push(n);
+        }
+    }
+    let mut enum_types = EnumTypes::default();
+    let mut table_names: Vec<(Option<String>, String, String)> = vec![];
+    for (d, n) in decls.iter().zip(&names) {
+        if d.table {
+            table_names.push((d.schema.clone(), d.name.clone(), n.clone()));
+        } else {
+            enum_types
+                .by_name
+                .push((d.schema.clone(), d.name.clone(), n.clone()));
+            s.entities.insert(
+                n.clone(),
+                Ty::Enum {
+                    values: d.values.clone(),
+                },
+            );
         }
     }
     for st in &stmts {
@@ -601,29 +810,74 @@ pub fn import(
             }
             continue;
         }
-        let mut i = st.iter().position(|t| kw(&t.0, "table")).unwrap_or(0) + 1;
-        if st.get(i).is_some_and(|t| kw(&t.0, "if")) {
-            i += 3;
-        }
-        let Some(mut tname) = st.get(i).and_then(|t| ident(&t.0)) else {
+        let Some((schema, short, i)) = table_name(st) else {
             return Err(vec![Diagnostic::error(
                 "SQL_SYNTAX",
                 "",
                 "CREATE TABLE without a name",
             )]);
         };
-        i += 1;
-        while st.get(i).map(|t| &t.0) == Some(&T::P('.')) {
-            tname = st.get(i + 1).and_then(|t| ident(&t.0)).unwrap_or(tname);
-            i += 2;
+        let tname = table_names
+            .iter()
+            .find(|(sc, n, _)| *sc == schema && *n == short)
+            .map(|t| t.2.clone())
+            .unwrap_or_else(|| short.clone());
+        // Tables whose columns come from elsewhere are not modeled: opaque, never guessed.
+        let derived = |s: &mut SchemaIr, keyword: &str, reason: &str| {
+            s.unsupported.push(OpaqueConstraint {
+                path: tname.clone(),
+                keyword: keyword.into(),
+                value: serde_json::Value::String(tokens_text(st)),
+                reason: reason.into(),
+            });
+            s.entities.insert(
+                tname.clone(),
+                Ty::Opaque {
+                    reason: format!("table {tname}: {reason}"),
+                },
+            );
+        };
+        if st.get(i).is_some_and(|t| kw(&t.0, "partition"))
+            && st.get(i + 1).is_some_and(|t| kw(&t.0, "of"))
+        {
+            derived(
+                &mut s,
+                "PARTITION OF",
+                "a partition takes its columns from the parent table",
+            );
+            continue;
         }
-        let Some((body, _)) = group(st, i) else {
+        if st.get(i).is_some_and(|t| kw(&t.0, "as")) {
+            derived(
+                &mut s,
+                "CREATE TABLE AS",
+                "columns come from a query, which is never executed",
+            );
+            continue;
+        }
+        let Some((body, after)) = group(st, i) else {
             return Err(vec![Diagnostic::error(
                 "SQL_SYNTAX",
                 "",
                 format!("CREATE TABLE {tname} without column list"),
             )]);
         };
+        if st[after..].iter().any(|t| kw(&t.0, "inherits")) {
+            derived(
+                &mut s,
+                "INHERITS",
+                "inherited columns of the parent table are not modeled",
+            );
+            continue;
+        }
+        if split_top(&body).iter().any(|item| kw(&item[0].0, "like")) {
+            derived(
+                &mut s,
+                "LIKE",
+                "columns copied from another table (LIKE) are not modeled",
+            );
+            continue;
+        }
         let mut fields: Vec<Field> = vec![];
         let mut checks: Vec<(Vec<(T, usize)>, String)> = vec![];
         let mut pk: Vec<String> = vec![];
@@ -709,13 +963,19 @@ pub fn import(
                         j += 1;
                     }
                 } else if kw(t, "default") {
+                    // A default fills an omitted column; it never restricts the values a column
+                    // accepts or holds, so it is noted rather than retained as a constraint.
                     let end = attr_run_end(&item, j);
-                    retain(
-                        &mut s,
-                        "DEFAULT",
-                        String::new(),
-                        "database defaults are never applied implicitly",
+                    let mut d = Diagnostic::info(
+                        "SQL_DEFAULT_IGNORED",
+                        col_path.clone(),
+                        "column default is not applied implicitly (every column stays required)",
                     );
+                    d.span = Some(Span {
+                        line: item[j].1,
+                        col: 1,
+                    });
+                    s.diagnostics.push(d);
                     j = end;
                 } else if kw(t, "references") {
                     let end = attr_run_end(&item, j);
@@ -786,5 +1046,18 @@ pub fn import(
             "no CREATE TABLE statements found",
         )]);
     }
-    Ok(crate::finish(s))
+    Ok(s)
+}
+
+/// Name of the table a `CREATE [TEMPORARY] TABLE [IF NOT EXISTS] name` statement creates:
+/// (schema, name, index after the name).
+fn table_name(st: &[(T, usize)]) -> Option<(Option<String>, String, usize)> {
+    if !(kw(&st.first()?.0, "create") && st.iter().take(4).any(|t| kw(&t.0, "table"))) {
+        return None;
+    }
+    let mut i = st.iter().position(|t| kw(&t.0, "table"))? + 1;
+    if st.get(i).is_some_and(|t| kw(&t.0, "if")) {
+        i += 3;
+    }
+    qualified(st, i)
 }
