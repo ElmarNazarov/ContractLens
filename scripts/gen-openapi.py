@@ -123,6 +123,29 @@ def obj(required: list, props: dict | None = None) -> dict:
 
 TS = {"type": "integer", "description": "Unix time in milliseconds"}
 NULLABLE_TS = {"anyOf": [TS, {"type": "null"}]}
+# One obligation result of a verification report (proof status and empirical evidence apart).
+OBLIGATION = {
+    "type": "object",
+    "required": ["id", "kind", "status"],
+    "properties": {
+        "id": {"type": "string"},
+        "kind": {"type": "string"},
+        "status": {"type": "string", "enum": ["PROVED", "COUNTEREXAMPLE", "UNKNOWN", "NOT_APPLICABLE", "INVALID_DOMAIN"]},
+        "reason": {"type": ["string", "null"]},
+        "empirical": {
+            "type": ["object", "null"],
+            "required": ["status", "samples", "seed"],
+            "properties": {
+                "status": {"type": "string", "enum": ["TESTED_PASS", "TESTED_FAIL"]},
+                "samples": {"type": "integer"},
+                "seed": {"type": "integer"},
+            },
+        },
+        "narrowed": {"type": "array", "items": {"type": "string"}},
+        "overApproximated": {"type": "array", "items": {"type": "string"}},
+        "elapsedMs": {"type": "integer"},
+    },
+}
 # Read-only fields computed on every read (never stored; the verdict is never rewritten).
 STALENESS = {
     "stale": {
@@ -238,7 +261,7 @@ RESPONSES = {
             "irDigests": {"type": "array", "items": {"type": "string"}},
             "versionIds": {"type": "array", "items": {"type": "string"}},
             "narrowedScope": {"type": "array", "items": {"type": "string"}},
-            "obligations": {"type": ["array", "null"], "items": {"type": "object"}},
+            "obligations": {"type": ["array", "null"], "items": OBLIGATION},
             **STALENESS,
         },
     ),
