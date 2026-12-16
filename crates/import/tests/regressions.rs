@@ -383,13 +383,17 @@ fn sql_column_attributes_are_modeled_or_retained() {
     );
     assert!(has_unsupported(&s, "t.email", "COLLATE"));
     assert!(s.unsupported.iter().any(|u| u.keyword == "ALTER TABLE"));
-    // DEFAULT expressions are skipped as a whole (only the DEFAULT entry is recorded).
+    // DEFAULT expressions are skipped as a whole; a default never restricts values, so it is
+    // noted (SQL_DEFAULT_IGNORED), not retained.
     assert!(
-        !s.unsupported
-            .iter()
-            .any(|u| u.path == "t.n" && u.keyword != "DEFAULT"),
+        !s.unsupported.iter().any(|u| u.path == "t.n"),
         "{:?}",
         s.unsupported
+    );
+    assert!(
+        s.diagnostics
+            .iter()
+            .any(|d| d.code == "SQL_DEFAULT_IGNORED" && d.path == "t.n")
     );
 }
 
