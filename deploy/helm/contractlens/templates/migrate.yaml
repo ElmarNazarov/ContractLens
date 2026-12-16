@@ -1,0 +1,61 @@
+{{- if .Values.migrations.job }}
+# Metadata schema migrations before the new pods start (`contractlens-server migrate` holds an
+# advisory lock and refuses a schema newer than the binary).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-migrate
+  labels: {{- include "cl.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: migrate}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    {{- include "cl.egress.postgres" . | nindent 4 }}
+    {{- include "cl.egress.dns" . | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+  labels: {{- include "cl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels: {{- include "cl.labels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 10001, fsGroup: 10001}
+      containers:
+        - name: migrate
+          image: {{ .Values.image.server }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate"]
+          env:
+            - {name: CONTRACTLENS_MODE, value: team}
+            - {name: CONTRACTLENS_DATABASE_URL_FILE, value: /etc/contractlens/secrets/database-url}
+            {{- if .Values.secretKeys.databasePassword }}
+            - {name: CONTRACTLENS_DATABASE_PASSWORD_FILE, value: /etc/contractlens/secrets/database-password}
+            {{- end }}
+            - {name: CONTRACTLENS_TOKENS_FILE, value: /etc/contractlens/secrets/tokens}
+            - {name: CONTRACTLENS_LOG_FORMAT, value: {{ .Values.logging.format | quote }}}
+          {{- include "cl.security" . | nindent 10 }}
+          resources: {{- toYaml .Values.migrations.resources | nindent 12 }}
+          volumeMounts:
+            - {name: credentials, mountPath: /etc/contractlens/secrets, readOnly: true}
+      volumes:
+        {{- include "cl.credentialsVolume" . | nindent 8 }}
+{{- end }}

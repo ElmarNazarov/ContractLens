@@ -4,6 +4,7 @@
 //! contractlens-server [--config server.yaml] [--bind ADDR] [--data DIR] [--role api|worker|all]
 //! contractlens-server hash-token <TOKEN>
 //! contractlens-server probe [--ready] [--max-age SECONDS] [HEARTBEAT_FILE]
+//! contractlens-server probe --http HOST:PORT/PATH
 //! contractlens-server migrate [--config server.yaml]
 //! ```
 //!
@@ -16,7 +17,7 @@ use std::time::Duration;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: contractlens-server [--config FILE] [--bind ADDR] [--data DIR] [--role api|worker|all]\n       contractlens-server hash-token TOKEN\n       contractlens-server probe [--ready] [--max-age SECONDS] [FILE]\n       contractlens-server migrate [--config FILE]"
+        "usage: contractlens-server [--config FILE] [--bind ADDR] [--data DIR] [--role api|worker|all]\n       contractlens-server hash-token TOKEN\n       contractlens-server probe [--ready] [--max-age SECONDS] [FILE]\n       contractlens-server probe --http HOST:PORT/PATH\n       contractlens-server migrate [--config FILE]"
     );
     std::process::exit(2)
 }
