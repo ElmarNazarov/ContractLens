@@ -1,8 +1,12 @@
 //! ContractLens REST API server library (router, state, auth, store, worker).
 pub mod api;
 pub mod auth;
+pub mod cas;
 pub mod db;
+pub mod migrate;
+pub mod outbox;
 pub mod problem;
+pub mod retention;
 pub mod state;
 pub mod worker;
 

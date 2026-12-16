@@ -117,7 +117,11 @@
             "type": "string"
           },
           "sha256": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null once retention expired the bundle"
           },
           "size": {
             "type": "integer"
@@ -126,6 +130,10 @@
             "type": "boolean"
           },
           "createdAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          },
+          "purgedAt": {
             "type": "integer",
             "description": "Unix time in milliseconds"
           }
@@ -248,6 +256,28 @@
           },
           "job": {
             "$ref": "#/components/schemas/Job"
+          }
+        }
+      },
+      "Deletion": {
+        "type": "object",
+        "required": [
+          "id",
+          "deleted"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Deleted documents by kind"
+          },
+          "casObjects": {
+            "type": "string"
           }
         }
       },
@@ -426,6 +456,19 @@
           },
           "staleReason": {
             "type": "string"
+          },
+          "purgedAt": {
+            "type": "integer",
+            "description": "Set when retention expired the result (a tombstone: result is null)"
+          },
+          "purgedVerdict": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purgeReason": {
+            "type": "string"
           }
         }
       },
@@ -511,6 +554,97 @@
             ]
           }
         }
+      },
+      "LegalHold": {
+        "type": "object",
+        "required": [
+          "setBy",
+          "reason"
+        ],
+        "properties": {
+          "setBy": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "setAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          }
+        }
+      },
+      "LegalHoldReq": {
+        "type": "object",
+        "properties": {
+          "hold": {
+            "type": "boolean",
+            "description": "true places the project under legal hold, false releases it."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why (recorded in the audit trail)."
+          }
+        },
+        "required": [
+          "hold",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "MaintenanceReport": {
+        "type": "object",
+        "required": [
+          "dryRun",
+          "skipped",
+          "sweep",
+          "reap"
+        ],
+        "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "skipped": {
+            "type": "boolean",
+            "description": "Another process was running maintenance; nothing was done"
+          },
+          "sweep": {
+            "type": "object",
+            "properties": {
+              "projects": {
+                "type": "integer"
+              },
+              "held": {
+                "type": "integer"
+              },
+              "expired": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "reap": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "boolean"
+              ]
+            }
+          }
+        }
+      },
+      "MaintenanceReq": {
+        "type": "object",
+        "properties": {
+          "dryRun": {
+            "type": "boolean",
+            "description": "Only count what would be expired and collected."
+          }
+        },
+        "additionalProperties": false
       },
       "Mapping": {
         "type": "object",
@@ -865,6 +999,29 @@
       "Object": {
         "type": "object"
       },
+      "Policy": {
+        "type": "object",
+        "properties": {
+          "evidenceDays": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rawDays": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "auditDays": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "evidenceDays",
+          "rawDays",
+          "auditDays"
+        ],
+        "additionalProperties": false
+      },
       "Problem": {
         "type": "object",
         "required": [
@@ -984,6 +1141,12 @@
           },
           "allowSelfApproval": {
             "type": "boolean"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "legalHold": {
+            "$ref": "#/components/schemas/LegalHold"
           }
         }
       },
@@ -1004,6 +1167,59 @@
             "type": [
               "string",
               "null"
+            ]
+          }
+        }
+      },
+      "Retention": {
+        "type": "object",
+        "required": [
+          "projectId",
+          "policy",
+          "defaults",
+          "min",
+          "max",
+          "legalHold"
+        ],
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "policy": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Policy"
+              }
+            ],
+            "description": "The periods in force (project setting within the server limits, or the defaults)"
+          },
+          "configured": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Policy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "min": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "max": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "legalHold": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LegalHold"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         }
@@ -1501,6 +1717,41 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "delete_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deletion"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/projects/{id}/members": {
@@ -1758,6 +2009,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Schema"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_schema",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cascade",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deletion"
                 }
               }
             }
@@ -3663,6 +3957,41 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "delete_bundle",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deletion"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/bundles/{id}/manifest": {
@@ -3823,6 +4152,173 @@
           "content": {
             "application/json": {
               "schema": {}
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/retention": {
+      "get": {
+        "operationId": "get_retention",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Retention"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "set_retention",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Retention"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Policy"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/legal-hold": {
+      "post": {
+        "operationId": "set_legal_hold",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Retention"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegalHoldReq"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/maintenance/run": {
+      "post": {
+        "operationId": "run_maintenance",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceReq"
+              }
             }
           }
         }

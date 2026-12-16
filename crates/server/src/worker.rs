@@ -43,8 +43,9 @@ fn owned_by(j: &Value, owner: &str) -> bool {
     j["state"] == "running" && j["lease"]["owner"] == owner
 }
 
-/// Write the terminal state of a job this worker still holds the lease of, then append the
-/// terminal event. Returns false (and writes nothing) when the lease was lost.
+/// Write the terminal state of a job this worker still holds the lease of together with its
+/// terminal event (one transaction, with the outbox entry). Returns false (and writes
+/// nothing) when the lease was lost.
 pub async fn finish(
     st: &St,
     id: &str,
@@ -56,36 +57,34 @@ pub async fn finish(
     let err = error.clone();
     let written = st
         .db
-        .update("job", id, |j| {
-            if !owned_by(j, owner) {
-                return false;
-            }
-            j["state"] = json!(state);
-            j["result"] = result;
-            j["error"] = err;
-            j["finishedAt"] = now_ms().into();
-            j["lease"] = Value::Null;
-            true
-        })
+        .update_with_events(
+            "job",
+            id,
+            |j| {
+                if !owned_by(j, owner) {
+                    return false;
+                }
+                j["state"] = json!(state);
+                j["result"] = result;
+                j["error"] = err;
+                j["finishedAt"] = now_ms().into();
+                j["lease"] = Value::Null;
+                true
+            },
+            |_| vec![json!({"type": state, "at": now_ms(), "error": error})],
+        )
         .await;
     match written {
-        Ok(Some(_)) => {}
+        Ok(Some(_)) => true,
         Ok(None) => {
             eprintln!("job {id}: lease lost; result of {owner} dropped");
-            return false;
+            false
         }
         Err(e) => {
             eprintln!("job {id}: {e}");
-            return false;
+            false
         }
     }
-    event(
-        st,
-        id,
-        json!({"type": state, "at": now_ms(), "error": error}),
-    )
-    .await;
-    true
 }
 
 fn failure(code: &str, message: impl std::fmt::Display) -> Value {
@@ -264,6 +263,7 @@ async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Resu
             if let Some(smt) = r["smt"].as_str().map(String::from) {
                 r["smtRef"] = st
                     .cas_put(smt.as_bytes())
+                    .await
                     .map(|d| json!(d))
                     .unwrap_or(Value::Null);
                 r.as_object_mut().map(|o| o.remove("smt"));
@@ -354,6 +354,7 @@ async fn compile(st: &St, _id: &str, job: &Value) -> Result<Value, Value> {
         }
         let d = st
             .cas_put(bytes)
+            .await
             .map_err(|p| json!({"code": p.code, "message": p.message}))?;
         artifacts.push(json!({"path": path, "target": t, "sha256": d, "size": bytes.len()}));
     }

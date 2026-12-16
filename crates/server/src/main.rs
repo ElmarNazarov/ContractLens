@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! contractlens-server [--config server.yaml] [--bind ADDR] [--data DIR] [--role api|worker|all]
+//! contractlens-server migrate [--check] [--config server.yaml]
 //! contractlens-server hash-token <TOKEN>
 //! ```
 use contractlens_server::{api, problem, state, worker};
@@ -9,18 +10,28 @@ use std::sync::Arc;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: contractlens-server [--config FILE] [--bind ADDR] [--data DIR] [--role api|worker|all] | hash-token TOKEN"
+        "usage: contractlens-server [--config FILE] [--bind ADDR] [--data DIR] [--role api|worker|all] | migrate [--check] [--config FILE] | hash-token TOKEN"
     );
     std::process::exit(2)
 }
 
 #[tokio::main]
 async fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("hash-token") {
         let Some(t) = args.get(1) else { usage() };
         println!("{}", contractlens_server::auth::token_hash(t));
         return;
+    }
+    // `migrate [--check]`: apply (or only report) PostgreSQL schema migrations and exit.
+    let migrate = args.first().map(String::as_str) == Some("migrate");
+    let mut check = false;
+    if migrate {
+        args.remove(0);
+        if let Some(i) = args.iter().position(|a| a == "--check") {
+            args.remove(i);
+            check = true;
+        }
     }
     let mut cfg_path = std::env::var("CONTRACTLENS_SERVER_CONFIG").ok();
     let mut over: Vec<(String, String)> = vec![];
@@ -80,6 +91,34 @@ async fn main() {
             cfg[key] = v.into();
         }
     }
+    // Content-addressed store location. S3 credentials come only from the file named by
+    // CONTRACTLENS_CAS_CREDENTIALS_FILE, never from the environment itself.
+    for (env, key) in [
+        ("CONTRACTLENS_CAS_KIND", "kind"),
+        ("CONTRACTLENS_CAS_DIR", "dir"),
+        ("CONTRACTLENS_CAS_BUCKET", "bucket"),
+        ("CONTRACTLENS_CAS_ENDPOINT", "endpoint"),
+        ("CONTRACTLENS_CAS_REGION", "region"),
+        ("CONTRACTLENS_CAS_PREFIX", "prefix"),
+        ("CONTRACTLENS_CAS_CREDENTIALS_FILE", "credentialsFile"),
+    ] {
+        if let Some(v) = std::env::var(env)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+        {
+            if !cfg["cas"].is_object() {
+                cfg["cas"] = serde_json::json!({});
+            }
+            cfg["cas"][key] = v.into();
+        }
+    }
+    if std::env::var("CONTRACTLENS_CAS_ALLOW_HTTP").is_ok_and(|v| v.trim() == "true") {
+        if !cfg["cas"].is_object() {
+            cfg["cas"] = serde_json::json!({});
+        }
+        cfg["cas"]["allowHttp"] = true.into();
+    }
     // `CONTRACTLENS_TOKENS=principal:sha256hex[:operator],...` adds hashed static tokens.
     if let Ok(list) = std::env::var("CONTRACTLENS_TOKENS") {
         for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -108,6 +147,9 @@ async fn main() {
         eprintln!("invalid server configuration: {e}");
         std::process::exit(2)
     });
+    if migrate {
+        std::process::exit(contractlens_server::migrate::cli(&cfg, check).await);
+    }
     let role = cfg.role.clone();
     let bind = cfg.bind.clone();
     let max_body = cfg.max_body_bytes;
@@ -117,6 +159,8 @@ async fn main() {
     }));
     if role == "worker" || role == "all" {
         worker::spawn(st.clone());
+        // Scheduled retention expiry and reaper (one run at a time across processes).
+        contractlens_server::retention::spawn(st.clone());
     }
     if role == "worker" {
         eprintln!("contractlens worker {} running", st.worker_id);
