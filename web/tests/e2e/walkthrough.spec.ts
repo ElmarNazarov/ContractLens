@@ -20,7 +20,7 @@ test.describe.configure({ mode: "serial" });
 
 async function importSchema(page: Page, lang: Lang, name: string, format: "o" | "j", text: string) {
   await fill(page, page.getByLabel(msg(lang, "schema.name"), { exact: true }), name);
-  const select = page.getByLabel(msg(lang, "schema.format"), { exact: true });
+  const select = page.getByRole("combobox", { name: msg(lang, "schema.format"), exact: true });
   await tabTo(page, select);
   await page.keyboard.press(format);
   await expect(select).toHaveValue(format === "o" ? "openapi" : "jsonschema");
@@ -124,8 +124,8 @@ test("keyboard-only walkthrough from schemas to a stale proof", async ({ page },
   await press(page, card.getByRole("button", { name: t("mapping.compile") }));
   await expect(page).toHaveURL(/\/jobs\/[^/]+$/);
   const artifacts = page.getByRole("region", { name: t("job.artifacts") }).or(page.locator("section[aria-labelledby='artifacts']"));
-  await expect(artifacts.getByText("ts/index.mjs")).toBeVisible({ timeout: 180_000 });
-  await expect(artifacts.getByText(/^[0-9a-f]{64}/).first()).toBeVisible();
+  await expect(artifacts.locator("td > code").filter({ hasText: /^ts\/index\.mjs$/ })).toBeVisible({ timeout: 180_000 });
+  await expect(artifacts.getByText(/^sha256:[0-9a-f]{64}/).first()).toBeVisible();
   const row = artifacts.locator("tr", { hasText: "ts/index.mjs" });
   await press(page, row.getByRole("button", { name: t("adapter.preview") }));
   await expect(page.getByLabel(t("adapter.previewOf", { path: "ts/index.mjs" }))).toContainText("export");
