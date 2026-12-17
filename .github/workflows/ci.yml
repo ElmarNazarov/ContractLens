@@ -162,6 +162,8 @@ jobs:
     defaults: {run: {shell: bash}}
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends python3 python3-venv nodejs npm git ca-certificates
+      # Debian ships npm 9.2, which has no `npm sbom`; pin npm 10 (supports the image's Node 20).
+      - run: npm install -g --no-audit --no-fund npm@10.9.11
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: {fetch-depth: 0}
       - run: cargo install --locked cargo-deny@0.22.3 cargo-audit@0.23.0 cargo-cyclonedx@0.5.10
