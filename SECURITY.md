@@ -2,28 +2,47 @@
 
 ## Reporting a vulnerability
 
-Report privately to the maintainers instead of opening a public issue. Include the affected
-component, the version or commit, and a reproduction.
+Report vulnerabilities privately. Do not open a public issue. Use the repository's private
+vulnerability reporting (GitHub "Security" tab, "Report a vulnerability") once the maintainer enables
+it. Until then, contact a maintainer directly. Include:
+
+- the affected component (CLI, server, MCP, AI worker, SDK, web UI, plugin host, deployment files);
+- the version or commit;
+- a reproduction. Use synthetic schemas and data, never customer material;
+- whether the issue can produce a false PROVED, leak data across projects, or escape a sandbox.
+
+A report that ContractLens can give a false PROVED is treated as a P0, the same severity as a sandbox
+escape (spec §8.2).
+
+## Supported versions
+
+ContractLens is pre-release. No version has been released, so fixes land on `main` only. Once releases
+exist, this table will list which of them receive security fixes.
+
+| Version | Supported |
+|---|---|
+| `main` (pre-release) | yes |
+| any tagged release | none published yet |
+
+## Disclosure
+
+Proposed defaults, until the maintainer confirms them:
+
+1. Acknowledge the report within 5 working days.
+2. Agree a severity and a fix or mitigation plan with the reporter within 30 days.
+3. Publish an advisory after the fix is released, or after 90 days, whichever comes first, unless the
+   reporter and the maintainer agree otherwise.
+4. Credit the reporter in the advisory if they want it.
 
 ## Threat model
 
+[`docs/threat-model.md`](docs/threat-model.md) covers every threat in Master spec §11 and every
+threat category in §17.3. Each row gives the asset, attacker assumption, entry point, mitigation, the
+tests that verify it, and the residual risk. `python scripts/spec/check.py` fails if a threat is missing
+or a cited test does not exist.
+
 ContractLens treats every input as untrusted: schemas, mapping specs, plugin modules, compiled
 artifacts, bundles, webhook payloads, AI provider output and solver output.
-
-| Asset | Threat | Entry | Mitigation | Verification | Residual risk |
-|---|---|---|---|---|---|
-| Host machine | Code execution from a mapping | DSL text | Declarative grammar without eval, shell or network ops; node and size limits | `rejects_shell_op_with_span`, `enforces_node_limit` | None known |
-| Host machine | Guest escape from an adapter | WASM artifact | wasmi interpreter, import-free modules only, fuel and memory caps | `sandbox_limits_and_blob_checks` | Bugs in wasmi |
-| Host machine | Malicious plugin | Plugin module | Digest pinned in the project file, import-free, same sandbox, host re-validates output | `avro_plugin_is_sandboxed_and_pinned` | A pinned plugin can still return wrong types; they are reviewed and proofs over opaque parts are UNKNOWN |
-| Host machine | Resource exhaustion | Schemas, solver | 10 MiB / 1000 nodes / ref depth 32; solver time and memory caps; job quotas | `limits_are_enforced`, `idempotency_pagination_and_cancel` | Large legitimate inputs need raised limits |
-| Project data | Cross-project access (IDOR) | REST, MCP | Every object is scoped to its project; non-members get 404 | `team_mode_auth_roles_and_isolation`, `test_resource_rejects_cross_project` | None known |
-| Approvals | Self-approval, forged approval | REST | Separation of duties, Approve permission, audit trail, revocation | `lifecycle_verify_compile_bundle` | Owners can enable `allowSelfApproval` |
-| Proof results | False PROVED | Solver output | Witness replay, UNKNOWN on undecodable models, benchmark gate with zero false PROVED | `bench/results`, `encoder_conforms_to_interpreter_exhaustively` | Encoder bugs outside tested cases |
-| Bundles | Tampering | Bundle files | Ed25519 signatures over the manifest, digests per file, trusted keys only | `bundles_are_signed_and_tamper_evident` | Key management is the operator's |
-| Webhooks | Replay, forgery, cross-project injection | `/v1/webhooks/*`, `/v1/projects/{id}/webhooks` | HMAC-SHA256, ±300 s window, delivery id dedup; signature format and timestamp checked before any database access, binding secrets read only for the repository named in the payload; per-project bindings whose secrets live in `webhookSecretsDir/<projectId>/` (a project cannot reference another project's secret); bound deliveries are recorded in the bound project only | `personal_mode_refuses_non_loopback_and_webhooks_are_signed`, `webhooks_are_scoped_to_the_bound_project`, `only_managers_bind_webhooks` | Secret rotation is manual; the instance-wide secret stays valid for every repository (events recorded instance-wide) |
-| Personal data | Leak to an AI provider | Suggestions | Provider off by default; PII fields reduced to type kind, secrets and e-mails masked | `test_redaction_drops_pii_defaults_and_secrets` | Free-text descriptions are user content |
-| Personal data | Complement retention | Lens mode | Complement disabled by default; PII fields need explicit approval | `complement_is_denied_by_default_and_pii_needs_approval` | Retention expiry is not automated yet |
-| Credentials | Token theft | API | Tokens stored as SHA-256 hashes; personal mode binds to loopback only; OIDC via pinned JWKS | `personal_mode_refuses_non_loopback_and_webhooks_are_signed` | OIDC not tested against a live IdP |
 
 ## Deployment hardening
 
@@ -31,9 +50,32 @@ artifacts, bundles, webhook payloads, AI provider output and solver output.
 - The Helm chart isolates verification workers with a NetworkPolicy: no ingress, egress only to
   PostgreSQL and DNS. Add your own policies for the other components.
 - All images run as non-root users. Do not mount the Docker socket into workers.
-- Keep the bundle signing key and webhook secret outside the image (`*_FILE` settings).
+- Keep the bundle signing key, webhook secrets and AI token outside the image (`*_FILE` settings).
+- Keep the metrics listener on the monitoring network only (`deploy/observability/README.md`).
+- Verify release archives with `scripts/release/verify.sh` before installing
+  ([`docs/guides/install.md`](docs/guides/install.md#verify-a-release)).
+
+## Supply chain
+
+CI checks licenses and advisories (`cargo deny` with `deny.toml`, `cargo audit`), audits Python and npm
+dependencies (`pip-audit`, `npm audit`), scans the full history for secrets (gitleaks), writes CycloneDX
+and SPDX SBOMs, and scans the images for critical and high vulnerabilities (trivy). Actions are pinned by
+commit SHA, CI images by digest, and dependencies by lockfile. Exceptions in `deny.toml` and
+`.trivyignore` need a named maintainer review.
 
 ## Known gaps
 
-SBOM generation, license scanning and dependency audit are not yet part of CI (CL-NFR-20). See
-`python scripts/spec/check.py --report` for the full list.
+- **Open denial of service (found 2026-12-20 by the parser fuzz tests):** a mapping, project file or YAML
+  schema with deep block nesting overflows the stack in the YAML loader and aborts the CLI or server
+  process before the depth limit applies. The regression tests
+  `crates/core/tests/fuzz_parsers.rs::deep_nesting_is_rejected_without_crashing` and
+  `crates/import/tests/fuzz_parsers.rs::deep_yaml_nesting_is_rejected_without_crashing` fail until
+  `crates/core/src/srcmap.rs` stops using the recursive loader.
+- Release signing and provenance are wired into `.github/workflows/release.yml`, but the workflow is a dry
+  run until the maintainer sets the signing identity, the registry and the protected `release`
+  environment.
+- Base images in `deploy/docker` are pinned by tag, not digest.
+- OIDC has not been tested against a live identity provider. Secret rotation is manual.
+- Retention expiry of complements and evidence is not automated (CL-FR-37).
+
+`python scripts/spec/check.py --report` lists every open gap.
