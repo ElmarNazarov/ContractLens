@@ -32,6 +32,9 @@ artifacts, bundles, webhook payloads, AI provider output and solver output.
   PostgreSQL and DNS. Add your own policies for the other components.
 - All images run as non-root users. Do not mount the Docker socket into workers.
 - Keep the bundle signing key and webhook secret outside the image (`*_FILE` settings).
+- Team mode refuses plain HTTP on a non-loopback address unless TLS is configured or a
+  TLS-terminating proxy is declared; the Helm chart refuses an ingress without TLS.
+- Secret rotation, access revocation and incident steps: [runbook](docs/operations/runbook.md).
 
 ## Known gaps
 
