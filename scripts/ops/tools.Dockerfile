@@ -13,3 +13,13 @@ RUN rustup toolchain install ${NIGHTLY} --profile minimal --component llvm-tools
 RUN /opt/venv/bin/pip install --no-cache-dir uv==0.14.0 pip-audit==2.10.1 mypy==2.5.0 ruff==0.17.8 \
     pytest==9.2.0 pytest-cov==7.1.0 coverage==7.18.0
 ENV CONTRACTLENS_COVERAGE_TOOLCHAIN=${NIGHTLY}
+# Release verification (scripts/release/test-verify.sh) and the secret scan, checksum-verified; the same
+# versions as the CI supply-chain job.
+ARG COSIGN_VERSION=v3.1.7
+ARG COSIGN_SHA256=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+ARG GITLEAKS_VERSION=8.30.1
+ARG GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+RUN curl -fsSL -o /usr/local/bin/cosign https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64 \
+ && echo "${COSIGN_SHA256}  /usr/local/bin/cosign" | sha256sum -c - && chmod +x /usr/local/bin/cosign \
+ && curl -fsSL -o /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz \
+ && echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tgz" | sha256sum -c - && tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks && rm /tmp/gitleaks.tgz

@@ -10,5 +10,5 @@
     "security": ["crates/compile/src/host.rs", "crates/compile/src/bundle.rs", "crates/compile/src/zipfile.rs", "crates/compile/src/plugin.rs", "crates/compile/src/runtime.rs"],
     "python-auth-redaction": ["integrations/mcp/src/contractlens_mcp/server.py", "services/ai-worker/src/contractlens_ai/redact.py"]
   },
-  "enforced": []
+  "enforced": ["authority"]
 }
