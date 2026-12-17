@@ -227,6 +227,21 @@ RESPONSES = {
                         "status": {"type": "string", "enum": ["breaking", "reverify"]},
                         "staleProof": {"type": "boolean"},
                         "staleJobs": {"type": "array", "items": {"type": "string"}},
+                        "impactedObligations": {
+                            "type": "array",
+                            "items": obj(
+                                ["entity", "path", "kind", "role"],
+                                {
+                                    "impact": {
+                                        "type": "string",
+                                        "enum": ["breaking", "narrowing", "widening", "reverify", "neutral"],
+                                    },
+                                    "breaking": {"type": "boolean"},
+                                    "obligations": {"type": "array", "items": {"type": "string"}},
+                                    "nodes": {"type": "array", "items": obj(["output", "at"])},
+                                },
+                            ),
+                        },
                     },
                 ),
             },
