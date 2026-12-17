@@ -126,6 +126,11 @@ def tree(tmp_path: Path) -> Path:
     )
     (root / "tests/test_b.py").write_text('def test_two():\n    pass\n\n\ndef helper():\n    "def test_doc(): no"\n', encoding="utf-8")
     (root / "tests/c.test.mjs").write_text('test("three", () => {});\n// test("four", () => {});\n', encoding="utf-8")
+    for stateful in check.STATEFUL_FEATURES:
+        (root / stateful).mkdir(parents=True, exist_ok=True)
+        for art in check.FEATURE_ARTIFACTS:
+            (root / stateful / art).write_text(f"# {art}\n", encoding="utf-8")
+        (root / stateful / "plan.md").write_text("# Plan\n\n## State model\n\nx\n\n## Threat model\n\ny\n", encoding="utf-8")
     write_trace(root)
     return root
 
@@ -331,3 +336,116 @@ def test_cli_exit_codes(tree: Path) -> None:
     assert ok.returncode == 0, ok.stdout
     rel = subprocess.run([sys.executable, str(script), "--root", str(tree), "--release"], capture_output=True, text=True)
     assert rel.returncode == 1 and "release gate: FAILED" in rel.stdout
+
+
+THREAT_SPEC = """
+## 11. Security-specific controls and failure modes
+
+| Threat/failure | Mitigation |
+|---|---|
+| External $ref SSRF or data leak | offline parse |
+| Schema bomb recursive/huge | limits |
+
+## 17. Operations
+
+### 17.3. Security, storage and operation
+
+Threat model includes untrusted inputs (schema, plugin), IDOR and denial of service. Threat matrix: asset.
+"""
+
+THREAT_MODEL = """\
+| Threat | Asset | Attacker assumption | Entry | Mitigation | Verification | Residual risk |
+|---|---|---|---|---|---|---|
+| External $ref SSRF or data leak | net | author | import | offline | `tests/a.rs::t_one` | none known |
+| Schema bomb recursive/huge | cpu | author | import | limits | `tests/test_b.py::test_two`, CL-T-02 | large inputs |
+| Untrusted input: schema | cpu | author | import | limits | `tests/c.test.mjs::three` | none known |
+| Untrusted input: plugin | host | author | plugin | sandbox | `tests/a.rs` | none known |
+| IDOR | data | member | api | scoping | CL-T-01 | none known |
+| Denial of service | cpu | anyone | api | quotas | none: no load test yet | latency unmeasured |
+"""
+
+
+def with_threats(root: Path, model: str | None) -> None:
+    (root / check.SPEC).write_text(SPEC + THREAT_SPEC, encoding="utf-8")
+    (root / check.REQS).write_text(reqgen.build(root), encoding="utf-8")
+    write_trace(root)
+    if model is not None:
+        (root / check.THREAT_MODEL).write_text(model, encoding="utf-8")
+
+
+def test_spec_threats_parse_section_11_and_17_3() -> None:
+    assert check.spec_threats(SPEC + THREAT_SPEC) == [
+        "External $ref SSRF or data leak",
+        "Schema bomb recursive/huge",
+        "untrusted input: schema",
+        "untrusted input: plugin",
+        "IDOR",
+        "denial of service",
+    ]
+
+
+def test_threat_model_covering_every_threat_passes(tree: Path) -> None:
+    with_threats(tree, THREAT_MODEL)
+    assert errs(tree) == []
+
+
+def test_threat_model_is_required_when_the_spec_lists_threats(tree: Path) -> None:
+    with_threats(tree, None)
+    assert has(errs(tree), "docs/threat-model.md: missing")
+
+
+def test_threat_model_missing_row_unknown_test_and_empty_risk(tree: Path) -> None:
+    bad = (
+        THREAT_MODEL.replace("| IDOR | data | member | api | scoping | CL-T-01 | none known |\n", "")
+        .replace("`tests/a.rs::t_one`", "`tests/a.rs::t_gone`")
+        .replace("| large inputs |", "| |")
+        .replace("`tests/a.rs` |", "`tests/missing.rs` |")
+        .replace("| none: no load test yet |", "| CL-T-99 |")
+    )
+    with_threats(tree, bad)
+    errors = errs(tree)
+    assert has(errors, "no row for the Master spec threat 'IDOR'")
+    assert has(errors, "defines no test named t_gone")
+    assert has(errors, "empty 'residual risk'")
+    assert has(errors, "evidence tests/missing.rs does not exist")
+    assert has(errors, "unknown requirement CL-T-99")
+
+
+def test_stateful_feature_plans_need_state_and_threat_models(tree: Path) -> None:
+    feat = tree / check.STATEFUL_FEATURES[0]
+    (feat / "plan.md").write_text("# Plan\n\n## State model\n\nqueued -> running\n", encoding="utf-8")
+    errors = errs(tree)
+    assert has(errors, f"{check.STATEFUL_FEATURES[0]}/plan.md: missing a 'Threat model' section")
+    assert not has(errors, "missing a 'State model' section")
+    (feat / "plan.md").write_text("# Plan\n\n## State model\n\nx\n\n## Threat model\n\ny\n", encoding="utf-8")
+    assert not has(errs(tree), "plan.md: missing")
+
+
+def test_sync_feature_status_rewrites_status_and_gaps() -> None:
+    import sync_feature_status as sync
+
+    trace = {
+        "CL-FR-01": {"status": "verified"},
+        "CL-NFR-01": {"status": "implemented", "measurement": "unmeasured", "gap": "not measured"},
+    }
+    old = (
+        "# x\n\n| ID | Requirement | Status |\n|---|---|---|\n| CL-FR-01 | a | covered |\n| CL-NFR-01 | b | unmeasured |\n\n"
+        "## Known gaps\n\n- CL-NFR-01: stale text\n\nNon-goals are in decisions.md.\n"
+    )
+    new = sync.render(old, trace)
+    assert "| CL-FR-01 | a | verified |" in new
+    assert "| CL-NFR-01 | b | implemented (unmeasured) |" in new
+    assert "- CL-NFR-01: not measured" in new and "stale text" not in new
+    assert new.endswith("Non-goals are in decisions.md.\n")
+    assert sync.render(new, trace) == new
+
+
+def test_missing_stateful_plan_and_status_drift_are_reported(tree: Path) -> None:
+    (tree / check.STATEFUL_FEATURES[0] / "plan.md").unlink()
+    assert has(errs(tree), f"{check.STATEFUL_FEATURES[0]}/plan.md: missing")
+    feat = tree / "specs" / "001-x"
+    feat.mkdir(parents=True, exist_ok=True)
+    rid = IDS[0]
+    (feat / "spec.md").write_text(f"| ID | R | Status |\n|---|---|---|\n| {rid} | r | covered |\n", encoding="utf-8")
+    warnings = check.run(tree).warnings
+    assert any("specs/001-x/spec.md: Status column differs from the RTM" in w and rid in w for w in warnings)

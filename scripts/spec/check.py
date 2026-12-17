@@ -51,6 +51,11 @@ CONSTITUTION = ".specify/memory/constitution.md"
 PR_TEMPLATE = ".github/pull_request_template.md"
 TEMPLATES = ".specify/templates"
 SCHEMA = Path(__file__).resolve().parent / "traceability.schema.json"
+THREAT_MODEL = "docs/threat-model.md"
+# Feature folders whose plan.md must carry a state model and a threat model (stateful or security-
+# relevant features: server API and jobs, MCP, deploy/CI, plugins; spec §16.3 "plan").
+STATEFUL_FEATURES = ("specs/006-server-api", "specs/007-mcp", "specs/011-deploy-ci", "specs/013-plugins")
+PLAN_SECTIONS = ("state model", "threat model")
 
 # Spec §16.3. `accepted` needs a maintainer approval; agents and CI never set it.
 STATUSES = ("planned", "specified", "ready", "implemented", "verified", "accepted", "blocked")
@@ -195,8 +200,122 @@ def expected_stage(rid: str, rtm: dict[str, tuple[int, list[str]]], tstages: dic
     return SD_STAGE
 
 
+def _split_top(text: str) -> list[str]:
+    """Split on commas and ' and ' outside parentheses."""
+    parts, depth, cur = [], 0, ""
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        depth += ch == "("
+        depth -= ch == ")"
+        if depth == 0 and (ch == "," or text.startswith(" and ", i)):
+            parts.append(cur.strip())
+            cur = ""
+            i += 1 if ch == "," else 5
+            continue
+        cur += ch
+        i += 1
+    parts.append(cur.strip())
+    return [x for x in parts if x]
+
+
+def spec_threats(text: str) -> list[str]:
+    """Threats the threat model must cover: every row of the §11 table and every category of the
+    §17.3 sentence "Threat model includes ..." (a parenthesised list becomes 'untrusted input: <item>')."""
+    out: list[str] = []
+    s173 = ""
+    for section, line in spec_sections(text):
+        if section.startswith("11.") and line.startswith("|"):
+            cell = line.strip().strip("|").split("|")[0].strip()
+            if cell and not set(cell) <= set("-: ") and cell.lower() != "threat/failure":
+                out.append(cell)
+        if section.startswith("17.3."):
+            s173 += line + "\n"
+    m = re.search(r"Threat model includes (.+?)\.(?:\s|$)", s173)
+    for item in _split_top(m.group(1)) if m else []:
+        sub = re.match(r"^(.*?)\s*\((.*)\)$", item)
+        if sub:
+            out += [f"untrusted input: {x}" for x in _split_top(sub.group(2))]
+        else:
+            out.append(item)
+    return out
+
+
+def threat_model_errors(root: Path, spec_text: str, reqs: dict[str, Any]) -> list[str]:
+    """docs/threat-model.md covers every §11/§17.3 threat; each row names its attacker assumption,
+    verification and residual risk, and every cited test exists (ops: threat model check)."""
+    required = spec_threats(spec_text)
+    if not required:
+        return []
+    path = root / THREAT_MODEL
+    if not path.exists():
+        return [f"{THREAT_MODEL}: missing; it must cover the {len(required)} threats of Master spec §11 and §17.3"]
+    errors: list[str] = []
+    rows: list[dict[str, str]] = []
+    header: list[str] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("|"):
+            header = [] if not line.strip() else header
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if all(set(c) <= set("-: ") for c in cells):
+            continue
+        if not header:
+            header = [c.lower() for c in cells]
+            continue
+        if "verification" in header:
+            rows.append(dict(zip(header, cells, strict=False)))
+    need_cols = ("threat", "attacker assumption", "verification", "residual risk")
+    if not rows:
+        return [f"{THREAT_MODEL}: no threat table with columns {', '.join(need_cols)}"]
+    for i, row in enumerate(rows, 1):
+        where = f"{THREAT_MODEL} row {i} ({row.get('threat', '?')[:40]})"
+        for col in need_cols:
+            if not row.get(col):
+                errors.append(f"{where}: empty '{col}'")
+        refs = re.findall(r"`([^`\s]+)`", row.get("verification", ""))
+        ids = re.findall(r"\bCL-T-\d+\b", row.get("verification", ""))
+        if not refs and not ids and not row.get("verification", "").lower().startswith("none"):
+            errors.append(f"{where}: cite a test (path::name), a check script or a CL-T ID, or start with 'none'")
+        for ref in refs:
+            if "/" in ref or "::" in ref:
+                check_ref(root, where, ref, errors)
+        for rid in ids:
+            if rid not in reqs:
+                errors.append(f"{where}: unknown requirement {rid}")
+    threats = [r.get("threat", "").lower() for r in rows]
+    for t in required:
+        if not any(t.lower() in cell for cell in threats):
+            errors.append(f"{THREAT_MODEL}: no row for the Master spec threat '{t}'")
+    return errors
+
+
 # ---------------------------------------------------------------------------------------------
 # Evidence resolution
+
+
+FEATURE_ROW = re.compile(r"^(\|\s*((?:CL-(?:FR|NFR|T)|SD)-\d+)\s*\|.*\|)\s*([^|]*?)\s*\|\s*$")
+
+
+def status_text(entry: dict[str, Any]) -> str:
+    """Status as shown in a feature spec.md: the §16.3 status, plus '(unmeasured)' when flagged."""
+    s = str(entry.get("status", ""))
+    return f"{s} (unmeasured)" if entry.get("measurement") == "unmeasured" else s
+
+
+def feature_status_drift(root: Path, trace: dict[str, Any]) -> list[str]:
+    out = []
+    for spec in sorted((root / "specs").glob("[0-9][0-9][0-9]-*/spec.md")):
+        stale = []
+        for line in spec.read_text(encoding="utf-8").splitlines():
+            m = FEATURE_ROW.match(line)
+            if m and isinstance(trace.get(m.group(2)), dict) and m.group(3) != status_text(trace[m.group(2)]):
+                stale.append(m.group(2))
+        if stale:
+            rel = spec.relative_to(root).as_posix()
+            out.append(f"{rel}: Status column differs from the RTM for {', '.join(stale)} "
+                       f"(run python scripts/spec/sync_feature_status.py {spec.parent.name})")
+    return out
 
 
 def _strip_c_comments(src: str) -> list[str]:
@@ -467,6 +586,24 @@ def run(root: Path = ROOT, release: bool = False, today: dt.date | None = None) 
     for art in FEATURE_ARTIFACTS:
         if not (root / TEMPLATES / art).exists():
             errors.append(f"{TEMPLATES}/{art}: missing template for a feature artifact (spec §16.1)")
+
+    # §16.3: stateful and security-relevant features describe their state and threat model in plan.md.
+    for feat in STATEFUL_FEATURES:
+        plan_md = root / feat / "plan.md"
+        if not plan_md.exists():
+            errors.append(f"{feat}/plan.md: missing; it must describe the state and threat model (spec §16.3)")
+        else:
+            text = plan_md.read_text(encoding="utf-8")
+            headings = {h.strip().lower() for h in re.findall(r"^#+\s*(.+)$", text, flags=re.M)}
+            for sec in PLAN_SECTIONS:
+                if not any(h.startswith(sec) for h in headings):
+                    errors.append(f"{feat}/plan.md: missing a '{sec.capitalize()}' section (spec §16.3)")
+
+    # §11/§17.3: the threat model covers every listed threat and cites only existing tests.
+    errors += threat_model_errors(root, spec_text, reqs)
+
+    # The Status column of specs/*/spec.md mirrors the RTM (scripts/spec/sync_feature_status.py).
+    warnings += feature_status_drift(root, trace)
 
     # SD-06: the PR template asks for every required field.
     tpl = root / PR_TEMPLATE
