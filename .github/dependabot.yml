@@ -1,0 +1,25 @@
+# Dependency update proposals (SD-12, CL-NFR-20). Every update arrives as a reviewed pull request that
+# runs the full CI (supply-chain, tests, e2e); nothing merges automatically. GitHub Actions stay pinned by
+# commit SHA with the version in a comment; Dependabot rewrites both.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      actions: {patterns: ["*"]}
+  - package-ecosystem: cargo
+    directory: /
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 5
+  - package-ecosystem: uv
+    directory: /
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directories: [/web, /sdk/typescript]
+    schedule: {interval: weekly}
+    open-pull-requests-limit: 5
+  - package-ecosystem: docker
+    directories: [/deploy/docker]
+    schedule: {interval: weekly}
