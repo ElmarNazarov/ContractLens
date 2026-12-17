@@ -1,5 +1,6 @@
-# GitLab CI template: contract drift and regression gate for a repository that uses ContractLens.
-# Include it from your .gitlab-ci.yml. The job never publishes anything; it only fails the pipeline.
+# GitLab CI template: contract regression and drift gate for a repository that uses ContractLens.
+# Include it from your .gitlab-ci.yml. The job never publishes anything; it only fails the
+# pipeline and keeps the JSON results as artifacts.
 #
 #   include: {local: deploy/ci/gitlab-ci.yml}
 #
@@ -7,8 +8,19 @@
 # (the server image plus git) and set CONTRACTLENS_IMAGE to it. The server image alone has no
 # git. The entrypoint is overridden so that any image whose ENTRYPOINT is a server still runs
 # the script in a shell.
-# Exit codes: 2 invalid input or policy, 3 validated violation or breaking drift,
-# 4 inconclusive (unknown proof or non-breaking drift that needs re-verification).
+#
+# What it does:
+#   1. verify every mapping (CONTRACTLENS_MAPPINGS) and gate each result. The gate is strict by
+#      default (CONTRACTLENS_STRICT=1): an UNKNOWN, narrowed or stale result fails like a
+#      violation would. CONTRACTLENS_STRICT=0 defers to the project's policy.strictGate; the
+#      template never loosens a threshold or a policy by itself.
+#   2. compare every modified, renamed or deleted schema under CONTRACTLENS_SCHEMAS with the
+#      merge request's target branch (or the default branch) and report affected mappings. A
+#      deleted schema that contractlens.yaml still references is a breaking change.
+#   3. keep every JSON document in contractlens-report/ (artifacts, also on failure).
+# All mappings and schemas are checked; the job then exits with the first failing code:
+# 2 invalid input or policy, 3 validated violation or breaking drift, 4 inconclusive, unknown or
+# stale (strict) or drift that needs re-verification, 5 infrastructure (e.g. no solver).
 contractlens:gate:
   image:
     name: ${CONTRACTLENS_IMAGE}
@@ -16,20 +28,65 @@ contractlens:gate:
   stage: test
   variables:
     CONTRACTLENS_SOLVER: z3
+    # Project directory inside the repository, mapping glob, schema directory, strict gate.
+    CONTRACTLENS_DIR: "."
+    CONTRACTLENS_MAPPINGS: "mappings/*.yaml"
+    CONTRACTLENS_SCHEMAS: "schemas/"
+    CONTRACTLENS_STRICT: "1"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - "${CONTRACTLENS_DIR}/contractlens-report/"
   script:
-    # Re-verify every mapping; exit 3 (violation) or 4 (inconclusive) fails the job.
-    - for m in mappings/*.yaml; do contractlens verify "$m" || exit $?; done
-    # Compare each changed schema with the default branch and report affected mappings.
-    - git fetch --depth=1 origin "$CI_DEFAULT_BRANCH"
+    - cd "${CONTRACTLENS_DIR:-.}"
+    - R=contractlens-report; status=0; mkdir -p "$R"
+    - strict="--strict"; if [ "${CONTRACTLENS_STRICT:-1}" = 0 ]; then strict=""; fi
+    # Verify and gate every mapping; the result id comes from the verify document.
+    - |
+      for m in ${CONTRACTLENS_MAPPINGS:-mappings/*.yaml}; do
+        [ -e "$m" ] || continue
+        n="$(basename "$m" .yaml)"
+        code=0
+        contractlens --report "$R/verify-$n.json" verify "$m" || code=$?
+        id="$(sed -n 's/^  "resultId": "\([^"]*\)".*/\1/p' "$R/verify-$n.json" | head -n 1)"
+        # The gate decides on a stored result (policy applies there); 2 (nothing stored) and
+        # 5 (infrastructure, e.g. no solver) stand as they are.
+        if [ -n "$id" ] && [ "$code" != 5 ]; then
+          code=0
+          contractlens --report "$R/gate-$n.json" gate "$id" $strict || code=$?
+        fi
+        if [ "$code" != 0 ] && [ "$status" = 0 ]; then status=$code; fi
+      done
+    # Compare each changed schema with the target branch and report affected mappings.
+    - base="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
+    - git fetch --depth=1 origin "$base"
     - |
       old_dir="$(mktemp -d)"
-      for s in $(git diff --name-only --diff-filter=M "origin/$CI_DEFAULT_BRANCH" -- schemas/); do
-        # Keep the original relative path so the format is detected from the file name
-        # (and the schema name from its stem) exactly as for the new revision.
-        mkdir -p "$old_dir/$(dirname "$s")"
-        git show "origin/$CI_DEFAULT_BRANCH:$s" > "$old_dir/$s" || exit 5
-        for m in mappings/*.yaml; do contractlens drift "$old_dir/$s" "$s" --mapping "$m" || exit $?; done
-      done
+      tab="$(printf '\t')"
+      git diff --relative --name-status -M --diff-filter=MRD "origin/$base" -- "${CONTRACTLENS_SCHEMAS:-schemas/}" > "$old_dir/changes"
+      while IFS="$tab" read -r st a b; do
+        new="${b:-$a}"
+        n="$(printf '%s' "$new" | tr '/' '_')"
+        if [ "${st#D}" != "$st" ]; then
+          if grep -qF "$a" contractlens.yaml 2>/dev/null; then
+            echo "BREAKING: $a was deleted but contractlens.yaml still references it" | tee "$R/drift-$n.txt"
+            if [ "$status" = 0 ]; then status=3; fi
+          fi
+          continue
+        fi
+        # Keep the new relative path so the format is detected from the file name (and the
+        # schema name from its stem) exactly as for the new revision.
+        mkdir -p "$old_dir/$(dirname "$new")"
+        git show "origin/$base:./$a" > "$old_dir/$new" || exit 5
+        for m in ${CONTRACTLENS_MAPPINGS:-mappings/*.yaml}; do
+          [ -e "$m" ] || continue
+          code=0
+          contractlens --report "$R/drift-$n-$(basename "$m" .yaml).json" drift "$old_dir/$new" "$new" --mapping "$m" || code=$?
+          if [ "$code" != 0 ] && [ "$status" = 0 ]; then status=$code; fi
+        done
+      done < "$old_dir/changes"
+    - exit "$status"
