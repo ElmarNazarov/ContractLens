@@ -13,6 +13,8 @@ RUN rustup toolchain install ${NIGHTLY} --profile minimal --component llvm-tools
 RUN /opt/venv/bin/pip install --no-cache-dir uv==0.14.0 pip-audit==2.10.1 mypy==2.5.0 ruff==0.17.8 \
     pytest==9.2.0 pytest-cov==7.1.0 coverage==7.18.0
 ENV CONTRACTLENS_COVERAGE_TOOLCHAIN=${NIGHTLY}
+# scripts/ops/sbom.sh uses `npm sbom` (npm >= 10); the base image has Debian's npm 9.2.
+RUN npm install -g --no-audit --no-fund npm@10.9.11
 # Release verification (scripts/release/test-verify.sh) and the secret scan, checksum-verified; the same
 # versions as the CI supply-chain job.
 ARG COSIGN_VERSION=v3.1.7
