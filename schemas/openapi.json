@@ -300,6 +300,69 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "impactedObligations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "entity",
+                      "path",
+                      "kind",
+                      "role"
+                    ],
+                    "properties": {
+                      "entity": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "type": "string"
+                      },
+                      "impact": {
+                        "type": "string",
+                        "enum": [
+                          "breaking",
+                          "narrowing",
+                          "widening",
+                          "reverify",
+                          "neutral"
+                        ]
+                      },
+                      "breaking": {
+                        "type": "boolean"
+                      },
+                      "obligations": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "nodes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "output",
+                            "at"
+                          ],
+                          "properties": {
+                            "output": {
+                              "type": "string"
+                            },
+                            "at": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
