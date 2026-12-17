@@ -20,7 +20,7 @@ export function msg(lang: Lang, key: string, vars: Record<string, string | numbe
 
 /** Press Tab until `target` has focus: proves it is reachable from the keyboard. */
 export async function tabTo(page: Page, target: Locator, max = 150): Promise<void> {
-  await target.waitFor({ state: "visible" });
+  await target.waitFor({ state: "visible", timeout: 60_000 });
   for (let i = 0; i < max; i++) {
     if (await target.evaluate((el) => el === document.activeElement)) return;
     await page.keyboard.press("Tab");

@@ -31,7 +31,7 @@ function Preview({ jobId, index, a }: { jobId: string; index: number; a: Json })
   const id = `preview-${index}`;
   return (
     <>
-      <button type="button" className="quiet small" aria-expanded={open} aria-controls={id} onClick={toggle}>{open ? t("adapter.hidePreview") : t("adapter.preview")}</button>
+      <button type="button" className="quiet small" aria-expanded={open} aria-controls={id} onClick={toggle}>{open ? t("adapter.hidePreview") : t("adapter.preview")}<span className="sr-only"> {a.path}</span></button>
       {open && (
         <div id={id} className="preview">
           <ErrorBox error={error} />

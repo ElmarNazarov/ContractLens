@@ -197,8 +197,9 @@ describe("adapters", () => {
     const src = '<img src=x onerror="alert(1)"><script>alert(2)</script>';
     mockFetch(() => ({ body: new TextEncoder().encode(src) }));
     const { container } = wrap(<Artifacts job={job} />);
-    expect(screen.getAllByRole("button", { name: "Preview" }).length).toBe(1);
-    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    // jsdom joins the visible label and the screen-reader path without the space browsers keep.
+    expect(screen.getAllByRole("button", { name: /^Preview/ }).length).toBe(1);
+    await userEvent.click(screen.getByRole("button", { name: /^Preview\s*ts\/index\.mjs$/ }));
     const pre = await screen.findByLabelText("Preview of ts/index.mjs");
     expect(pre.textContent).toBe(src);
     expect(container.querySelector("img, script")).toBeNull();
