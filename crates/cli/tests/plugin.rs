@@ -63,7 +63,8 @@ fn avro_plugin_is_sandboxed_and_pinned() {
         .iter()
         .map(|f| f["type"]["kind"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(kinds, ["identifier", "enum", "decimal", "string", "opaque"]);
+    // An Avro decimal is a two's-complement byte string: opaque (CL-FR-06).
+    assert_eq!(kinds, ["identifier", "enum", "opaque", "string", "opaque"]);
     assert!(
         s.diagnostics
             .iter()
