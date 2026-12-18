@@ -23,7 +23,7 @@
         "kind",
         "state"
       ],
-      "help": "Jobs by kind (verify, compile, drift, compose, bundle) and state (queued, running, done, failed, cancelled)."
+      "help": "Jobs by kind (verify, compile, drift, compose, bundle) and state (queued, running, succeeded, failed, cancelled)."
     },
     "contractlens_job_duration_seconds": {
       "type": "histogram",
