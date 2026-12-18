@@ -1,4 +1,5 @@
 //! REST API /v1 (§9, §17.1).
+use crate::ai::{job_repairs, suggest_mapping};
 use crate::auth::{Perm, Principal, Role, require};
 use crate::db::{new_id, now_ms};
 use crate::problem::{ApiResult, Problem};
@@ -75,6 +76,7 @@ pub fn router(st: St) -> Router {
         .route("/verification-jobs/{id}/events", get(job_events))
         .route("/verification-jobs/{id}/obligations", get(job_obligations))
         .route("/verification-jobs/{id}/witnesses", get(job_witnesses))
+        .route("/verification-jobs/{id}/repairs", post(job_repairs))
         .route("/verification-jobs/{id}/cancel", post(cancel_job))
         .route("/compilation-jobs/{id}", get(get_job))
         .route("/compilation-jobs/{id}/events", get(job_events))
@@ -197,11 +199,11 @@ async fn guard(State(st): State<St>, req: Request, next: Next) -> Response {
 
 // ------------------------------------------------------------------ helpers
 
-fn who(st: &St, h: &HeaderMap) -> ApiResult<Principal> {
+pub(crate) fn who(st: &St, h: &HeaderMap) -> ApiResult<Principal> {
     st.auth.authenticate(h)
 }
 
-async fn load(st: &St, kind: &str, id: &str) -> ApiResult<Value> {
+pub(crate) async fn load(st: &St, kind: &str, id: &str) -> ApiResult<Value> {
     st.db
         .get(kind, id)
         .await
@@ -210,7 +212,7 @@ async fn load(st: &St, kind: &str, id: &str) -> ApiResult<Value> {
 }
 
 /// Load an object and its project, enforcing `perm` (404 for non-members).
-async fn scoped(
+pub(crate) async fn scoped(
     st: &St,
     p: &Principal,
     kind: &str,
@@ -304,7 +306,7 @@ async fn page(
     Ok(Json(json!({"items": items, "nextCursor": next})))
 }
 
-fn body<T: serde::de::DeserializeOwned>(b: &Bytes) -> ApiResult<T> {
+pub(crate) fn body<T: serde::de::DeserializeOwned>(b: &Bytes) -> ApiResult<T> {
     serde_json::from_slice(b).map_err(|e| Problem::invalid(format!("invalid request body: {e}")))
 }
 
@@ -869,7 +871,7 @@ struct NewMapping {
 }
 
 /// Type-check mapping text against the project's schema revisions.
-async fn check_text(
+pub(crate) async fn check_text(
     st: &St,
     pid: &str,
     text: &str,
@@ -1076,102 +1078,6 @@ async fn validate_mapping(
     .await?;
     Ok(Json(
         json!({"ok": c["ok"], "irDigest": c["irDigest"], "diagnostics": c["diagnostics"]}),
-    ))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SuggestReq {
-    source: String,
-    target: String,
-    #[serde(default)]
-    use_model: bool,
-}
-
-async fn suggest_mapping(
-    State(st): State<St>,
-    h: HeaderMap,
-    Path(id): Path<String>,
-    raw: Bytes,
-) -> ApiResult<Json<Value>> {
-    let p = who(&st, &h)?;
-    let (m, proj) = scoped(&st, &p, "mapping", &id, Perm::Write).await?;
-    let b: SuggestReq = body(&raw)?;
-    let pid = m["projectId"].as_str().unwrap_or("").to_string();
-    let schemas = st
-        .db
-        .list("schema", Some(&pid), None, 10_000)
-        .await
-        .map_err(Problem::internal)?;
-    let ent = async |r: &str| -> ApiResult<contractlens_core::schema::Ty> {
-        let (name, e) = r
-            .split_once('#')
-            .map(|(a, b)| (a, Some(b)))
-            .unwrap_or((r, None));
-        let s = schemas
-            .iter()
-            .find(|s| s["name"] == name)
-            .ok_or_else(|| Problem::invalid(format!("schema '{name}' does not exist")))?;
-        let rev = load(
-            &st,
-            "schema_revision",
-            s["latestRevisionId"].as_str().unwrap_or(""),
-        )
-        .await?;
-        let ir: SchemaIr = serde_json::from_value(rev["ir"].clone()).map_err(Problem::internal)?;
-        ir.resolve_entity(e).map_err(Problem::invalid)
-    };
-    let src = ent(&b.source).await?;
-    let tgt = ent(&b.target).await?;
-    if b.use_model {
-        let Some(url) = &st.cfg.ai_worker_url else {
-            return Err(Problem::denied("the model provider is off on this server"));
-        };
-        if proj["aiConsent"] != json!(true) {
-            return Err(Problem::denied(
-                "the project has not consented to model-backed suggestions",
-            ));
-        }
-        // Only names, types and annotations leave the service: never sample values.
-        let req = json!({"source": {"ref": b.source, "type": src}, "target": {"ref": b.target, "type": tgt}});
-        let mut call = st
-            .http
-            .post(format!("{}/v1/suggest", url.trim_end_matches('/')))
-            .json(&req);
-        if let Some(tok) = &st.ai_worker_token {
-            call = call.bearer_auth(tok);
-        }
-        let r = call.send().await.map_err(Problem::internal)?;
-        if !r.status().is_success() {
-            return Err(Problem::new(
-                StatusCode::BAD_GATEWAY,
-                "INTERNAL_ERROR",
-                "AI worker failed",
-            ));
-        }
-        let mut v: Value = r.json().await.map_err(Problem::internal)?;
-        // The model output is untrusted: it is type-checked before it is returned.
-        let draft = v["draft"].as_str().unwrap_or("").to_string();
-        let check = check_text(&st, &pid, &draft, &BTreeMap::new()).await;
-        v["origin"] = json!("model");
-        v["reviewRequired"] = json!(true);
-        v["typeCheck"] = match check {
-            Ok(c) => json!({"ok": c["ok"], "diagnostics": c["diagnostics"]}),
-            Err(e) => json!({"ok": false, "message": e.message, "diagnostics": e.fields}),
-        };
-        st.audit(
-            &pid,
-            &p,
-            "mapping.suggest.model",
-            &id,
-            json!({"bytesSent": req.to_string().len()}),
-        )
-        .await?;
-        return Ok(Json(v));
-    }
-    let draft = contractlens_engine::suggest::draft(&b.source, &b.target, &src, &tgt);
-    Ok(Json(
-        json!({"origin": "deterministic", "reviewRequired": true, "draft": draft}),
     ))
 }
 

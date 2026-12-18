@@ -1,4 +1,5 @@
-"""Regenerate schemas/openapi.json from the axum router in crates/server/src/api.rs.
+"""Regenerate schemas/openapi.json from the axum router in crates/server/src/api.rs
+(handlers in api.rs and ai.rs).
 
 Request bodies are derived from the serde request structs the handlers parse (field names,
 types, required fields and `deny_unknown_fields`); success status codes and media types from
@@ -16,8 +17,10 @@ import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
 API = root / "crates/server/src/api.rs"
+AI = root / "crates/server/src/ai.rs"
 SOURCES = [
     API,
+    AI,
     root / "crates/verify/src/smt.rs",
     root / "crates/cli/src/engine.rs",
 ]
@@ -243,6 +246,95 @@ RESPONSES = {
     "AuditEvent": obj(["id", "projectId", "principal", "action", "target"], {"at": TS, "details": {"type": "object"}}),
     "Validation": {"type": "object", "required": ["valid"], "properties": {"valid": {"type": "boolean"}}},
     "Object": {"type": "object"},
+    # AI-assisted suggestions and repairs (crates/server/src/ai.rs; CL-FR-09, CL-FR-27).
+    "Evidence": {
+        "type": "object",
+        "required": ["kind", "ref"],
+        "properties": {
+            "kind": {"type": "string", "enum": ["source_field", "target_field", "annotation", "rule"]},
+            "ref": {"type": "string"},
+        },
+    },
+    "SourceRef": obj(
+        ["schema", "schemaRevisionId", "path"],
+        {
+            "exists": {"type": "boolean", "description": "Whether the source schema revision has this path"},
+            "loc": {"type": ["object", "null"], "description": "Importer source location (pointer, line)"},
+        },
+    ),
+    "TypeCheck": {
+        "type": "object",
+        "required": ["ok", "diagnostics"],
+        "properties": {"ok": {"type": "boolean"}, "diagnostics": {"type": "array", "items": {"type": "object"}}},
+    },
+    "SuggestionQuestion": obj(["about", "text"]),
+    "SuggestionCandidate": obj(
+        ["target", "origin"],
+        {
+            "expr": {"type": "object", "description": "DSL expression AST"},
+            "origin": {"type": "string", "enum": ["deterministic", "model"]},
+            "rank": {"type": "integer", "minimum": 1},
+            "score": {"type": "integer"},
+            "exact": {"type": "boolean"},
+            "selected": {"type": "boolean", "description": "Projected into the draft"},
+            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+            "evidence": {"type": "array", "items": ref("Evidence")},
+            "sourceRefs": {"type": "array", "items": ref("SourceRef")},
+            "typeCheck": ref("TypeCheck"),
+        },
+    ),
+    "Suggestion": obj(
+        ["suggestionId", "origin", "draft"],
+        {
+            "origin": {"type": "string", "enum": ["deterministic", "model"]},
+            "provider": {},
+            "locality": {"type": ["string", "null"], "enum": ["local", "external", None]},
+            "redactions": {"type": "integer"},
+            "source": obj(["ref", "schemaRevisionId"]),
+            "target": obj(["ref", "schemaRevisionId"]),
+            "candidates": {"type": "array", "items": ref("SuggestionCandidate")},
+            "questions": {"type": "array", "items": ref("SuggestionQuestion")},
+            "rejected": {"type": "array", "items": {"type": "object"}},
+            "notes": {"type": "array", "items": {"type": "string"}},
+            "draft": {"type": "string", "description": "YAML projection of the selected candidates; never stored"},
+            "typeCheck": ref("TypeCheck"),
+            "weakensContract": {"type": "boolean"},
+            "weakenings": {"type": "array", "items": {"type": "string"}},
+            "reviewRequired": {"const": True},
+            "stored": {"const": False},
+        },
+    ),
+    "RepairCandidates": obj(
+        ["jobId", "origin"],
+        {
+            "obligation": {"type": ["string", "null"]},
+            "origin": {"type": "string", "enum": ["deterministic", "model"]},
+            "repairs": {"type": "array", "items": {"type": "object"}, "description": "Deterministic repair templates"},
+            "candidates": {
+                "type": "array",
+                "items": obj(
+                    ["origin", "summary"],
+                    {
+                        "origin": {"const": "model"},
+                        "patch": {"type": "object"},
+                        "weakensContract": {"type": "boolean"},
+                        "weakenings": {"type": "array", "items": {"type": "string"}},
+                        "reviewerRole": {"type": "string", "enum": ["none", "domain_reviewer", "target_schema_owner"]},
+                        "evidence": {"type": "array", "items": ref("Evidence")},
+                        "questions": {"type": "array", "items": ref("SuggestionQuestion")},
+                        "typeCheck": ref("TypeCheck"),
+                        "dryRun": {"type": ["object", "null"], "description": "Bounded re-verification; not stored, not a gate"},
+                        "requiresReview": {"const": True},
+                        "requiresRerun": {"const": True},
+                    },
+                ),
+            },
+            "questions": {"type": "array", "items": ref("SuggestionQuestion")},
+            "rejected": {"type": "array", "items": {"type": "object"}},
+            "reviewRequired": {"const": True},
+            "stored": {"const": False},
+        },
+    ),
 }
 for item in [
     "Project",
@@ -288,7 +380,7 @@ RESPONSE_OF = {
     "list_mapping_revisions": "MappingRevisionPage",
     "add_mapping_revision": "MappingRevision",
     "validate_mapping": "Object",
-    "suggest_mapping": "Object",
+    "suggest_mapping": "Suggestion",
     "approve_mapping": "MappingVersion",
     "list_versions": "MappingVersionPage",
     "get_version": "MappingVersion",
@@ -303,6 +395,7 @@ RESPONSE_OF = {
     "job_events": None,
     "job_obligations": "Object",
     "job_witnesses": "Object",
+    "job_repairs": "RepairCandidates",
     "cancel_job": "Job",
     "compile_diagnostics": "Object",
     "compile_artifacts": "Object",
@@ -327,7 +420,7 @@ STATUS_TEXT = {"200": "OK", "201": "Created", "202": "Accepted"}
 def handlers(src: str) -> dict:
     """Handler source by name (from `async fn name(` to the next top-level item)."""
     out = {}
-    for m in re.finditer(r"^async fn (\w+)\((.*?)^\}", src, re.S | re.M):
+    for m in re.finditer(r"^(?:pub(?:\(crate\))? )?async fn (\w+)\((.*?)^\}", src, re.S | re.M):
         out[m.group(1)] = m.group(0)
     return out
 
@@ -377,7 +470,7 @@ def problem_codes() -> list:
 
 def build() -> dict:
     src = API.read_text(encoding="utf-8")
-    hs = handlers(src)
+    hs = handlers(src) | handlers(AI.read_text(encoding="utf-8"))
     paths = {}
     for m in re.finditer(r'\.route\(\s*"([^"]+)",\s*([^)]+\)(?:\s*\.\w+\([^)]+\))*),?\s*\)', src):
         p, h = m.group(1), m.group(2)

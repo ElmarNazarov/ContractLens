@@ -297,7 +297,10 @@ fn annotation_evidence(side: &str, f: &Field) -> Vec<Evidence> {
     let a = &f.annotations;
     let mut out = vec![];
     if a.unit.is_some() {
-        out.push(Evidence::new("annotation", format!("{side}:{}#unit", f.name)));
+        out.push(Evidence::new(
+            "annotation",
+            format!("{side}:{}#unit", f.name),
+        ));
     }
     if a.identity {
         out.push(Evidence::new(
@@ -401,7 +404,12 @@ pub fn candidates(src: &Ty, tgt: &Ty) -> Suggestion {
             mine.push(Candidate {
                 target: t.name.clone(),
                 source: s.name.clone(),
-                exact: sc == 100 && s.ty == t.ty,
+                // Same name and type, and no conflicting reviewed units.
+                exact: sc == 100
+                    && s.ty == t.ty
+                    && (s.annotations.unit.is_none()
+                        || t.annotations.unit.is_none()
+                        || s.annotations.unit == t.annotations.unit),
                 expr: p.expr,
                 origin: "deterministic".into(),
                 rank: mine.len() as u32 + 1,
@@ -693,7 +701,12 @@ mod tests {
         let s = rec(vec![
             Field::new("id", Ty::string(), true, false),
             Field::new("qty", Ty::int(), true, false),
-            Field::new("price", contractlens_core::typecheck::dec_ty(3), true, false),
+            Field::new(
+                "price",
+                contractlens_core::typecheck::dec_ty(3),
+                true,
+                false,
+            ),
             Field::new("state", en(&["a", "b"]), true, false),
         ]);
         let t = rec(vec![
@@ -705,11 +718,17 @@ mod tests {
         ]);
         let y = draft("a#A", "b#B", &s, &t);
         assert!(y.contains("review before approval"), "{y}");
-        assert!(y.contains("\"qty_text\": {op: to_string, value: {op: field, path: \"qty\"}}"), "{y}");
+        assert!(
+            y.contains("\"qty_text\": {op: to_string, value: {op: field, path: \"qty\"}}"),
+            "{y}"
+        );
         assert!(y.contains("op: exact_minor_units"), "{y}");
         assert!(y.contains("# TODO missing_one (required, bool)"), "{y}");
         // Only the uncovered required field is an error: no parse error, no bad cast.
-        assert_eq!(check(&y, &s, &t), vec!["TYPE_REQUIRED_UNASSIGNED".to_string()]);
+        assert_eq!(
+            check(&y, &s, &t),
+            vec!["TYPE_REQUIRED_UNASSIGNED".to_string()]
+        );
     }
 
     #[test]

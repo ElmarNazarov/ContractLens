@@ -36,6 +36,7 @@ uuid = { version = "1.29.3", features = ["v4"] }
 jsonwebtoken = "12.0.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "json"], optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

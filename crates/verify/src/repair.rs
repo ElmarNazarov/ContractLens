@@ -681,7 +681,7 @@ fn target_validity(ir: &Ir, id: &str, w: &Witness, out: &mut Vec<Repair>) {
         out.push(r(
             id,
             "restrict_domain",
-            format!("Or require the source value with an approved domain rule (the runtime guard rejects inputs without it)."),
+            "Or require the source value with an approved domain rule (the runtime guard rejects inputs without it).".to_string(),
             format!("domain:\n  {src}: {{{}: true}}", if case == "on_null" { "notNull" } else { "required" }),
             true,
             ReviewerRole::DomainReviewer,
