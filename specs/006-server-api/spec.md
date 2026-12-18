@@ -4,6 +4,17 @@
 
 Versioned REST API with problem+json errors, idempotency keys, cursor pagination, SSE job events, role-based access with separation of duties, approval revocation, audit export and leased background jobs.
 
+Governance surface (all project-scoped; non-members get 404, missing permission 403):
+
+- Project settings and policy: `PATCH /v1/projects/{id}` (`aiConsent` "off" | "local" | "external", legacy booleans mapped; `allowSelfApproval`, Owner only) and `GET`/`PUT /v1/projects/{id}/policy` (Owner or Admin; `requireVerified`, `strictGate`, `requireSignature`, `retention`, `domainReviewers`, Owner only). Every change is a new policy version with a sha256 hash, kept in `/policy/versions` and audited with old and new values. Jobs and bundles record `policyVersion` and `policyHash`.
+- Approval requests (`compile-unverified`, `bundle-unverified`, `loss-acceptance`): bound to the target's digest, expiring, idempotent request, approve and deny. An expired, denied or foreign request never authorizes.
+- Domain review of contract weakenings: `approve_mapping` compares a revision with the mapping's latest approved version (`contractlens_core::weakening::diff`). A revision that weakens the contract needs a domain reviewer other than its author, or an approved `loss-acceptance` request; the weakenings are stored on the version and in the audit record. `lossPolicy.reviewer` authorizes nothing.
+- Annotation sets per schema revision (submit, approve with separation of duties, revoke), applied when mappings are type-checked; a review marks dependent proofs and bundles stale.
+- Approved external references (`$ref` allowlist: uri, sha256, text in the content store); schema revisions record `sourceUri`, `namespace`, `limits`, `importerVersion`, `csvInfer` and the `approvedRefs` they used. `plugin:` formats return UNSUPPORTED (no plugin installation over REST).
+- Staleness of results: compile artifacts and bundles report `stale`, `staleReason` and `unverified`, derived from the linked verification job; downloads carry `X-ContractLens-Stale` and `X-ContractLens-Unverified`.
+- Console lists: project jobs (`?kind=&state=`), drift checks, webhook deliveries (Manage), bundles of a mapping version.
+- Native GitLab webhooks (`auth: gitlab-token` bindings; see SECURITY.md for the weaker replay protection).
+
 ## Requirements
 
 | ID | Requirement | Status |
