@@ -417,7 +417,10 @@ mod tests {
         );
         let w = diff(Some(&b), &c);
         assert_eq!(kinds(&w), vec![WeakeningKind::EquivalenceWidened]);
-        assert!(!w[0].detail.contains("paid = void"), "only new pairs: {w:?}");
+        assert!(
+            !w[0].detail.contains("paid = void"),
+            "only new pairs: {w:?}"
+        );
         // Splitting a class is a strengthening.
         assert!(diff(Some(&c), &b).is_empty());
         assert!(diff(Some(&b), &a).is_empty());
@@ -425,7 +428,11 @@ mod tests {
 
     #[test]
     fn tolerances_are_compared_exactly() {
-        let t = |v: &str| spec(&format!("mode: preserve_selected\npreserve: [{{path: n, tolerance: '{v}'}}]"));
+        let t = |v: &str| {
+            spec(&format!(
+                "mode: preserve_selected\npreserve: [{{path: n, tolerance: '{v}'}}]"
+            ))
+        };
         assert_eq!(
             kinds(&diff(Some(&t("0.01")), &t("0.010000001"))),
             vec![WeakeningKind::ToleranceWidened]
@@ -442,7 +449,11 @@ mod tests {
 
     #[test]
     fn narrowed_domains_are_weakenings_and_widened_ones_are_not() {
-        let d = |r: &str| spec(&format!("mode: preserve_selected\npreserve: [x]\ndomain: {{n: {r}}}"));
+        let d = |r: &str| {
+            spec(&format!(
+                "mode: preserve_selected\npreserve: [x]\ndomain: {{n: {r}}}"
+            ))
+        };
         let base = d("{min: '0', max: '100', values: null}");
         assert_eq!(
             kinds(&diff(Some(&base), &d("{min: '1', max: '100'}"))),
@@ -457,7 +468,11 @@ mod tests {
             diff(Some(&base), &spec("mode: preserve_selected\npreserve: [x]")).is_empty(),
             "dropping a rule widens the proved domain"
         );
-        let v = |vals: &str| spec(&format!("mode: preserve_selected\npreserve: [x]\ndomain: {{s: {{values: [{vals}]}}}}"));
+        let v = |vals: &str| {
+            spec(&format!(
+                "mode: preserve_selected\npreserve: [x]\ndomain: {{s: {{values: [{vals}]}}}}"
+            ))
+        };
         assert_eq!(
             kinds(&diff(Some(&v("a, b, c")), &v("a, b"))),
             vec![WeakeningKind::DomainNarrowed]
@@ -468,16 +483,26 @@ mod tests {
         assert!(w[0].detail.contains("notNull"), "{w:?}");
         let t = spec("mode: preserve_selected\npreserve: [x]\ntargetDomain: {y: {maxLen: 3}}");
         assert_eq!(
-            kinds(&diff(Some(&spec("mode: preserve_selected\npreserve: [x]")), &t)),
+            kinds(&diff(
+                Some(&spec("mode: preserve_selected\npreserve: [x]")),
+                &t
+            )),
             vec![WeakeningKind::TargetDomainNarrowed]
         );
     }
 
     #[test]
     fn unparsable_bounds_count_as_narrowed() {
-        let d = |r: &str| spec(&format!("mode: preserve_selected\npreserve: [x]\ndomain: {{n: {r}}}"));
+        let d = |r: &str| {
+            spec(&format!(
+                "mode: preserve_selected\npreserve: [x]\ndomain: {{n: {r}}}"
+            ))
+        };
         assert_eq!(
-            kinds(&diff(Some(&d("{min: '2020-01-01'}")), &d("{min: '2019-12-31'}"))),
+            kinds(&diff(
+                Some(&d("{min: '2020-01-01'}")),
+                &d("{min: '2019-12-31'}")
+            )),
             vec![WeakeningKind::DomainNarrowed]
         );
     }
@@ -493,8 +518,10 @@ mod tests {
         let k = kinds(&diff(Some(&b), &c));
         assert_eq!(k, vec![WeakeningKind::ModeChanged]);
         // In bijective mode every field stays preserved: dropping it from the list is not loss.
-        assert!(!kinds(&diff(Some(&spec("mode: bijective\npreserve: [x, s]")), &c))
-            .contains(&WeakeningKind::PreserveRemoved));
+        assert!(
+            !kinds(&diff(Some(&spec("mode: bijective\npreserve: [x, s]")), &c))
+                .contains(&WeakeningKind::PreserveRemoved)
+        );
         let e = spec("mode: explicit_loss\nlossPolicy: {allow: [z]}");
         let f = spec("mode: explicit_loss\nlossPolicy: {allow: [z, w]}");
         let w = diff(Some(&e), &f);
@@ -507,8 +534,12 @@ mod tests {
 
     #[test]
     fn complement_changes_are_listed() {
-        let a = spec("mode: lens\npreserve: [x]\nlossPolicy: {complement: enabled}\ncomplement: {fields: [z], ttlSeconds: 60}");
-        let b = spec("mode: lens\npreserve: [x]\nlossPolicy: {complement: enabled}\ncomplement: {fields: [z, w], ttlSeconds: 3600, allowSensitive: true}");
+        let a = spec(
+            "mode: lens\npreserve: [x]\nlossPolicy: {complement: enabled}\ncomplement: {fields: [z], ttlSeconds: 60}",
+        );
+        let b = spec(
+            "mode: lens\npreserve: [x]\nlossPolicy: {complement: enabled}\ncomplement: {fields: [z, w], ttlSeconds: 3600, allowSensitive: true}",
+        );
         let k = kinds(&diff(Some(&a), &b));
         assert_eq!(
             k,
@@ -518,7 +549,9 @@ mod tests {
                 WeakeningKind::ComplementRetentionExtended
             ]
         );
-        let c = spec("mode: lens\npreserve: [x]\nlossPolicy: {complement: enabled}\ncomplement: {fields: [z]}");
+        let c = spec(
+            "mode: lens\npreserve: [x]\nlossPolicy: {complement: enabled}\ncomplement: {fields: [z]}",
+        );
         assert_eq!(
             kinds(&diff(Some(&a), &c)),
             vec![WeakeningKind::ComplementRetentionExtended]
