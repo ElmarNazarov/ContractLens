@@ -153,7 +153,8 @@ config_tgz() {
 verify() {
   dir=$1; stage=$2
   [ -f "$dir/SHA256SUMS" ] && [ -f "$dir/manifest.json" ] || die "$dir: not a backup (SHA256SUMS, manifest.json)"
-  ( cd "$dir" && sha256sum -c --quiet SHA256SUMS ) || die "$dir: checksum mismatch"
+  # No --quiet: BusyBox (the Alpine backup images) lacks it; print only the failing lines.
+  sums=$(cd "$dir" && sha256sum -c SHA256SUMS 2>&1) || { printf '%s\n' "$sums" | grep -v ': OK$' >&2; die "$dir: checksum mismatch"; }
   decrypt_to "$dir" metadata.dump "$stage/metadata.dump"
   decrypt_to "$dir" data.tgz "$stage/data.tgz"
   mkdir -p "$stage/data"
@@ -198,15 +199,18 @@ restore() {
   fi
   # 4. Swap. The previous state is kept for rollback.
   [ "$MODE" = compose ] && $COMPOSE stop api worker
+  kept="no previous database"
+  pre_db=contractlens_pre_restore_$(printf %s "$STAMP" | tr 'A-Z' 'a-z')  # unquoted identifiers fold to lower case
   if [ "$(psql_q postgres "SELECT COUNT(*) FROM pg_database WHERE datname = '$DB'")" = 1 ]; then
     psql_q postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB' AND pid <> pg_backend_pid()" >/dev/null
-    psql_q postgres "ALTER DATABASE $DB RENAME TO contractlens_pre_restore_$STAMP" >/dev/null
+    psql_q postgres "ALTER DATABASE $DB RENAME TO $pre_db" >/dev/null
+    kept="database $pre_db"
   fi
   psql_q postgres "ALTER DATABASE contractlens_restore RENAME TO $DB" >/dev/null
   datash "set -e; cd '$DATA'; mkdir '.pre-restore-$STAMP'; for e in \$(ls -A | grep -v -e '^\\.pre-restore-' -e '^\\.restore-staging\$'); do mv \"\$e\" '.pre-restore-$STAMP/'; done; for e in \$(ls -A .restore-staging); do mv \".restore-staging/\$e\" .; done; rmdir .restore-staging"
   [ "$MODE" = compose ] && $COMPOSE start api worker
   log "restored from $dir"
-  log "previous state kept: database contractlens_pre_restore_$STAMP, $DATA/.pre-restore-$STAMP"
+  log "previous state kept: $kept, $DATA/.pre-restore-$STAMP"
   log "drop them once the restore is confirmed (docs/operations/backup.md, Restore)"
 }
 

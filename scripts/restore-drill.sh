@@ -6,6 +6,10 @@
 #
 #   CONTRACTLENS_TOKEN=<token> scripts/restore-drill.sh [--report FILE] [--bundle ID --job ID]
 #
+# Seeding needs a second principal for the approval (separation of duties): set
+# CONTRACTLENS_REVIEWER=<principal> and CONTRACTLENS_REVIEWER_TOKEN=<its token>. Without them
+# the synthetic drill project is created with allowSelfApproval (drill environments only).
+#
 # Run from the repository root with the stack up (deploy/compose, team profile). DESTRUCTIVE:
 # it drops the stack's database and wipes its data volume; use a drill environment only.
 # The times it reports are measurements of this run on this machine, not a certification.
@@ -24,11 +28,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 now() { date +%s.%N; }
-api() { # api METHOD PATH [JSON]
+api() { # api METHOD PATH [JSON]; AS_TOKEN overrides the caller's token
+  local tok=${AS_TOKEN:-$TOKEN}
   if [ $# -ge 3 ]; then
-    curl -fsS -X "$1" -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' --data "$3" "$API$2"
+    curl -fsS -X "$1" -H "authorization: Bearer $tok" -H 'content-type: application/json' --data "$3" "$API$2"
   else
-    curl -fsS -X "$1" -H "authorization: Bearer $TOKEN" "$API$2"
+    curl -fsS -X "$1" -H "authorization: Bearer $tok" "$API$2"
   fi
 }
 field() { python3 -c 'import json,sys
@@ -54,7 +59,8 @@ started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 wait_healthy
 if [ -z "$BUNDLE" ]; then
   # Synthetic fixtures only (no customer schemas).
-  python3 - > /tmp/drill-fixtures.json <<'PY'
+  FX=$(mktemp)
+  python3 - > "$FX" <<'PY'
 import json
 order = {"title":"Order","type":"object","required":["id","status"],"properties":{"id":{"type":"string","maxLength":20},"status":{"type":"string","enum":["new","paid","void"]}}}
 invoice = {"title":"Invoice","type":"object","required":["ref","state"],"properties":{"ref":{"type":"string","maxLength":20},"state":{"type":"string","enum":["open","done"]}}}
@@ -65,17 +71,22 @@ print(json.dumps({"erp": {"name":"erp","format":"jsonschema","text":json.dumps(o
                   "acc": {"name":"acc","format":"jsonschema","text":json.dumps(invoice)},
                   "mapping": {"text": mapping}}))
 PY
-  fx() { python3 -c 'import json,sys; print(json.dumps(json.load(open("/tmp/drill-fixtures.json"))[sys.argv[1]]))' "$1"; }
-  pid=$(api POST /v1/projects '{"name":"restore-drill"}' | field id)
+  fx() { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[2]))[sys.argv[1]]))' "$1" "$FX"; }
+  if [ -n "${CONTRACTLENS_REVIEWER_TOKEN:-}" ]; then
+    pid=$(api POST /v1/projects '{"name":"restore-drill"}' | field id)
+    api POST "/v1/projects/$pid/members" "{\"principal\":\"${CONTRACTLENS_REVIEWER:?set CONTRACTLENS_REVIEWER}\",\"role\":\"Reviewer\"}" >/dev/null
+  else
+    pid=$(api POST /v1/projects '{"name":"restore-drill","allowSelfApproval":true}' | field id)
+  fi
   api POST "/v1/projects/$pid/schemas" "$(fx erp)" >/dev/null
   api POST "/v1/projects/$pid/schemas" "$(fx acc)" >/dev/null
   mid=$(api POST "/v1/projects/$pid/mappings" "$(fx mapping)" | field mapping.id)
   rev=$(api GET "/v1/mappings/$mid" | field latestRevisionId)
-  vid=$(api POST "/v1/mappings/$mid/approve" "{\"revisionId\":\"$rev\"}" | field id)
+  vid=$(AS_TOKEN=${CONTRACTLENS_REVIEWER_TOKEN:-} api POST "/v1/mappings/$mid/approve" "{\"revisionId\":\"$rev\"}" | field id)
   JOB=$(api POST "/v1/mapping-versions/$vid/verification-jobs" | field id)
   wait_job "$JOB"
   BUNDLE=$(api POST "/v1/mapping-versions/$vid/bundle" | field id)
-  rm -f /tmp/drill-fixtures.json
+  rm -f "$FX"
 fi
 [ -n "$JOB" ] || { echo "--bundle needs --job" >&2; exit 2; }
 job_before=$(api GET "/v1/verification-jobs/$JOB" | job_view)
@@ -101,7 +112,7 @@ t3=$(now)
 # 4. Checks: bundle replay, CAS digests of every object in the manifest.
 replay_valid=$(api POST "/v1/bundles/$BUNDLE/verify" '{"replay":true}' | field valid)
 cas_bad=$(python3 -c 'import json,sys; print("\n".join(d[7:] for d in json.load(open(sys.argv[1]))["cas"]["digests"]))' "$dir/manifest.json" \
-  | $COMPOSE run --rm --no-deps -T --entrypoint sh api -c 'bad=0; while read -r h; do [ -z "$h" ] && continue; [ "$(sha256sum "/var/lib/contractlens/cas/$h" 2>/dev/null | cut -d" " -f1)" = "$h" ] || bad=$((bad+1)); done; echo $bad')
+  | tr -d '\r' | $COMPOSE run --rm --no-deps -T --entrypoint sh api -c 'bad=0; while read -r h; do [ -z "$h" ] && continue; [ "$(sha256sum "/var/lib/contractlens/cas/$h" 2>/dev/null | cut -d" " -f1)" = "$h" ] || bad=$((bad+1)); done; echo $bad')
 
 jobs_match=false; [ "$job_before" = "$job_after" ] && jobs_match=true
 ok=false
