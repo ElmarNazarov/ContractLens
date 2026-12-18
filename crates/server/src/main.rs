@@ -28,7 +28,10 @@ const ENV_STRINGS: &[(&str, &str)] = &[
     ("CONTRACTLENS_BIND", "bind"),
     ("CONTRACTLENS_ROLE", "role"),
     ("CONTRACTLENS_DATA_DIR", "dataDir"),
-    ("CONTRACTLENS_DATABASE_PASSWORD_FILE", "databasePasswordFile"),
+    (
+        "CONTRACTLENS_DATABASE_PASSWORD_FILE",
+        "databasePasswordFile",
+    ),
     ("CONTRACTLENS_AI_WORKER_URL", "aiWorkerUrl"),
     ("CONTRACTLENS_AI_TOKEN_FILE", "aiWorkerTokenFile"),
     ("CONTRACTLENS_SIGNING_KEY_FILE", "signingKeyFile"),
@@ -43,7 +46,10 @@ const ENV_STRINGS: &[(&str, &str)] = &[
     ("CONTRACTLENS_LOG", "telemetry.logLevel"),
     ("CONTRACTLENS_OTLP_ENDPOINT", "telemetry.otlpEndpoint"),
     ("CONTRACTLENS_METRICS_BIND", "telemetry.metricsBind"),
-    ("CONTRACTLENS_METRICS_TEXTFILE_DIR", "telemetry.metricsTextfileDir"),
+    (
+        "CONTRACTLENS_METRICS_TEXTFILE_DIR",
+        "telemetry.metricsTextfileDir",
+    ),
 ];
 
 /// Numeric environment variables mapped to configuration keys.
@@ -240,7 +246,10 @@ async fn main() {
             tracing::info!(signal = sig, "shutdown requested: draining");
             st.lifecycle.begin_drain();
             let sig = lifecycle::shutdown_signal().await;
-            tracing::warn!(signal = sig, "second signal: exiting without waiting for the drain");
+            tracing::warn!(
+                signal = sig,
+                "second signal: exiting without waiting for the drain"
+            );
             std::process::exit(130);
         });
     }
@@ -261,7 +270,9 @@ async fn main() {
                 match r {
                     Ok(true) => tracing::info!("credentials reloaded"),
                     Ok(false) => {}
-                    Err(e) => tracing::error!(error = %telemetry::redact(&e), "credential reload failed; previous credentials stay in force"),
+                    Err(e) => {
+                        tracing::error!(error = %telemetry::redact(&e), "credential reload failed; previous credentials stay in force")
+                    }
                 }
             }
         });

@@ -131,9 +131,7 @@ fn hex_id(len: usize) -> String {
 }
 
 fn valid_hex(s: &str, len: usize) -> bool {
-    s.len() == len
-        && s.bytes().all(|b| b.is_ascii_hexdigit())
-        && s.bytes().any(|b| b != b'0')
+    s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit()) && s.bytes().any(|b| b != b'0')
 }
 
 /// Parse `traceparent` (`00-<32 hex trace id>-<16 hex parent span id>-<flags>`).
@@ -264,6 +262,16 @@ fn start_exporter(base: String) {
     });
 }
 
+/// The project id of a `/v1/projects/{id}...` request (other routes name other objects).
+fn project_of<'a>(route: &str, path: &'a str) -> Option<&'a str> {
+    if !route.starts_with("/v1/projects/{id}") {
+        return None;
+    }
+    path.split('/')
+        .nth(3)
+        .filter(|p| p.len() <= 64 && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+}
+
 fn quiet(route: &str) -> bool {
     matches!(route, "/health" | "/ready" | "/metrics")
 }
@@ -288,7 +296,11 @@ pub async fn http_layer(req: Request, next: Next) -> Response {
         request_id = %rid,
         trace_id = %trace.trace_id,
         span_id = %trace.span_id,
+        project_id = tracing::field::Empty,
     );
+    if let Some(pid) = project_of(&route, req.uri().path()) {
+        span.record("project_id", pid);
+    }
     let start_ns = now_ns();
     let started = std::time::Instant::now();
     let mut resp = TRACE
@@ -335,14 +347,26 @@ pub fn job_trace(job: &Value) -> Trace {
 /// Export a finished job span.
 pub fn job_span(trace: Trace, job: &Value, outcome: &str, start_ns: u128) {
     export(SpanRecord {
-        name: format!("job {}", crate::metrics::one_of(job["kind"].as_str().unwrap_or(""), crate::metrics::JOB_KINDS)),
+        name: format!(
+            "job {}",
+            crate::metrics::one_of(
+                job["kind"].as_str().unwrap_or(""),
+                crate::metrics::JOB_KINDS
+            )
+        ),
         kind: 1,
         start_ns,
         end_ns: now_ns(),
         error: outcome == "failed",
         attributes: vec![
-            ("contractlens.job_id", job["id"].as_str().unwrap_or("").to_string()),
-            ("contractlens.project_id", job["projectId"].as_str().unwrap_or("").to_string()),
+            (
+                "contractlens.job_id",
+                job["id"].as_str().unwrap_or("").to_string(),
+            ),
+            (
+                "contractlens.project_id",
+                job["projectId"].as_str().unwrap_or("").to_string(),
+            ),
             ("contractlens.job.outcome", outcome.to_string()),
             ("contractlens.job.attempt", job["attempts"].to_string()),
         ],
@@ -376,13 +400,25 @@ mod tests {
     }
 
     #[test]
+    fn project_ids_come_from_project_routes_only() {
+        assert_eq!(
+            project_of("/v1/projects/{id}/schemas", "/v1/projects/prj_abc/schemas"),
+            Some("prj_abc")
+        );
+        assert_eq!(project_of("/v1/mappings/{id}", "/v1/mappings/map_x"), None);
+        assert_eq!(project_of("/v1/projects/{id}", "/v1/projects/a%2Fb"), None);
+    }
+
+    #[test]
     fn traceparent_is_parsed_and_propagated() {
         let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
         let t = Trace::child_of(Some(tp));
         assert_eq!(t.trace_id, "4bf92f3577b34da6a3ce929d0e0e4736");
         assert_eq!(t.parent_span_id.as_deref(), Some("00f067aa0ba902b7"));
         assert_ne!(t.span_id, "00f067aa0ba902b7");
-        assert!(parse_traceparent("00-00000000000000000000000000000000-00f067aa0ba902b7-01").is_none());
+        assert!(
+            parse_traceparent("00-00000000000000000000000000000000-00f067aa0ba902b7-01").is_none()
+        );
         assert!(parse_traceparent("garbage").is_none());
         let fresh = Trace::child_of(None);
         assert!(valid_hex(&fresh.trace_id, 32) && valid_hex(&fresh.span_id, 16));

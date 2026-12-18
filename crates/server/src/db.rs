@@ -228,9 +228,8 @@ impl PgDb {
     /// Connect and migrate. `password` (from a secret file) overrides any password in the
     /// URL, so the URL itself can stay free of credentials.
     pub async fn connect(url: &str, password: Option<&str>) -> DbResult<PgDb> {
-        let mut opts: sqlx::postgres::PgConnectOptions = url
-            .parse()
-            .map_err(|e: sqlx::Error| {
+        let mut opts: sqlx::postgres::PgConnectOptions =
+            url.parse().map_err(|e: sqlx::Error| {
                 format!(
                     "postgres: invalid databaseUrl: {}",
                     crate::telemetry::redact(&e.to_string())
@@ -254,23 +253,28 @@ impl PgDb {
 /// than this binary (a rollback after a forward migration needs the matching backup).
 #[cfg(feature = "postgres")]
 pub async fn migrate(pool: &sqlx::PgPool) -> DbResult<()> {
-    let err = |e: sqlx::Error| format!("migration failed: {}", crate::telemetry::redact(&e.to_string()));
+    let err = |e: sqlx::Error| {
+        format!(
+            "migration failed: {}",
+            crate::telemetry::redact(&e.to_string())
+        )
+    };
     let mut tx = pool.begin().await.map_err(err)?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(MIGRATION_LOCK)
         .execute(&mut *tx)
         .await
         .map_err(err)?;
-    let (exists,): (bool,) =
-        sqlx::query_as("SELECT to_regclass('cl_schema_version') IS NOT NULL")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(err)?;
+    let (exists,): (bool,) = sqlx::query_as("SELECT to_regclass('cl_schema_version') IS NOT NULL")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(err)?;
     if exists {
-        let (current,): (Option<i32>,) = sqlx::query_as("SELECT MAX(version) FROM cl_schema_version")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(err)?;
+        let (current,): (Option<i32>,) =
+            sqlx::query_as("SELECT MAX(version) FROM cl_schema_version")
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(err)?;
         let known = known_schema_version();
         if let Some(v) = current
             && v > known
@@ -723,10 +727,7 @@ impl Db {
                 }
                 let cap_of = |p: &str| {
                     st.objects
-                        .get(&(
-                            "project_quota".to_string(),
-                            crate::quota::quota_id(p),
-                        ))
+                        .get(&("project_quota".to_string(), crate::quota::quota_id(p)))
                         .and_then(|(_, q)| q["limits"]["maxRunningJobs"].as_u64())
                         .map_or(cap, |c| c as usize)
                 };
@@ -814,7 +815,10 @@ impl Db {
                     return Ok(false);
                 }
                 write_atomic(
-                    &f.root.join("objects").join("job").join(format!("{id}.json")),
+                    &f.root
+                        .join("objects")
+                        .join("job")
+                        .join(format!("{id}.json")),
                     &serde_json::to_vec_pretty(doc).map_err(|e| e.to_string())?,
                 )?;
                 st.objects
@@ -921,7 +925,10 @@ impl Db {
                     return Ok(None);
                 }
                 write_atomic(
-                    &fdb.root.join("objects").join(kind).join(format!("{id}.json")),
+                    &fdb.root
+                        .join("objects")
+                        .join(kind)
+                        .join(format!("{id}.json")),
                     &serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?,
                 )?;
                 st.objects.insert(key, (project.into(), v.clone()));

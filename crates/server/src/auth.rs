@@ -148,12 +148,14 @@ pub fn parse_token_list(text: &str) -> Result<Vec<TokenEntry>, String> {
                 if *extra == "operator" {
                     e.operator = true;
                 } else if let Some(v) = extra.strip_prefix("exp=") {
-                    e.expires_at = Some(
-                        v.parse()
-                            .map_err(|_| format!("token of {}: exp must be Unix seconds", e.principal))?,
-                    );
+                    e.expires_at = Some(v.parse().map_err(|_| {
+                        format!("token of {}: exp must be Unix seconds", e.principal)
+                    })?);
                 } else {
-                    return Err(format!("token of {}: unknown option '{extra}'", e.principal));
+                    return Err(format!(
+                        "token of {}: unknown option '{extra}'",
+                        e.principal
+                    ));
                 }
             }
             out.push(e);
@@ -283,11 +285,7 @@ impl Authenticator {
             self.cfg.tokens_file.as_deref().and_then(mtime),
             self.cfg.oidc.as_ref().and_then(|o| mtime(&o.jwks_file)),
         );
-        let changed = self
-            .inner
-            .read()
-            .map(|g| g.stamps != now)
-            .unwrap_or(false);
+        let changed = self.inner.read().map(|g| g.stamps != now).unwrap_or(false);
         if changed {
             self.reload()?;
         }
@@ -357,7 +355,7 @@ fn verify_jwt(
     let allowed = match jwk.common.key_algorithm {
         Some(ka) => format!("{ka:?}") == alg_name,
         None => match &cfg.algorithms {
-            Some(list) => list.iter().any(|a| *a == alg_name),
+            Some(list) => list.contains(&alg_name),
             None => DEFAULT_OIDC_ALGORITHMS.contains(&alg_name.as_str()),
         },
     };
@@ -371,7 +369,8 @@ fn verify_jwt(
     v.set_required_spec_claims(&["exp", "iss", "aud"]);
     v.set_issuer(&[cfg.issuer.as_str()]);
     v.set_audience(&[cfg.audience.as_str()]);
-    let data = jsonwebtoken::decode::<Value>(tok, &key, &v).map_err(|_| Problem::unauthenticated())?;
+    let data =
+        jsonwebtoken::decode::<Value>(tok, &key, &v).map_err(|_| Problem::unauthenticated())?;
     let id = data
         .claims
         .get(&cfg.principal_claim)
@@ -439,7 +438,10 @@ async fn resolve_service_token(st: &St, tok: &str) -> Option<Principal> {
     if sp.get("revokedAt").is_some_and(|x| !x.is_null()) {
         return None;
     }
-    if sp["expiresAt"].as_u64().is_none_or(|e| crate::db::now_ms() >= e) {
+    if sp["expiresAt"]
+        .as_u64()
+        .is_none_or(|e| crate::db::now_ms() >= e)
+    {
         return None;
     }
     let pid = sp["projectId"].as_str()?;
@@ -737,7 +739,8 @@ mod tests {
 
     #[test]
     fn pinned_jwks_refuses_symmetric_keys() {
-        let d = std::env::temp_dir().join(format!("cl-jwks-{}.json", uuid::Uuid::new_v4().simple()));
+        let d =
+            std::env::temp_dir().join(format!("cl-jwks-{}.json", uuid::Uuid::new_v4().simple()));
         std::fs::write(&d, r#"{"keys":[{"kty":"oct","k":"c2VjcmV0","kid":"h"}]}"#).unwrap();
         let err = load_jwks(&d.to_string_lossy()).unwrap_err();
         assert!(err.contains("symmetric"), "{err}");

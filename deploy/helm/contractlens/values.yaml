@@ -48,7 +48,7 @@ webhooks:
 
 # Per-project limits (instance defaults; operators override them per project).
 quotas:
-  maxQueuedJobsPerProject: 100
+  maxQueuedJobsPerProject: 50
   maxRunningJobsPerProject: 4
   maxStorageBytesPerProject: 1073741824
   maxModelCallsPerDay: 200
@@ -59,7 +59,8 @@ quotas:
 # Transport security of the API listener. Team mode refuses plain HTTP on a non-loopback bind
 # unless TLS is configured here or a TLS-terminating proxy (the ingress) is declared.
 tls:
-  # Secret of type kubernetes.io/tls (tls.crt, tls.key): the API serves HTTPS itself.
+  # Secret of type kubernetes.io/tls (tls.crt, tls.key): the API serves HTTPS itself (an
+  # ingress in front must then speak HTTPS to the backend; that annotation is controller-specific).
   certSecret: ""
   # "proxy": TLS ends at the ingress or a service mesh in front of the API. Set to "" with
   # certSecret to serve HTTPS from the API pods.
