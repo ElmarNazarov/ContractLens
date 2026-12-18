@@ -157,7 +157,9 @@ pub async fn charge_model_call(st: &AppState, pid: &str) -> ApiResult<()> {
     let st2 = st;
     st.db
         .upsert("project_quota", &quota_id(pid), pid, |d| {
-            let max = effective(st2, d)["maxModelCallsPerDay"].as_u64().unwrap_or(0);
+            let max = effective(st2, d)["maxModelCallsPerDay"]
+                .as_u64()
+                .unwrap_or(0);
             let used = if d["usage"]["modelCalls"]["day"].as_u64() == Some(today) {
                 d["usage"]["modelCalls"]["count"].as_u64().unwrap_or(0)
             } else {
@@ -209,7 +211,9 @@ pub fn check_profile(
         return Err(Problem::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "RESOURCE_LIMIT",
-            format!("profile.memoryMb must be at most {max_mem} on this server (worker memory limit)"),
+            format!(
+                "profile.memoryMb must be at most {max_mem} on this server (worker memory limit)"
+            ),
         ));
     }
     let d = contractlens_verify::Profile::default();
@@ -277,14 +281,21 @@ pub async fn put_quota(
     if !p.operator {
         let proj = load(&st, "project", &id).await?;
         role_in(&proj, &p).ok_or_else(Problem::not_found)?;
-        return Err(Problem::denied("only instance operators set project quotas"));
+        return Err(Problem::denied(
+            "only instance operators set project quotas",
+        ));
     }
     load(&st, "project", &id).await?;
     let b: QuotaReq = body(&raw)?;
     let limits = serde_json::to_value(&b).map_err(Problem::internal)?;
     let limits: serde_json::Map<String, Value> = limits
         .as_object()
-        .map(|o| o.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect())
+        .map(|o| {
+            o.iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
         .unwrap_or_default();
     let doc = st
         .db

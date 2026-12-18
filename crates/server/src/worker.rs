@@ -57,7 +57,10 @@ async fn idle(shared: &Shared, d: Duration) {
 async fn release_deadline(shared: &Shared) {
     let mut rx = shared.stop.subscribe();
     let _ = rx.wait_for(|s| *s).await;
-    tokio::time::sleep(Duration::from_millis(shared.grace_ms.load(Ordering::SeqCst))).await;
+    tokio::time::sleep(Duration::from_millis(
+        shared.grace_ms.load(Ordering::SeqCst),
+    ))
+    .await;
 }
 
 pub fn spawn(st: St) -> Workers {
@@ -318,7 +321,9 @@ async fn run_job(st: &St, shared: &Shared, job: &Value) -> &'static str {
                             cancel.store(true, Ordering::SeqCst);
                             return;
                         }
-                        Err(e) => tracing::warn!(job_id = %id, error = %crate::telemetry::redact(&e), "lease renewal failed"),
+                        Err(e) => {
+                            tracing::warn!(job_id = %id, error = %crate::telemetry::redact(&e), "lease renewal failed")
+                        }
                     }
                 }
             }
@@ -366,7 +371,10 @@ async fn run_job(st: &St, shared: &Shared, job: &Value) -> &'static str {
         ),
         Err(e) => {
             tracing::warn!(job_id = %id, code = %e["code"].as_str().unwrap_or(""), "job failed");
-            ("failed", finish(st, &id, &owner, "failed", Value::Null, e).await)
+            (
+                "failed",
+                finish(st, &id, &owner, "failed", Value::Null, e).await,
+            )
         }
     };
     if written { state } else { "lost" }
@@ -392,7 +400,7 @@ async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Resu
         v.cancel = Some(cancel);
         let tx2 = tx.clone();
         v.on_result = Some(Box::new(move |n, total, r| {
-            let status = serde_json::to_value(&r.status).unwrap_or_default();
+            let status = serde_json::to_value(r.status).unwrap_or_default();
             crate::metrics::obligation(
                 status.as_str().unwrap_or(""),
                 r.elapsed_ms,
@@ -529,7 +537,10 @@ async fn bundle_replay(st: &St, job: &Value) -> Result<Value, Value> {
         .map_err(|e| failure("INTERNAL_ERROR", e))?
         .ok_or_else(|| failure("INVALID_INPUT", "the bundle disappeared"))?;
     if b["projectId"] != job["projectId"] {
-        return Err(failure("INVALID_INPUT", "the bundle belongs to another project"));
+        return Err(failure(
+            "INVALID_INPUT",
+            "the bundle belongs to another project",
+        ));
     }
     let zip = st
         .cas_get(b["sha256"].as_str().unwrap_or(""))

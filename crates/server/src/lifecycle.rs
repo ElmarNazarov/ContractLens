@@ -287,9 +287,7 @@ pub fn check_transport(cfg: &Config) -> Result<(), String> {
     if let Some(by) = &t.terminated_by
         && by != "proxy"
     {
-        return Err(format!(
-            "tls.terminatedBy must be \"proxy\" (got \"{by}\")"
-        ));
+        return Err(format!("tls.terminatedBy must be \"proxy\" (got \"{by}\")"));
     }
     if cfg.mode != "team" || cfg.role == "worker" {
         return Ok(());
@@ -365,14 +363,15 @@ pub async fn serve_tls(
         let builder = builder.clone();
         let watcher = graceful.watcher();
         tokio::spawn(async move {
-            let tls = match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await
-            {
-                Ok(Ok(s)) => s,
-                _ => return,
-            };
-            let svc = hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
-                app.clone().oneshot(req.map(axum::body::Body::new))
-            });
+            let tls =
+                match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await {
+                    Ok(Ok(s)) => s,
+                    _ => return,
+                };
+            let svc =
+                hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+                    app.clone().oneshot(req.map(axum::body::Body::new))
+                });
             let conn = builder.serve_connection_with_upgrades(TokioIo::new(tls), svc);
             let _ = watcher.watch(conn.into_owned()).await;
         });
@@ -396,22 +395,27 @@ mod tests {
     fn team_mode_beyond_loopback_needs_tls_or_a_declared_proxy() {
         let plain = cfg(json!({"mode": "team", "bind": "0.0.0.0:8080"}));
         assert!(check_transport(&plain).unwrap_err().contains("plain HTTP"));
-        let proxy = cfg(json!({"mode": "team", "bind": "0.0.0.0:8080", "tls": {"terminatedBy": "proxy"}}));
+        let proxy =
+            cfg(json!({"mode": "team", "bind": "0.0.0.0:8080", "tls": {"terminatedBy": "proxy"}}));
         assert!(check_transport(&proxy).is_ok());
         let tls = cfg(
             json!({"mode": "team", "bind": "0.0.0.0:8080", "tls": {"certFile": "c.pem", "keyFile": "k.pem"}}),
         );
         assert!(check_transport(&tls).is_ok());
-        let half = cfg(json!({"mode": "team", "bind": "0.0.0.0:8080", "tls": {"certFile": "c.pem"}}));
+        let half =
+            cfg(json!({"mode": "team", "bind": "0.0.0.0:8080", "tls": {"certFile": "c.pem"}}));
         assert!(check_transport(&half).is_err());
-        let other = cfg(json!({"mode": "team", "bind": "0.0.0.0:8080", "tls": {"terminatedBy": "yes"}}));
+        let other =
+            cfg(json!({"mode": "team", "bind": "0.0.0.0:8080", "tls": {"terminatedBy": "yes"}}));
         assert!(check_transport(&other).is_err());
         assert!(check_transport(&cfg(json!({"mode": "team", "bind": "127.0.0.1:8080"}))).is_ok());
         assert!(check_transport(&cfg(json!({"mode": "team", "bind": "[::1]:8080"}))).is_ok());
         // A worker opens no listener.
         assert!(
-            check_transport(&cfg(json!({"mode": "team", "bind": "0.0.0.0:8080", "role": "worker"})))
-                .is_ok()
+            check_transport(&cfg(
+                json!({"mode": "team", "bind": "0.0.0.0:8080", "role": "worker"})
+            ))
+            .is_ok()
         );
     }
 

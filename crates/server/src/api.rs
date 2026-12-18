@@ -1,7 +1,12 @@
 //! REST API /v1 (§9, §17.1).
 use crate::auth::{Perm, Principal, Role, require};
+use crate::auth::{
+    create_service_principal, list_service_principals, revoke_service_principal,
+    rotate_service_principal,
+};
 use crate::db::{new_id, now_ms};
 use crate::problem::{ApiResult, Problem};
+use crate::quota::{get_quota, put_quota};
 use crate::state::{AppState, St};
 use axum::body::{Bytes, HttpBody};
 use axum::extract::{Path, Query, Request, State};
@@ -9,11 +14,6 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use crate::auth::{
-    create_service_principal, list_service_principals, revoke_service_principal,
-    rotate_service_principal,
-};
-use crate::quota::{get_quota, put_quota};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
@@ -248,12 +248,7 @@ async fn scoped(
     Ok((o, proj))
 }
 
-pub(crate) async fn project_with(
-    st: &St,
-    p: &Principal,
-    id: &str,
-    perm: Perm,
-) -> ApiResult<Value> {
+pub(crate) async fn project_with(st: &St, p: &Principal, id: &str, perm: Perm) -> ApiResult<Value> {
     let proj = load(st, "project", id).await?;
     require(&proj, p, perm)?;
     Ok(proj)
@@ -2726,7 +2721,9 @@ async fn webhook(
         mac.update(&signed);
         // Current and previous secret of one binding count once.
         if mac.verify_slice(&want).is_ok()
-            && !hits.iter().any(|h| h.map(|v| &v["id"]) == b.map(|v| &v["id"]))
+            && !hits
+                .iter()
+                .any(|h| h.map(|v| &v["id"]) == b.map(|v| &v["id"]))
         {
             hits.push(b);
         }

@@ -154,7 +154,11 @@ pub static REGISTRY: LazyLock<Registry> = LazyLock::new(|| Registry {
 
 /// A label value restricted to `allowed` (anything else is `other`).
 pub fn one_of(v: &str, allowed: &[&'static str]) -> &'static str {
-    allowed.iter().find(|a| **a == v).copied().unwrap_or("other")
+    allowed
+        .iter()
+        .find(|a| **a == v)
+        .copied()
+        .unwrap_or("other")
 }
 
 fn render_labels(labels: &[(&str, &str)]) -> String {
@@ -212,11 +216,14 @@ impl Registry {
 
     pub fn observe(&self, name: &str, labels: &[(&str, &str)], value: f64) {
         self.with_series(name, labels, |kind, s| {
-            if let (Kind::Histogram(bounds), Series::Hist {
-                buckets,
-                sum,
-                count,
-            }) = (kind, s)
+            if let (
+                Kind::Histogram(bounds),
+                Series::Hist {
+                    buckets,
+                    sum,
+                    count,
+                },
+            ) = (kind, s)
             {
                 for (i, b) in bounds.iter().enumerate() {
                     if value <= *b {
@@ -258,11 +265,14 @@ impl Registry {
             let _ = writeln!(out, "# HELP {name} {}\n# TYPE {name} {ty}", fam.help);
             for (labels, s) in &fam.series {
                 match (fam.kind, s) {
-                    (Kind::Histogram(bounds), Series::Hist {
-                        buckets,
-                        sum,
-                        count,
-                    }) => {
+                    (
+                        Kind::Histogram(bounds),
+                        Series::Hist {
+                            buckets,
+                            sum,
+                            count,
+                        },
+                    ) => {
                         let sep = if labels.is_empty() { "" } else { "," };
                         for (b, n) in bounds.iter().zip(buckets) {
                             let _ = writeln!(out, "{name}_bucket{{{labels}{sep}le=\"{b}\"}} {n}");
@@ -289,7 +299,7 @@ fn braces(labels: &str) -> String {
     }
 }
 
-pub const JOB_KINDS: &[&str] = &["verification", "compile", "drift"];
+pub const JOB_KINDS: &[&str] = &["verification", "compile", "drift", "bundle_replay"];
 pub const JOB_STATES: &[&str] = &["queued", "running", "succeeded", "failed", "cancelled"];
 pub const STATUSES: &[&str] = &[
     "PROVED",
@@ -319,7 +329,12 @@ pub fn job_finished(kind: &str, outcome: &str, seconds: f64) {
 }
 
 /// One decided obligation: its status, time and witness (never its content).
-pub fn obligation(status: &str, elapsed_ms: u64, reason: Option<&str>, witness_validated: Option<bool>) {
+pub fn obligation(
+    status: &str,
+    elapsed_ms: u64,
+    reason: Option<&str>,
+    witness_validated: Option<bool>,
+) {
     REGISTRY.inc(
         "contractlens_obligations_total",
         &[("status", one_of(status, STATUSES))],
@@ -368,7 +383,10 @@ pub fn artifact_bytes(target: &str, bytes: usize) {
 pub fn provider_call(outcome: &str) {
     REGISTRY.inc(
         "contractlens_provider_calls_total",
-        &[("outcome", one_of(outcome, &["ok", "error", "denied", "budget"]))],
+        &[(
+            "outcome",
+            one_of(outcome, &["ok", "error", "denied", "budget"]),
+        )],
         1.0,
     );
 }
@@ -380,7 +398,12 @@ pub fn retention_purged(class: &str, n: u64) {
         "contractlens_retention_purged_total",
         &[(
             "class",
-            one_of(class, &["evidence", "raw", "audit", "artifact", "cas", "job", "bundle"]),
+            one_of(
+                class,
+                &[
+                    "evidence", "raw", "audit", "artifact", "cas", "job", "bundle",
+                ],
+            ),
         )],
         n as f64,
     );
@@ -405,7 +428,10 @@ pub fn webhook_rejected(reason: &str) {
         "contractlens_webhook_rejections_total",
         &[(
             "reason",
-            one_of(reason, &["signature", "stale", "replay", "unbound", "format"]),
+            one_of(
+                reason,
+                &["signature", "stale", "replay", "unbound", "format"],
+            ),
         )],
         1.0,
     );
@@ -500,11 +526,13 @@ fn textfile_lines(dir: &str, out: &mut String) {
                 .strip_prefix("# HELP ")
                 .or_else(|| l.strip_prefix("# TYPE "))
                 .unwrap_or(l)
-                .split(|c: char| c == ' ' || c == '{')
+                .split([' ', '{'])
                 .next()
                 .unwrap_or("");
             let numeric = l.starts_with('#')
-                || l.rsplit(' ').next().is_some_and(|v| v.parse::<f64>().is_ok());
+                || l.rsplit(' ')
+                    .next()
+                    .is_some_and(|v| v.parse::<f64>().is_ok());
             if ALLOWED.contains(&name) && numeric && l.len() <= 300 && !l.contains('"') {
                 out.push_str(l);
                 out.push('\n');
@@ -540,7 +568,9 @@ pub async fn render(st: &St) -> String {
                 "# HELP contractlens_queue_depth Jobs waiting to be claimed\n# TYPE contractlens_queue_depth gauge\ncontractlens_queue_depth {queued}"
             );
         }
-        Err(e) => tracing::warn!(error = %crate::telemetry::redact(&e), "metrics: job counts unavailable"),
+        Err(e) => {
+            tracing::warn!(error = %crate::telemetry::redact(&e), "metrics: job counts unavailable")
+        }
     }
     let _ = writeln!(
         out,
@@ -624,7 +654,10 @@ mod tests {
         assert_eq!(r.value("t_total", &[("route", "other")]), 50.0);
         let mut s = String::new();
         r.render(&mut s);
-        assert_eq!(s.lines().filter(|l| l.starts_with("t_total{")).count(), MAX_SERIES + 1);
+        assert_eq!(
+            s.lines().filter(|l| l.starts_with("t_total{")).count(),
+            MAX_SERIES + 1
+        );
         assert_eq!(one_of("secret-project", JOB_KINDS), "other");
     }
 
@@ -643,7 +676,9 @@ mod tests {
         assert!(s.contains(
             "contractlens_job_duration_seconds_bucket{kind=\"drift\",outcome=\"lost\",le=\"1\"} 1"
         ));
-        assert!(s.contains("contractlens_job_duration_seconds_count{kind=\"drift\",outcome=\"lost\"} 1"));
+        assert!(s.contains(
+            "contractlens_job_duration_seconds_count{kind=\"drift\",outcome=\"lost\"} 1"
+        ));
     }
 
     #[test]
