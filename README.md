@@ -10,10 +10,21 @@ together with separately labelled test results, never as proved.
 Accepted mappings compile to a sandboxed WebAssembly adapter with Python and TypeScript wrappers, and
 to a signed contract bundle that can be verified offline.
 
-> Status: feature-complete against the Master spec for local and team use, not yet a GA release.
-> What is covered, partial or not yet measured is tracked per requirement in
+> Status: pre-release. Partial and unmeasured items are tracked per requirement in
 > [`docs/specifications/traceability.yaml`](docs/specifications/traceability.yaml)
-> (`python scripts/spec/check.py --report`).
+> (`python scripts/spec/check.py --report`). No requirement is accepted yet. Acceptance is the
+> maintainer's sign-off (spec §16.3). The main open items:
+>
+> - performance, latency and backup RPO/RTO targets have not been measured on the reference hardware;
+> - branch coverage is measured, but most critical module groups are still below the 85% target
+>   ([`docs/compatibility.md`](docs/compatibility.md#evidence-behind-this-page));
+> - no automated test yet for OIDC against a real identity provider, scheduled retention expiry,
+>   worker crash recovery or keyboard accessibility; there is no S3-compatible CAS;
+> - open defect: deeply nested YAML (mappings, project files, YAML schemas) crashes the parser
+>   process instead of hitting the depth limit ([`SECURITY.md`](SECURITY.md#known-gaps));
+> - schema-import plugins only (no runtime-adapter plugins); `keys`/`join` are missing from the DSL;
+> - release signing, an independent clean install and maintainer acceptance are still to do
+>   ([`docs/guides/install.md`](docs/guides/install.md)).
 
 ## What it catches
 
@@ -68,6 +79,17 @@ On Windows without `just`: `./scripts/dcargo.ps1 build --release` and `./scripts
 `just py-test`, `just web` and `just openapi` run on the host and need Python 3.13 and Node 22
 there; `py-test` also needs a Linux `contractlens-server` binary (set `CONTRACTLENS_SERVER_BIN`).
 
+With a built CLI on `PATH` (`just build`, or a release archive, see
+[`docs/guides/install.md`](docs/guides/install.md)), try the reference example:
+
+<!-- smoke -->
+```sh
+cd examples/status-collision
+contractlens doctor
+contractlens verify mappings/order-to-invoice.yaml || test $? -eq 3   # 3: validated counterexample
+contractlens verify mappings/order-to-invoice.explicit-loss.yaml       # 0: the approved loss verifies
+```
+
 Team stack (API, worker, PostgreSQL, web UI, MCP, AI worker with the provider off):
 
 ```sh
@@ -109,8 +131,8 @@ crates/server        REST API, auth, storage, worker
 integrations/mcp     MCP server          services/ai-worker  optional suggestion service
 sdk/                 Python and TypeScript clients        web/  Next.js UI
 deploy/              Docker images, Compose, Helm, CI templates
-docs/                Master spec, requirements, traceability, ADRs
-specs/               feature folders (spec, plan, tasks, acceptance, decisions)
+docs/                Master spec, requirements, traceability, ADRs, guides, CLI reference
+specs/               feature folders (spec, plan, tasks, acceptance, decisions, checklist, test plan)
 ```
 
 ## Contributing and security

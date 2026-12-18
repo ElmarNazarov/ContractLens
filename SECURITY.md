@@ -70,7 +70,13 @@ commit SHA, CI images by digest, and dependencies by lockfile. Exceptions in `de
   process before the depth limit applies. The regression tests
   `crates/core/tests/fuzz_parsers.rs::deep_nesting_is_rejected_without_crashing` and
   `crates/import/tests/fuzz_parsers.rs::deep_yaml_nesting_is_rejected_without_crashing` fail until
-  `crates/core/src/srcmap.rs` stops using the recursive loader.
+  `crates/core/src/srcmap.rs` stops using the recursive loader. Reproduced against a local
+  personal-mode server: one 20 KB YAML schema sent to `POST /v1/projects/{id}/schemas` stopped it.
+- The runtime images still carry the package managers of their base images. A trivy scan on
+  2026-12-20 found fixable HIGH advisories in the copies of pip, setuptools, msgpack and urllib3 in
+  the MCP and AI-worker images (5 each) and 35 fixable CRITICAL/HIGH advisories in the npm bundled
+  with Node.js in the web image (`tar`, `cross-spawn`, `brace-expansion` and others). The server image
+  had none. The CI `deploy` job fails until `deploy/docker` removes or updates them.
 - Release signing and provenance are wired into `.github/workflows/release.yml`, but the workflow is a dry
   run until the maintainer sets the signing identity, the registry and the protected `release`
   environment.
