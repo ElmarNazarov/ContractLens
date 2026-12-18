@@ -424,8 +424,8 @@ CL-NFR-18:
   stage: 20
   status: implemented
   measurement: unmeasured
-  evidence: [crates/verify/tests/verify.rs::encoder_conforms_to_interpreter_exhaustively]
-  gap: "Property and differential tests exist; branch coverage is not measured in CI yet."
+  evidence: [crates/verify/tests/verify.rs::encoder_conforms_to_interpreter_exhaustively, scripts/ops/coverage.sh, scripts/ops/coverage-policy.json]
+  gap: "Property and differential tests exist; branch coverage is not measured in CI yet. Update: scripts/ops/coverage.sh (cargo-llvm-cov 0.9.4 --branch, nightly-2026-12-01) measured branch coverage in a local container: grammar 70.8%, types 65.7%, encoding 68.2%, authority 85.7%, security 68.4%, Python auth/redaction 75.0% against the 85% target. Only authority meets it and is enforced by the CI coverage job; the job has not run in CI yet, so this stays unmeasured."
   textSha256: 741ac6cbaf8b69eb
 CL-NFR-19:
   feature: specs/010-web-ui
@@ -438,8 +438,8 @@ CL-NFR-20:
   feature: specs/011-deploy-ci
   stage: 20
   status: implemented
-  evidence: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, SECURITY.md]
-  gap: "No SBOM, license scan or dependency audit step in CI yet."
+  evidence: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, SECURITY.md, deny.toml, .github/scripts/test-deny-policy.sh, scripts/ops/sbom.sh]
+  gap: "No SBOM, license scan or dependency audit step in CI yet. Update: the CI supply-chain job now runs cargo deny (deny.toml, with negative controls), cargo audit, pip-audit, npm audit, gitleaks over the full history and SBOM generation, and the deploy job scans the images with trivy and writes image SBOMs. A local run found no advisory, license or source violation (cargo deny), no vulnerable crate among 250 (cargo audit) and no known vulnerability in the locked Python and npm sets. Open: trivy finds fixable HIGH/CRITICAL advisories in the base-image pip and npm copies of the MCP, AI-worker (5 each) and web (35) images; deep YAML nesting aborts the CLI and server (stack overflow), reproduced with a 20 KB schema. None of these jobs has run in CI yet."
   textSha256: 754925603e55be5f
 CL-NFR-21:
   feature: specs/011-deploy-ci
@@ -453,8 +453,8 @@ CL-NFR-22:
   feature: specs/011-deploy-ci
   stage: 20
   status: implemented
-  evidence: [README.md, docs/proof-scope.md]
-  gap: "No compatibility matrix, install/upgrade guides or generated CLI flag reference existed when this entry was marked covered; docs/compatibility.md, docs/guides/install.md, docs/guides/upgrade.md and docs/reference/cli.md were added afterwards and the macOS/Windows rows are CI smoke only, not certified."
+  evidence: [README.md, docs/proof-scope.md, docs/compatibility.md, docs/guides/install.md, docs/guides/upgrade.md, scripts/docs-smoke.sh]
+  gap: "docs/compatibility.md, docs/guides/install.md, docs/guides/upgrade.md and docs/reference/cli.md (generated from --help and diffed by the docs-smoke CI job) were added after this entry was marked covered. macOS 14 and Windows Server 2025 are smoke level only (scripts/smoke-portable.*), and that CI job has not run yet; no independent clean install has been done."
   textSha256: 146696f3dbe28ccd
 CL-T-01:
   feature: specs/006-server-api
@@ -716,7 +716,7 @@ SD-03:
   stage: 1
   status: implemented
   evidence: [specs/README.md]
-  gap: "Feature folders were written alongside implementation, not strictly before it."
+  gap: "Feature folders were written alongside implementation, not strictly before it. Update: checklist.md, analyze.md and test-plan.md were added to all 14 folders after the fact and are labelled as retroactive."
   textSha256: 7620dd5d09fd0944
 SD-04:
   feature: specs/006-server-api
@@ -742,8 +742,8 @@ SD-07:
   feature: specs/000-sdd
   stage: 1
   status: implemented
-  evidence: [scripts/spec/check.py, .github/workflows/ci.yml]
-  gap: "Until the gate rewrite (scripts/spec/check.py with scripts/spec/test_check.py), stale evidence, schema validity, duplicate keys, feature artifacts, the §19 FR->CL-T mapping and unapproved acceptance were not detected; semantic review stays a human step."
+  evidence: [scripts/spec/check.py, .github/workflows/ci.yml, scripts/spec/test_check.py]
+  gap: "scripts/spec/check.py now detects stale evidence, schema violations, duplicate keys and IDs, missing feature artifacts, the §19 FR->CL-T mapping and stages, threat-model coverage and unapproved acceptance (scripts/spec/test_check.py). It stays implemented until the gate has run in CI on main; semantic review stays a human step."
   textSha256: 3e92dda67bd912b8
 SD-08:
   feature: specs/000-sdd
@@ -757,7 +757,7 @@ SD-09:
   stage: 1
   status: implemented
   evidence: [docs/specifications/traceability.yaml]
-  gap: "Statuses are covered/partial/unmeasured; none is accepted until the maintainer signs off."
+  gap: "Statuses are covered/partial/unmeasured; none is accepted until the maintainer signs off. Update: the RTM now uses the §16.3 vocabulary (covered->verified, partial and unmeasured->implemented); no entry is accepted, and check.py --release fails until every entry is."
   textSha256: eb1921a711cec415
 SD-10:
   feature: specs/000-sdd
@@ -775,8 +775,8 @@ SD-12:
   feature: specs/000-sdd
   stage: 1
   status: implemented
-  evidence: [Cargo.lock, deploy/docker/dev.Dockerfile, .github/workflows/ci.yml]
-  gap: "Python dependencies are locked by uv.lock and the Rust toolchain by rust-toolchain.toml, but base images in deploy/docker are pinned by tag (not digest) and no maintainer approval of a Master/Constitution revision is recorded yet in docs/specifications/approvals.md."
+  evidence: [Cargo.lock, deploy/docker/dev.Dockerfile, .github/workflows/ci.yml, uv.lock, rust-toolchain.toml, .github/dependabot.yml]
+  gap: "uv.lock, rust-toolchain.toml, SHA-pinned actions and digest-pinned CI images make CI repeatable, and Dependabot proposes updates. Base images in deploy/docker are still pinned by tag, not digest, and no maintainer approval of a Master/Constitution revision is recorded in docs/specifications/approvals.md."
   textSha256: f5cb4351d449f21a
 # Public protocol contracts (spec §19: every public protocol spec is part of the RTM): contract schema
 # or defining source, the conformance suite, and status in the same vocabulary as above.
