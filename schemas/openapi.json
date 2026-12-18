@@ -17,6 +17,314 @@
       }
     },
     "schemas": {
+      "AnnotationSet": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "schemaRevisionId",
+          "sourceDigest",
+          "state",
+          "createdBy"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "schemaRevisionId": {
+            "type": "string"
+          },
+          "sourceDigest": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "revoked"
+            ]
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object"
+          },
+          "approvedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approvedAt": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "Unix time in milliseconds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revokedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revokedAt": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "Unix time in milliseconds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          }
+        }
+      },
+      "AnnotationSetPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnotationSet"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Annotations": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dimension": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "identity": {
+            "type": "boolean"
+          },
+          "pii": {
+            "type": "boolean"
+          },
+          "meaning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "equality": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Approved equality relation name (e.g. \"exact\", \"case-insensitive\" \u2014 only \"exact\" is certified)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currencyField": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ApprovalRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "action",
+          "targetId",
+          "requestedBy",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "compile-unverified",
+              "bundle-unverified",
+              "loss-acceptance"
+            ]
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "requestedBy": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "denied",
+              "expired"
+            ]
+          },
+          "targetKind": {
+            "type": "string",
+            "enum": [
+              "mapping_version",
+              "mapping_revision"
+            ]
+          },
+          "targetDigest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "weakenings": {
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "approvedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approvedAt": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "Unix time in milliseconds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deniedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deniedAt": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "Unix time in milliseconds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          },
+          "expiresAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          }
+        }
+      },
+      "ApprovalRequestPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRequest"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ApproveReq": {
         "type": "object",
         "properties": {
@@ -32,12 +340,99 @@
                 "type": "null"
               }
             ]
+          },
+          "approvalRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "An approved `loss-acceptance` approval request for this revision: the domain review of its contract weakenings, when the approver is not a domain reviewer."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "revisionId"
         ],
         "additionalProperties": false
+      },
+      "ApprovedRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "uri",
+          "sha256",
+          "textRef",
+          "approvedBy"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "textRef": {
+            "type": "string"
+          },
+          "approvedBy": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "approvedAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          },
+          "revokedAt": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "Unix time in milliseconds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revokedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ApprovedRefPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovedRef"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "AuditEvent": {
         "type": "object",
@@ -128,6 +523,45 @@
           "createdAt": {
             "type": "integer",
             "description": "Unix time in milliseconds"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "staleReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unverified": {
+            "type": "boolean"
+          },
+          "policyVersion": {
+            "type": "integer"
+          },
+          "policyHash": {
+            "type": "string"
+          }
+        }
+      },
+      "BundlePage": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Bundle"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -146,6 +580,17 @@
           },
           "allowUnverified": {
             "type": "boolean"
+          },
+          "approvalRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "An approved `bundle-unverified` approval request for this mapping version."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -165,6 +610,41 @@
         },
         "additionalProperties": false
       },
+      "CompileArtifacts": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "artifacts": {
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "verificationJobId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "staleReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unverified": {
+            "type": "boolean"
+          }
+        }
+      },
       "CompileReq": {
         "type": "object",
         "properties": {
@@ -176,6 +656,17 @@
           },
           "allowUnverified": {
             "type": "boolean"
+          },
+          "approvalRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "An approved `compile-unverified` approval request for this mapping version."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -300,9 +791,36 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "staleBundles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               }
             }
+          }
+        }
+      },
+      "DriftCheckPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DriftCheck"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -425,6 +943,12 @@
             "description": "Set when a drift check invalidated this result; gates refuse stale jobs"
           },
           "staleReason": {
+            "type": "string"
+          },
+          "policyVersion": {
+            "type": "integer"
+          },
+          "policyHash": {
             "type": "string"
           }
         }
@@ -677,6 +1201,41 @@
           },
           "revokeReason": {
             "type": "string"
+          },
+          "weakenings": {
+            "type": "array",
+            "description": "Contract weakenings against baseVersionId, reviewed by domainReview",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "at",
+                "detail"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "baseVersionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domainReview": {
+            "type": [
+              "object",
+              "null"
+            ]
           }
         }
       },
@@ -738,6 +1297,115 @@
         ],
         "additionalProperties": false
       },
+      "NewAnnotationSet": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Annotations"
+            },
+            "description": "`Entity.path.to.field` -> annotations (replacing the field's annotations as a whole)."
+          },
+          "schemaDigest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "When sent, must equal the revision's source digest (guards against a set written for another revision)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "fields"
+        ],
+        "additionalProperties": false
+      },
+      "NewApprovalRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "compile-unverified | bundle-unverified (target: a mapping version) or loss-acceptance (target: a mapping revision)."
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ttlSeconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Lifetime in seconds (60..604800, default 86400)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "targetId"
+        ],
+        "additionalProperties": false
+      },
+      "NewApprovedRef": {
+        "type": "object",
+        "properties": {
+          "uri": {
+            "type": "string",
+            "description": "The referenced document as written in `$ref` (without a `#fragment`)."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "`sha256:<hex>` of `text`."
+          },
+          "text": {
+            "type": "string",
+            "description": "The document itself (the server never fetches it)."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "uri",
+          "sha256",
+          "text"
+        ],
+        "additionalProperties": false
+      },
       "NewComposition": {
         "type": "object",
         "properties": {
@@ -793,7 +1461,14 @@
             "type": "string"
           },
           "aiConsent": {
-            "type": "boolean"
+            "anyOf": [
+              {
+                "description": "Model-backed suggestions: \"off\" (default), \"local\" or \"external\"; legacy `true` means \"local\"."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "allowSelfApproval": {
             "type": "boolean"
@@ -832,6 +1507,32 @@
           },
           "text": {
             "type": "string"
+          },
+          "sourceUri": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Where the document came from (recorded only; the server never fetches it)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "namespace": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Logical namespace of the schema (set when the schema is created)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "csvInfer": {
+            "type": "boolean",
+            "description": "CSV only: infer column types from sample rows when the header is untyped."
           }
         },
         "required": [
@@ -853,6 +1554,17 @@
           "secretRef": {
             "type": "string",
             "description": "Name of the secret file in the server's webhook secrets directory (`webhookSecretsDir`)."
+          },
+          "auth": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "How deliveries authenticate: \"hmac\" (default; a signature over the body) or \"gitlab-token\" (GitLab's static `X-Gitlab-Token`, provider gitlab only; weaker: the token is not bound to the body or a time)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -864,6 +1576,226 @@
       },
       "Object": {
         "type": "object"
+      },
+      "Policy": {
+        "type": "object",
+        "required": [
+          "hash"
+        ],
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "aiConsent": {
+            "type": "string",
+            "enum": [
+              "off",
+              "local",
+              "external"
+            ]
+          },
+          "allowSelfApproval": {
+            "type": "boolean"
+          },
+          "requireVerified": {
+            "type": "boolean"
+          },
+          "strictGate": {
+            "type": "boolean"
+          },
+          "requireSignature": {
+            "type": "boolean"
+          },
+          "retention": {
+            "type": "object",
+            "properties": {
+              "evidenceDays": {
+                "type": "integer"
+              },
+              "rawDays": {
+                "type": "integer"
+              },
+              "auditDays": {
+                "type": "integer"
+              }
+            }
+          },
+          "domainReviewers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "Unix time in milliseconds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PolicyUpdate": {
+        "type": "object",
+        "properties": {
+          "baseVersion": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Optimistic concurrency: the policy version this update was based on (409 if stale)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "aiConsent": {
+            "anyOf": [
+              {
+                "description": "\"off\" | \"local\" | \"external\"."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allowSelfApproval": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requireVerified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "strictGate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requireSignature": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retention": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetentionReq"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "domainReviewers": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Principals who review contract weakenings (Owner only; empty: every approver)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PolicyVersion": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "hash",
+          "changedBy"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "changedBy": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "policy": {
+            "type": "object"
+          },
+          "changes": {
+            "type": "object"
+          },
+          "changedAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          }
+        }
+      },
+      "PolicyVersionPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyVersion"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "Problem": {
         "type": "object",
@@ -980,10 +1912,98 @@
             }
           },
           "aiConsent": {
-            "type": "boolean"
+            "type": "string",
+            "enum": [
+              "off",
+              "local",
+              "external"
+            ]
           },
           "allowSelfApproval": {
             "type": "boolean"
+          },
+          "policyVersion": {
+            "type": "integer"
+          },
+          "policyHash": {
+            "type": "string"
+          }
+        }
+      },
+      "ProjectJob": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "verification",
+              "compile",
+              "drift"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "versionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "staleReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ProjectJobPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectJob"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -1007,6 +2027,55 @@
             ]
           }
         }
+      },
+      "ProjectPatch": {
+        "type": "object",
+        "properties": {
+          "aiConsent": {
+            "anyOf": [
+              {
+                "description": "\"off\" | \"local\" | \"external\" (legacy booleans: true = \"local\", false = \"off\")."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allowSelfApproval": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RetentionReq": {
+        "type": "object",
+        "properties": {
+          "evidenceDays": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rawDays": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "auditDays": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "evidenceDays",
+          "rawDays",
+          "auditDays"
+        ],
+        "additionalProperties": false
       },
       "RevokeReq": {
         "type": "object",
@@ -1110,6 +2179,49 @@
           },
           "unsupported": {
             "type": "array"
+          },
+          "sourceDigest": {
+            "type": "string"
+          },
+          "sourceUri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limits": {
+            "type": "object"
+          },
+          "importerVersion": {
+            "type": "string"
+          },
+          "approvedRefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "uri",
+                "sha256"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "uri": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -1261,6 +2373,13 @@
           "createdAt": {
             "type": "integer",
             "description": "Unix time in milliseconds"
+          },
+          "auth": {
+            "type": "string",
+            "enum": [
+              "hmac",
+              "gitlab-token"
+            ]
           }
         }
       },
@@ -1275,6 +2394,60 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WebhookBinding"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "WebhookEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "projectId",
+          "provider"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "delivery": {
+            "type": "string"
+          },
+          "auth": {
+            "type": "string",
+            "enum": [
+              "hmac",
+              "gitlab-token"
+            ]
+          },
+          "receivedAt": {
+            "type": "integer",
+            "description": "Unix time in milliseconds"
+          }
+        }
+      },
+      "WebhookEventPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEvent"
             }
           },
           "nextCursor": {
@@ -1486,6 +2659,721 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patch_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectPatch"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/policy": {
+      "get": {
+        "operationId": "get_policy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Policy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_policy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Policy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/policy/versions": {
+      "get": {
+        "operationId": "list_policy_versions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyVersionPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/approval-requests": {
+      "post": {
+        "operationId": "create_approval_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRequest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewApprovalRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "list_approval_requests",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRequestPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/approval-requests/{id}": {
+      "get": {
+        "operationId": "get_approval_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRequest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/approval-requests/{id}/approve": {
+      "post": {
+        "operationId": "approve_approval_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRequest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/approval-requests/{id}/deny": {
+      "post": {
+        "operationId": "deny_approval_request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRequest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/approved-refs": {
+      "post": {
+        "operationId": "create_approved_ref",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovedRef"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewApprovedRef"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "list_approved_refs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovedRefPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/approved-refs/{id}": {
+      "get": {
+        "operationId": "get_approved_ref",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovedRef"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/approved-refs/{id}/revoke": {
+      "post": {
+        "operationId": "revoke_approved_ref",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovedRef"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/jobs": {
+      "get": {
+        "operationId": "list_project_jobs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "verification",
+                "compile",
+                "drift"
+              ]
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectJobPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/webhook-events": {
+      "get": {
+        "operationId": "list_webhook_events",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEventPage"
                 }
               }
             }
@@ -1979,6 +3867,227 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/schema-revisions/{id}/annotation-sets": {
+      "post": {
+        "operationId": "create_annotation_set",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationSet"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAnnotationSet"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "list_annotation_sets",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationSetPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/annotation-sets/{id}": {
+      "get": {
+        "operationId": "get_annotation_set",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationSet"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/annotation-sets/{id}/approve": {
+      "post": {
+        "operationId": "approve_annotation_set",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationSet"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/annotation-sets/{id}/revoke": {
+      "post": {
+        "operationId": "revoke_annotation_set",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationSet"
                 }
               }
             }
@@ -2823,6 +4932,61 @@
         }
       }
     },
+    "/v1/mapping-versions/{id}/bundles": {
+      "get": {
+        "operationId": "list_version_bundles",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundlePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/verification-jobs/{id}": {
       "get": {
         "operationId": "get_job",
@@ -3164,7 +5328,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/CompileArtifacts"
                 }
               }
             }
@@ -3489,6 +5653,59 @@
             }
           }
         }
+      },
+      "get": {
+        "operationId": "list_drift_checks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriftCheckPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/projects/{id}/webhooks": {
@@ -3796,8 +6013,8 @@
           }
         ],
         "responses": {
-          "202": {
-            "description": "Accepted",
+          "200": {
+            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
