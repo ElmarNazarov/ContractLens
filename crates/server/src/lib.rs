@@ -1,5 +1,9 @@
 //! ContractLens REST API server library (router, state, auth, store, worker).
 pub mod api;
+pub mod api_annotations;
+pub mod api_artifacts;
+pub mod api_lists;
+pub mod api_policy;
 pub mod auth;
 pub mod db;
 pub mod problem;

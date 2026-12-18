@@ -1,5 +1,8 @@
 """Regenerate schemas/openapi.json from the axum router in crates/server/src/api.rs.
 
+Handlers may live in the handler modules crates/server/src/api_*.rs; routes are registered
+in api.rs only.
+
 Request bodies are derived from the serde request structs the handlers parse (field names,
 types, required fields and `deny_unknown_fields`); success status codes and media types from
 the handler bodies; response schemas from the component table below, which mirrors the JSON
@@ -16,10 +19,14 @@ import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
 API = root / "crates/server/src/api.rs"
+API_MODULES = sorted((root / "crates/server/src").glob("api_*.rs"))
+# Later sources win on a name clash: the server's own request structs come last.
 SOURCES = [
-    API,
+    root / "crates/core/src/schema.rs",
     root / "crates/verify/src/smt.rs",
     root / "crates/cli/src/engine.rs",
+    *API_MODULES,
+    API,
 ]
 OUT = root / "schemas/openapi.json"
 
@@ -132,9 +139,66 @@ RESPONSES = {
                 "type": "object",
                 "additionalProperties": {"type": "string", "enum": ["Owner", "Admin", "Reviewer", "Developer", "Operator", "Service"]},
             },
-            "aiConsent": {"type": "boolean"},
+            "aiConsent": {"type": "string", "enum": ["off", "local", "external"]},
             "allowSelfApproval": {"type": "boolean"},
+            "policyVersion": {"type": "integer"},
+            "policyHash": {"type": "string"},
         },
+    ),
+    "Policy": obj(
+        ["hash"],
+        {
+            "version": {"type": "integer"},
+            "aiConsent": {"type": "string", "enum": ["off", "local", "external"]},
+            "allowSelfApproval": {"type": "boolean"},
+            "requireVerified": {"type": "boolean"},
+            "strictGate": {"type": "boolean"},
+            "requireSignature": {"type": "boolean"},
+            "retention": {
+                "type": "object",
+                "properties": {"evidenceDays": {"type": "integer"}, "rawDays": {"type": "integer"}, "auditDays": {"type": "integer"}},
+            },
+            "domainReviewers": {"type": "array", "items": {"type": "string"}},
+            "updatedAt": NULLABLE_TS,
+            "updatedBy": {"type": ["string", "null"]},
+        },
+    ),
+    "PolicyVersion": obj(
+        ["id", "projectId", "hash", "changedBy"],
+        {"version": {"type": "integer"}, "policy": {"type": "object"}, "changes": {"type": "object"}, "changedAt": TS},
+    ),
+    "ApprovalRequest": obj(
+        ["id", "projectId", "action", "targetId", "requestedBy", "state"],
+        {
+            "action": {"type": "string", "enum": ["compile-unverified", "bundle-unverified", "loss-acceptance"]},
+            "targetKind": {"type": "string", "enum": ["mapping_version", "mapping_revision"]},
+            "targetDigest": {"type": ["string", "null"]},
+            "state": {"type": "string", "enum": ["pending", "approved", "denied", "expired"]},
+            "expired": {"type": "boolean"},
+            "weakenings": {"type": ["array", "null"]},
+            "approvedBy": {"type": ["string", "null"]},
+            "approvedAt": NULLABLE_TS,
+            "deniedBy": {"type": ["string", "null"]},
+            "deniedAt": NULLABLE_TS,
+            "createdAt": TS,
+            "expiresAt": TS,
+        },
+    ),
+    "AnnotationSet": obj(
+        ["id", "projectId", "schemaRevisionId", "sourceDigest", "state", "createdBy"],
+        {
+            "fields": {"type": "object"},
+            "state": {"type": "string", "enum": ["pending", "approved", "revoked"]},
+            "approvedBy": {"type": ["string", "null"]},
+            "approvedAt": NULLABLE_TS,
+            "revokedBy": {"type": ["string", "null"]},
+            "revokedAt": NULLABLE_TS,
+            "createdAt": TS,
+        },
+    ),
+    "ApprovedRef": obj(
+        ["id", "projectId", "uri", "sha256", "textRef", "approvedBy"],
+        {"size": {"type": "integer"}, "approvedAt": TS, "revokedAt": NULLABLE_TS, "revokedBy": {"type": ["string", "null"]}},
     ),
     "Schema": obj(
         ["id", "projectId", "name"], {"latestRevision": {"type": "integer"}, "latestRevisionId": {"type": "string"}, "createdAt": TS}
@@ -147,6 +211,12 @@ RESPONSES = {
             "ir": {"type": "object"},
             "diagnostics": {"type": "array"},
             "unsupported": {"type": "array"},
+            "sourceDigest": {"type": "string"},
+            "sourceUri": {"type": ["string", "null"]},
+            "namespace": {"type": ["string", "null"]},
+            "limits": {"type": "object"},
+            "importerVersion": {"type": "string"},
+            "approvedRefs": {"type": "array", "items": obj(["id", "uri", "sha256"])},
         },
     ),
     "SchemaWithRevision": {
@@ -180,6 +250,13 @@ RESPONSES = {
             "revokedAt": NULLABLE_TS,
             "revokedBy": {"type": "string"},
             "revokeReason": {"type": "string"},
+            "weakenings": {
+                "type": "array",
+                "description": "Contract weakenings against baseVersionId, reviewed by domainReview",
+                "items": obj(["kind", "at", "detail"]),
+            },
+            "baseVersionId": {"type": ["string", "null"]},
+            "domainReview": {"type": ["object", "null"]},
         },
     ),
     "Job": obj(
@@ -195,6 +272,8 @@ RESPONSES = {
             "createdAt": TS,
             "staleAt": {**NULLABLE_TS, "description": "Set when a drift check invalidated this result; gates refuse stale jobs"},
             "staleReason": {"type": "string"},
+            "policyVersion": {"type": "integer"},
+            "policyHash": {"type": "string"},
         },
     ),
     "JobSummary": obj(
@@ -205,6 +284,32 @@ RESPONSES = {
             "verdict": {"type": ["string", "null"]},
             "createdAt": TS,
         },
+    ),
+    "ProjectJob": obj(
+        ["id", "kind", "state"],
+        {
+            "kind": {"type": "string", "enum": ["verification", "compile", "drift"]},
+            "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
+            "verdict": {"type": ["string", "null"]},
+            "versionId": {"type": ["string", "null"]},
+            "createdAt": TS,
+            "stale": {"type": "boolean"},
+            "staleReason": {"type": ["string", "null"]},
+        },
+    ),
+    "CompileArtifacts": obj(
+        ["state"],
+        {
+            "artifacts": {"type": ["array", "null"]},
+            "verificationJobId": {"type": ["string", "null"]},
+            "stale": {"type": "boolean"},
+            "staleReason": {"type": ["string", "null"]},
+            "unverified": {"type": "boolean"},
+        },
+    ),
+    "WebhookEvent": obj(
+        ["id", "projectId", "provider"],
+        {"delivery": {"type": "string"}, "auth": {"type": "string", "enum": ["hmac", "gitlab-token"]}, "receivedAt": TS},
     ),
     "Composition": obj(
         ["id", "projectId", "name", "verificationJobId"],
@@ -227,6 +332,7 @@ RESPONSES = {
                         "status": {"type": "string", "enum": ["breaking", "reverify"]},
                         "staleProof": {"type": "boolean"},
                         "staleJobs": {"type": "array", "items": {"type": "string"}},
+                        "staleBundles": {"type": "array", "items": {"type": "string"}},
                     },
                 ),
             },
@@ -234,11 +340,20 @@ RESPONSES = {
     ),
     "Bundle": obj(
         ["id", "projectId", "mappingVersionId", "verificationJobId", "sha256"],
-        {"size": {"type": "integer"}, "signed": {"type": "boolean"}, "createdAt": TS},
+        {
+            "size": {"type": "integer"},
+            "signed": {"type": "boolean"},
+            "createdAt": TS,
+            "stale": {"type": "boolean"},
+            "staleReason": {"type": ["string", "null"]},
+            "unverified": {"type": "boolean"},
+            "policyVersion": {"type": "integer"},
+            "policyHash": {"type": "string"},
+        },
     ),
     "WebhookBinding": obj(
         ["id", "projectId", "provider", "repository", "secretRef", "createdBy"],
-        {"createdAt": TS},
+        {"createdAt": TS, "auth": {"type": "string", "enum": ["hmac", "gitlab-token"]}},
     ),
     "AuditEvent": obj(["id", "projectId", "principal", "action", "target"], {"at": TS, "details": {"type": "object"}}),
     "Validation": {"type": "object", "required": ["valid"], "properties": {"valid": {"type": "boolean"}}},
@@ -256,6 +371,14 @@ for item in [
     "Composition",
     "AuditEvent",
     "WebhookBinding",
+    "PolicyVersion",
+    "ApprovalRequest",
+    "AnnotationSet",
+    "ApprovedRef",
+    "DriftCheck",
+    "WebhookEvent",
+    "ProjectJob",
+    "Bundle",
 ]:
     RESPONSES[item + "Page"] = {
         "type": "object",
@@ -271,6 +394,28 @@ RESPONSE_OF = {
     "create_project": "Project",
     "list_projects": "ProjectPage",
     "get_project": "Project",
+    "patch_project": "Project",
+    "get_policy": "Policy",
+    "put_policy": "Policy",
+    "list_policy_versions": "PolicyVersionPage",
+    "create_approval_request": "ApprovalRequest",
+    "list_approval_requests": "ApprovalRequestPage",
+    "get_approval_request": "ApprovalRequest",
+    "approve_approval_request": "ApprovalRequest",
+    "deny_approval_request": "ApprovalRequest",
+    "create_approved_ref": "ApprovedRef",
+    "list_approved_refs": "ApprovedRefPage",
+    "get_approved_ref": "ApprovedRef",
+    "revoke_approved_ref": "ApprovedRef",
+    "list_project_jobs": "ProjectJobPage",
+    "list_webhook_events": "WebhookEventPage",
+    "list_drift_checks": "DriftCheckPage",
+    "create_annotation_set": "AnnotationSet",
+    "list_annotation_sets": "AnnotationSetPage",
+    "get_annotation_set": "AnnotationSet",
+    "approve_annotation_set": "AnnotationSet",
+    "revoke_annotation_set": "AnnotationSet",
+    "list_version_bundles": "BundlePage",
     "set_member": "Project",
     "list_audit": "AuditEventPage",
     "export_audit": None,
@@ -305,7 +450,7 @@ RESPONSE_OF = {
     "job_witnesses": "Object",
     "cancel_job": "Job",
     "compile_diagnostics": "Object",
-    "compile_artifacts": "Object",
+    "compile_artifacts": "CompileArtifacts",
     "download_artifact": None,
     "create_composition": "CompositionWithJob",
     "list_compositions": "CompositionPage",
@@ -327,7 +472,7 @@ STATUS_TEXT = {"200": "OK", "201": "Created", "202": "Accepted"}
 def handlers(src: str) -> dict:
     """Handler source by name (from `async fn name(` to the next top-level item)."""
     out = {}
-    for m in re.finditer(r"^async fn (\w+)\((.*?)^\}", src, re.S | re.M):
+    for m in re.finditer(r"^(?:pub(?:\(crate\))? )?async fn (\w+)\((.*?)^\}", src, re.S | re.M):
         out[m.group(1)] = m.group(0)
     return out
 
@@ -377,14 +522,17 @@ def problem_codes() -> list:
 
 def build() -> dict:
     src = API.read_text(encoding="utf-8")
-    hs = handlers(src)
+    hs = {}
+    for mod in API_MODULES:
+        hs.update(handlers(mod.read_text(encoding="utf-8")))
+    hs.update(handlers(src))
     paths = {}
     for m in re.finditer(r'\.route\(\s*"([^"]+)",\s*([^)]+\)(?:\s*\.\w+\([^)]+\))*),?\s*\)', src):
         p, h = m.group(1), m.group(2)
         if p == "/openapi.json":
             continue
         ops = {}
-        for meth, fn in re.findall(r"(get|post)\((\w+)\)", h):
+        for meth, fn in re.findall(r"(get|post|put|patch)\((\w+)\)", h):
             code = hs[fn]
             params = [{"name": n, "in": "path", "required": True, "schema": {"type": "string"}} for n in re.findall(r"\{(\w+)\}", p)]
             op = {
@@ -402,12 +550,29 @@ def build() -> dict:
                 op["parameters"].append({"name": "Last-Event-ID", "in": "header", "required": False, "schema": {"type": "string"}})
                 op["parameters"].append({"name": "after", "in": "query", "required": False, "schema": {"type": "integer", "minimum": 0}})
                 op["responses"]["200"]["description"] = "Server-sent events; resume with Last-Event-ID"
-            if "Query(q): Query<Page>" in code:
+            if "Query(q): Query<Page>" in code or "Query(q): Query<JobQuery>" in code:
                 op["parameters"].append({"name": "cursor", "in": "query", "required": False, "schema": {"type": "string"}})
                 op["parameters"].append(
                     {"name": "limit", "in": "query", "required": False, "schema": {"type": "integer", "minimum": 1, "maximum": 200}}
                 )
-            if meth == "post":
+            if "Query(q): Query<JobQuery>" in code:
+                op["parameters"].append(
+                    {
+                        "name": "kind",
+                        "in": "query",
+                        "required": False,
+                        "schema": {"type": "string", "enum": ["verification", "compile", "drift"]},
+                    }
+                )
+                op["parameters"].append(
+                    {
+                        "name": "state",
+                        "in": "query",
+                        "required": False,
+                        "schema": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
+                    }
+                )
+            if meth in ("post", "put", "patch"):
                 if "idem_begin(" in code or "enqueue(" in code:
                     op["parameters"].append(
                         {
