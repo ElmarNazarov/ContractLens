@@ -96,6 +96,14 @@ present with its digest, and the bundle replays (`POST /v1/bundles/{id}/verify`,
 start of the restore until the API serves the job again), CAS counts and the checks. Run it
 regularly (a nightly CI job is proposed) and after every change to storage or this script.
 
+Seeding approves a mapping, so it needs a second principal (separation of duties): set
+`CONTRACTLENS_REVIEWER=<principal>` and `CONTRACTLENS_REVIEWER_TOKEN=<its token>`; the
+reviewer is added to the synthetic drill project as `Reviewer`. Without them the drill
+project is created with `allowSelfApproval` (acceptable on a drill stack only).
+`CONTRACTLENS_API` (default `http://127.0.0.1:8080`) and `CONTRACTLENS_COMPOSE` (the
+Compose command, for another project name or override files) point the drill and
+`scripts/backup.sh` at the drill stack.
+
 ## Point-in-time recovery (optional)
 
 `deploy/compose/docker-compose.pitr.yml` turns on WAL archiving (`archive_timeout=60`) into
