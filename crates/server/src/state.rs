@@ -51,6 +51,9 @@ pub struct Config {
     pub max_queued_jobs_per_project: usize,
     #[serde(default = "body")]
     pub max_body_bytes: usize,
+    /// Model-backed calls (suggestions and repair candidates) one project may make per UTC day.
+    #[serde(default = "ai_calls")]
+    pub ai_calls_per_day: u32,
 }
 
 fn personal() -> String {
@@ -73,6 +76,9 @@ fn max_jobs() -> usize {
 }
 fn body() -> usize {
     8 * 1024 * 1024
+}
+fn ai_calls() -> u32 {
+    200
 }
 
 impl Default for Config {

@@ -134,10 +134,14 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
 
     @mcp.tool(annotations=SUGGEST)
     async def suggest_mapping(mapping_id: str, source: str, target: str, use_model: bool = False) -> dict[str, Any]:
-        """Draft a mapping (deterministic by default). Drafts are untrusted and need human review and approval.
+        """Suggest a mapping: typed candidates (DSL AST, origin, rank, evidence, source refs, type check),
+        questions and a draft projected from the selected candidates. Nothing is stored; drafts are
+        untrusted and need human review and approval.
 
-        With use_model=true the redacted schema structure is sent to the configured external model
-        provider (only if the server enables one and the project consented) and an audit event is written.
+        With use_model=true the redacted schema structure and the deterministic candidates are sent to
+        the AI worker (only if the server enables one, the project's aiConsent covers the provider's
+        locality and the daily budget allows); the model may re-rank and add, never remove, and every
+        attempt is audited.
         """
         mid = _id(mapping_id, "mapping_id")
         return dict(await api.call("POST", f"/v1/mappings/{mid}/suggestions", {"source": source, "target": target, "useModel": use_model}))
