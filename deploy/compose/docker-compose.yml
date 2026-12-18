@@ -2,6 +2,9 @@
 # Optional profiles: `ai` (suggestion worker, provider off unless configured), `mcp` (HTTP MCP bridge).
 # With the `ai` profile set CONTRACTLENS_AI_WORKER_URL=http://ai-worker:8090 and a random
 # CONTRACTLENS_AI_TOKEN in .env: the API then authenticates to the AI worker with that token.
+# An openai-compatible provider takes CONTRACTLENS_AI_BASE_URL / CONTRACTLENS_AI_MODEL and its
+# key in ./.ai_key (a secret file, never an environment value); a base URL outside this host's
+# networks is external and needs CONTRACTLENS_AI_ALLOW_EXTERNAL=1 plus project consent "external".
 # First run: ./deploy/compose/init.sh  (creates .env with a random API token)
 name: contractlens
 services:
@@ -25,6 +28,7 @@ services:
         CONTRACTLENS_DATABASE_URL: postgres://contractlens:${PG_PASSWORD}@postgres/contractlens
         CONTRACTLENS_TOKENS: ${CONTRACTLENS_TOKENS}
         CONTRACTLENS_AI_WORKER_URL: ${CONTRACTLENS_AI_WORKER_URL:-}
+        CONTRACTLENS_AI_CALLS_PER_DAY: ${CONTRACTLENS_AI_CALLS_PER_DAY:-200}
       CONTRACTLENS_AI_TOKEN_FILE: /run/secrets/ai_token
     configs: [{source: ai_token, target: /run/secrets/ai_token, mode: 0444}]
     command: ["--role", "api"]
@@ -69,8 +73,14 @@ services:
     command: ["contractlens-ai-worker", "--host", "0.0.0.0"]
     environment:
       CONTRACTLENS_AI_PROVIDER: "${CONTRACTLENS_AI_PROVIDER:-}"
+      CONTRACTLENS_AI_BASE_URL: "${CONTRACTLENS_AI_BASE_URL:-}"
+      CONTRACTLENS_AI_MODEL: "${CONTRACTLENS_AI_MODEL:-}"
+      CONTRACTLENS_AI_ALLOW_EXTERNAL: "${CONTRACTLENS_AI_ALLOW_EXTERNAL:-}"
+      CONTRACTLENS_AI_LOCAL_HOSTS: "${CONTRACTLENS_AI_LOCAL_HOSTS:-}"
       CONTRACTLENS_AI_TOKEN_FILE: /run/secrets/ai_token
+      CONTRACTLENS_AI_KEY_FILE: /run/secrets/ai_key
     configs: [{source: ai_token, target: /run/secrets/ai_token, mode: 0444}]
+    secrets: [ai_key]
     networks: [backend]
 
   mcp:
@@ -87,6 +97,8 @@ networks:
   frontend: {}
 secrets:
   pg_password: {file: ./.pg_password}
+  # Provider API key for an openai-compatible endpoint (an empty file when unused).
+  ai_key: {file: ./.ai_key}
 configs:
   # Shared API <-> AI worker token (empty: the worker accepts unauthenticated calls). The
   # trailing newline keeps the file a file when the token is unset; both sides trim it.

@@ -25,6 +25,19 @@ mcp:
 aiWorker:
   enabled: false
   provider: ""          # off; "heuristic" or "openai-compatible"
+  # openai-compatible only: chat-completions base URL and model. A base URL outside the
+  # cluster (not loopback, private, *.svc, *.cluster.local or listed in localHosts) is an
+  # external provider: the worker refuses it unless allowExternal is true, and a project
+  # must consent with aiConsent "external".
+  baseUrl: ""
+  model: ""
+  allowExternal: false
+  localHosts: []        # extra host names that count as inside the deployment
+  # Existing secret with key ai-key: the provider API key, mounted as a file
+  # (CONTRACTLENS_AI_KEY_FILE); never an environment value.
+  keySecret: ""
+  # Model-backed calls (suggestions and repair candidates) per project per UTC day.
+  callsPerProjectPerDay: 200
   # Existing secret with key ai-token: the shared bearer token the API presents to the AI
   # worker (CONTRACTLENS_AI_TOKEN_FILE on both). Empty: the worker accepts any caller in the cluster.
   tokenSecret: ""
