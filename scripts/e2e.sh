@@ -166,6 +166,7 @@ expect 3 "gitlab gate: drift reports the added unmodeled constraint" "$CL" drift
 grep_last "unsupported_added"
 grep_last "mapping affected by"
 git checkout -q schemas/metadata.xml
+sed -i 's/"maxLength": 11}/"maxLength": 8}/' schemas/portal.schema.json
 expect 3 "gitlab gate: narrowed target field fails the pipeline at verify" env PATH="$(dirname "$CL"):$PATH" CI_DEFAULT_BRANCH=main bash -e "$WORK/gate.sh"
 grep_last "COUNTEREXAMPLE"
 # Both CI templates (GitLab and the reusable GitHub workflow): exit codes, policy and report artifacts.
