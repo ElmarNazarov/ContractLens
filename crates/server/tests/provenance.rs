@@ -401,6 +401,13 @@ async fn approved_refs_resolve_remote_refs_and_are_recorded_with_provenance() {
         json!(contractlens_core::COMPILER_VERSION)
     );
     assert_eq!(r2["csvInfer"], false);
+    let schema = t.ok("GET", &format!("/v1/schemas/{sid}"), None).await;
+    assert_eq!(
+        (schema["namespace"].as_str(), schema["sourceUri"].as_str()),
+        (Some("acme.erp"), Some("https://git.example/erp/order.json")),
+        "{schema}"
+    );
+    assert_eq!(schema["importerVersion"], r2["importerVersion"]);
     // The namespace belongs to the schema.
     let (s, _) = t
         .as_(

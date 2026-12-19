@@ -164,6 +164,27 @@ async fn policy_changes_are_versioned_hashed_and_audited() {
         )
         .await;
     assert_eq!(s, StatusCode::FORBIDDEN, "{e}");
+    // requireSignature: a server without a signing key exports no bundle at all.
+    t.ok_as(
+        Some("adam"),
+        "PUT",
+        &url,
+        Some(json!({"requireSignature": true})),
+    )
+    .await;
+    let (s, e) = t
+        .as_(
+            Some("alice"),
+            "POST",
+            &format!("/v1/mapping-versions/{vid}/bundle"),
+            Some(json!({"verificationJobId": j["id"], "allowUnverified": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{e}");
+    assert!(
+        e["detail"].as_str().unwrap().contains("signed bundles"),
+        "{e}"
+    );
     // strictGate: not even an approver exports unverified.
     t.ok_as(Some("adam"), "PUT", &url, Some(json!({"strictGate": true})))
         .await;
