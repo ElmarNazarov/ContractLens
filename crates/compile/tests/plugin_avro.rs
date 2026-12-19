@@ -57,6 +57,7 @@ fn annotations_apply_to_namespaced_avro_entities() {
         ..Default::default()
     };
     let set = AnnotationSet {
+        schema: s.name.clone(),
         schema_digest: s.source_digest.clone(),
         revision: 1,
         reviewer: Some("r".into()),
