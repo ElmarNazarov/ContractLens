@@ -734,7 +734,7 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
                     let mut t = vec![format!(
                         "plan for {} (mode {}, IR {})",
                         mapping.display(),
-                        serde_json::to_value(&ir.mode).expect("mode").as_str().unwrap_or(""),
+                        serde_json::to_value(ir.mode).expect("mode").as_str().unwrap_or(""),
                         ir.digest()
                     )];
                     t.push(format!("obligations ({}):", obligations.len()));
