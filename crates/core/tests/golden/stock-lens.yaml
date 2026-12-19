@@ -1,0 +1,25 @@
+# Lens with a keyed complement and a provided put.
+apiVersion: contractlens.io/v1
+name: stock-lens
+source: stock-v1#Item
+target: stock-view#Item
+mode: lens
+complement: {fields: [status, warehouse], key: sku, ttlSeconds: 3600}
+lossPolicy: {complement: enabled, reviewer: golden-reviewer}
+mapping:
+  sku: {op: field, path: sku}
+  active: {op: ne, a: {op: field, path: status}, b: {op: lit, value: shipped}}
+  lines: {op: field, path: lines}
+inverse:
+  sku: {op: field, path: sku}
+  lines: {op: field, path: lines}
+  warehouse: {op: complement, path: warehouse}
+  status:
+    op: if
+    cond: {op: field, path: active}
+    then:
+      op: if
+      cond: {op: eq, a: {op: complement, path: status}, b: {op: lit, value: shipped}}
+      then: {op: lit, value: pending}
+      else: {op: complement, path: status}
+    else: {op: lit, value: shipped}
