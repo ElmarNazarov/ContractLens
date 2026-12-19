@@ -1,0 +1,20 @@
+{
+  "kind": "contractlens.schema-ir/v1",
+  "name": "accounting-order-v2",
+  "format": "jsonschema",
+  "formatVersion": "2020-12",
+  "sourceDigest": "sha256:golden-accounting-order-v2",
+  "entities": {
+    "Order": {
+      "kind": "record",
+      "closed": true,
+      "fields": [
+        {"name": "order_id", "type": {"kind": "string", "maxLen": 32}, "required": true},
+        {"name": "currency", "type": {"kind": "string", "minLen": 3, "maxLen": 3}, "required": true},
+        {"name": "total_cents", "type": {"kind": "int", "min": 0, "max": 100000000000}, "required": true,
+         "annotations": {"currencyField": "currency"}},
+        {"name": "status", "type": {"kind": "enum", "values": ["cancelled", "new", "paid"]}, "required": true}
+      ]
+    }
+  }
+}

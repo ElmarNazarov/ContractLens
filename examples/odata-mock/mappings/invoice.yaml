@@ -3,6 +3,10 @@ name: odata-invoice
 source: erp#Document_SalesInvoice
 target: portal#Invoice
 mode: bijective
+# OData entity types are open; close the root so the adapter rejects undeclared properties and
+# the round-trip proof covers every accepted record (POLICY_OPEN_RECORD otherwise).
+domain:
+  $: {closed: true}
 mapping:
   key: {op: field, path: Ref_Key}
   number: {op: field, path: Number}
