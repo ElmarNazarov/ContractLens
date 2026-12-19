@@ -868,6 +868,10 @@ async fn new_schema_revision(
     save(st, "schema_revision", &doc).await?;
     schema["latestRevision"] = rev.into();
     schema["latestRevisionId"] = json!(id);
+    // The provenance of the latest revision, also on the schema itself.
+    for k in ["sourceUri", "limits", "importerVersion"] {
+        schema[k] = doc[k].clone();
+    }
     save(st, "schema", schema).await?;
     Ok(doc)
 }
