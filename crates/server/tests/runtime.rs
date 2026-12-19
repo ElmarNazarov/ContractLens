@@ -1124,3 +1124,45 @@ async fn webhook_secrets_rotate_with_an_overlap_and_without_a_restart() {
         ) > before
     );
 }
+
+// ------------------------------------------------------------------ bundle replay job
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bundle_replay_runs_as_a_worker_job() {
+    let t = app_idle("replay", json!({})).await;
+    let (_, vid) = version(&t, ORDER, INVOICE, LOSSY, ("erp", "acc")).await;
+    let jid = verify_job(&t, &vid, None).await;
+    let _pool = worker::spawn(t.st.clone());
+    assert_eq!(t.wait(&jid, 120).await["state"], "succeeded");
+    let b = t
+        .ok(
+            "POST",
+            &format!("/v1/mapping-versions/{vid}/bundle"),
+            Some(json!({"allowUnverified": true, "verificationJobId": jid})),
+        )
+        .await;
+    let bid = b["id"].as_str().unwrap();
+    // Without replay: checked in the request (digests, signature), no job.
+    let v = t
+        .ok(
+            "POST",
+            &format!("/v1/bundles/{bid}/verify"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(v["valid"], true, "{v}");
+    assert!(v.get("jobId").is_none(), "{v}");
+    // With replay: a bundle_replay job on a worker; the request waits for its result.
+    let v = t
+        .ok(
+            "POST",
+            &format!("/v1/bundles/{bid}/verify"),
+            Some(json!({"replay": true})),
+        )
+        .await;
+    assert_eq!(v["valid"], true, "{v}");
+    let rj = t.job(v["jobId"].as_str().unwrap()).await;
+    assert_eq!(rj["kind"], "bundle_replay", "{rj}");
+    assert_eq!(rj["state"], "succeeded", "{rj}");
+    assert_eq!(rj["input"]["bundleId"], json!(bid));
+}
