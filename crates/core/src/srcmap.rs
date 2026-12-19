@@ -31,6 +31,27 @@ impl Parsed {
             }
         }
     }
+
+    /// Like [`Parsed::span_of`], but never falls back to the document root for a pointer below
+    /// it: a location the document does not contain (e.g. `/inverse/x` of a synthesized
+    /// inverse, or `/preserve` when there is no `preserve` key) gets no span.
+    pub fn span_within(&self, pointer: &str) -> Option<Span> {
+        let mut p = pointer.to_string();
+        loop {
+            if p.is_empty() {
+                return if pointer.is_empty() {
+                    self.spans.get("").cloned()
+                } else {
+                    None
+                };
+            }
+            if let Some(s) = self.spans.get(&p) {
+                return Some(s.clone());
+            }
+            let i = p.rfind('/')?;
+            p.truncate(i);
+        }
+    }
 }
 
 enum Frame {

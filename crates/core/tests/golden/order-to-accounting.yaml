@@ -1,0 +1,41 @@
+# Spec section 7.1 example (preserve_selected, minor units, enum mapping).
+apiVersion: contractlens.io/v1
+name: order-to-accounting
+source: erp-order-v1#Order
+target: accounting-order-v2#Order
+mode: preserve_selected
+domain:
+  amount:
+    decimalScale: 2
+    minMinor: 0
+    maxMinor: 100000000
+preserve:
+  - order_id
+  - currency
+  - amount
+  - status
+mapping:
+  order_id:
+    op: field
+    path: order_id
+  currency:
+    op: field
+    path: currency
+  total_cents:
+    op: exact_minor_units
+    scale: 2
+    value:
+      op: field
+      path: amount
+  status:
+    op: map_enum
+    value:
+      op: field
+      path: status
+    cases:
+      NEW: new
+      PAID: paid
+      CANCELLED: cancelled
+lossPolicy:
+  allow: []
+  complement: disabled
