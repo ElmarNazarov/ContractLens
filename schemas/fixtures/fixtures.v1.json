@@ -1,0 +1,81 @@
+{
+  "$defs": {
+    "Fixture": {
+      "additionalProperties": false,
+      "properties": {
+        "expect": true,
+        "expectError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input": true,
+        "kind": {
+          "$ref": "#/$defs/FixtureKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "input"
+      ],
+      "type": "object"
+    },
+    "FixtureKind": {
+      "description": "What a fixture checks (CL-FR-24). `forward` (default): the mapping's envelope on `input`;\n`backward`: the inverse on a target `input` (bijective only); `roundtrip`:\nbackward(forward(input)) == input (bijective only); `lens_put_get`: put(get(input)) ==\ninput and get of that result gives the same view (lens only); `invariant`: forward\nsucceeds (target validation included) on `input`.",
+      "enum": [
+        "forward",
+        "backward",
+        "roundtrip",
+        "lens_put_get",
+        "invariant"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://contractlens.io/schemas/fixtures/fixtures.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Examples a mapping is tested with (CL-FR-24): written by hand, or by `fixtures export` and `fixtures generate`.",
+  "properties": {
+    "fixtures": {
+      "items": {
+        "$ref": "#/$defs/Fixture"
+      },
+      "type": "array"
+    },
+    "format": {
+      "description": "Format tag ([`FIXTURES_FORMAT`]); absent in files written before it existed.",
+      "enum": [
+        "contractlens.io/v1 Fixtures",
+        null
+      ],
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pinnedIrDigest": {
+      "description": "IR digest of the mapping whose behaviour the expectations pin.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "verifiedResult": {
+      "description": "`verified` result of that IR when the file was written (None: --allow-unverified).",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "fixtures"
+  ],
+  "title": "ContractLens fixture file v1",
+  "type": "object"
+}

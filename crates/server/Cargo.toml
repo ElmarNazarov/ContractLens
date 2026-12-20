@@ -48,3 +48,6 @@ tower = { version = "0.5", features = ["util"] }
 [dev-dependencies]
 http-body-util = "0.1"
 rcgen = "0.14"
+# JSON Schema 2020-12 validator; 0.6.1 adds a dependency outside the licence policy (deny.toml).
+boon = "=0.6.0"
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }

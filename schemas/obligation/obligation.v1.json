@@ -1,0 +1,160 @@
+{
+  "$defs": {
+    "Empirical": {
+      "properties": {
+        "samples": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/EmpiricalStatus"
+        },
+        "witness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Witness"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "samples",
+        "seed"
+      ],
+      "type": "object"
+    },
+    "EmpiricalStatus": {
+      "enum": [
+        "TESTED_PASS",
+        "TESTED_FAIL"
+      ],
+      "type": "string"
+    },
+    "Status": {
+      "enum": [
+        "PROVED",
+        "COUNTEREXAMPLE",
+        "UNKNOWN",
+        "NOT_APPLICABLE",
+        "INVALID_DOMAIN"
+      ],
+      "type": "string"
+    },
+    "Witness": {
+      "properties": {
+        "explanation": {
+          "type": "string"
+        },
+        "inputs": {
+          "description": "Concrete inputs (`{\"$missing\": true}` marks an absent field).",
+          "items": true,
+          "type": "array"
+        },
+        "observed": {
+          "description": "What the reference interpreter produced for them."
+        },
+        "validated": {
+          "description": "True when the reference interpreter reproduced the violation.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "inputs",
+        "observed",
+        "explanation",
+        "validated"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://contractlens.io/schemas/obligation/obligation.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One proof obligation with its status (CL-FR-18..22). Empirical results are reported apart from the proof status; a witness was replayed by the reference interpreter when `validated` is true.",
+  "properties": {
+    "elapsedMs": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "empirical": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Empirical"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "id": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "narrowed": {
+      "description": "Proof scope: narrowings made by the proof profile.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "overApproximated": {
+      "description": "Over-approximated constraints (sound for PROVED; witnesses are re-validated).",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "smt": {
+      "description": "The exact SMT-LIB input (kept when `Verifier::keep_smt` is set, e.g. for bundles).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "smtDigest": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "$ref": "#/$defs/Status"
+    },
+    "witness": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Witness"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "kind",
+    "status",
+    "elapsedMs"
+  ],
+  "title": "ContractLens obligation result v1",
+  "type": "object"
+}

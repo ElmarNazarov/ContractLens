@@ -1,0 +1,369 @@
+{
+  "$defs": {
+    "Empirical": {
+      "properties": {
+        "samples": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/EmpiricalStatus"
+        },
+        "witness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Witness"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "samples",
+        "seed"
+      ],
+      "type": "object"
+    },
+    "EmpiricalStatus": {
+      "enum": [
+        "TESTED_PASS",
+        "TESTED_FAIL"
+      ],
+      "type": "string"
+    },
+    "Mode": {
+      "oneOf": [
+        {
+          "const": "preserve_selected",
+          "description": "One-way mapping that must preserve the selected projection.",
+          "type": "string"
+        },
+        {
+          "const": "bijective",
+          "description": "Reversible transformation within the declared domain.",
+          "type": "string"
+        },
+        {
+          "const": "lens",
+          "description": "Stateful lens with an approved retained complement.",
+          "type": "string"
+        },
+        {
+          "const": "explicit_loss",
+          "description": "Lossy mapping with an approved loss contract.",
+          "type": "string"
+        }
+      ]
+    },
+    "ObligationResult": {
+      "properties": {
+        "elapsedMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "empirical": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Empirical"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "narrowed": {
+          "description": "Proof scope: narrowings made by the proof profile.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "overApproximated": {
+          "description": "Over-approximated constraints (sound for PROVED; witnesses are re-validated).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "smt": {
+          "description": "The exact SMT-LIB input (kept when `Verifier::keep_smt` is set, e.g. for bundles).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "smtDigest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        },
+        "witness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Witness"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "status",
+        "elapsedMs"
+      ],
+      "type": "object"
+    },
+    "Profile": {
+      "description": "Proof profile bounds (CL-NFR-03).",
+      "properties": {
+        "maxObligations": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxVectorItems": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memoryMb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeoutMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "totalBudgetMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "maxVectorItems",
+        "timeoutMs",
+        "memoryMb",
+        "maxObligations",
+        "totalBudgetMs"
+      ],
+      "type": "object"
+    },
+    "SolverInfo": {
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "Status": {
+      "enum": [
+        "PROVED",
+        "COUNTEREXAMPLE",
+        "UNKNOWN",
+        "NOT_APPLICABLE",
+        "INVALID_DOMAIN"
+      ],
+      "type": "string"
+    },
+    "Summary": {
+      "properties": {
+        "counterexample": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "invalidDomain": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notApplicable": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "proved": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "testedFail": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "testedPass": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unknown": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "proved",
+        "counterexample",
+        "unknown",
+        "notApplicable",
+        "invalidDomain",
+        "testedPass",
+        "testedFail"
+      ],
+      "type": "object"
+    },
+    "Witness": {
+      "properties": {
+        "explanation": {
+          "type": "string"
+        },
+        "inputs": {
+          "description": "Concrete inputs (`{\"$missing\": true}` marks an absent field).",
+          "items": true,
+          "type": "array"
+        },
+        "observed": {
+          "description": "What the reference interpreter produced for them."
+        },
+        "validated": {
+          "description": "True when the reference interpreter reproduced the violation.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "inputs",
+        "observed",
+        "explanation",
+        "validated"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://contractlens.io/schemas/result/report.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "All obligations of one mapping or composition with the toolchain, profile and assumptions they are bound to: `report` in `verify --json`, and `report.json` of a stored result.",
+  "properties": {
+    "assumptions": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "compiler": {
+      "type": "string"
+    },
+    "irDigests": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "mode": {
+      "$ref": "#/$defs/Mode"
+    },
+    "narrowedScope": {
+      "description": "Narrowings of the legal domain made by the proof profile that PROVED results depend\non (spec §8.2). The runtime does not enforce them, so a non-empty list keeps the\nverdict from `verified`: the proof holds only for that subset of the contract.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "profile": {
+      "$ref": "#/$defs/Profile"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/ObligationResult"
+      },
+      "type": "array"
+    },
+    "semantics": {
+      "type": "string"
+    },
+    "solver": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SolverInfo"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "summary": {
+      "$ref": "#/$defs/Summary"
+    },
+    "verdict": {
+      "description": "`verified` (all applicable obligations PROVED over the whole legal domain),\n`rejected` (a validated counterexample, an empty domain or a failing test) or\n`inconclusive` (an UNKNOWN obligation, or proofs that hold only within `narrowedScope`).",
+      "enum": [
+        "verified",
+        "rejected",
+        "inconclusive"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "kind",
+    "semantics",
+    "compiler",
+    "irDigests",
+    "mode",
+    "profile",
+    "assumptions",
+    "results",
+    "summary",
+    "verdict"
+  ],
+  "title": "ContractLens verification report v1",
+  "type": "object"
+}

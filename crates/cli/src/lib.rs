@@ -9,6 +9,8 @@
 pub mod doctor;
 pub mod engine;
 pub mod project;
+#[cfg(feature = "json-schema")]
+pub mod schemas;
 pub mod store;
 pub mod suggest;
 
