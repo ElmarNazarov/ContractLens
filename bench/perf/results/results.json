@@ -1,0 +1,728 @@
+{
+  "format": "contractlens.perf/v1",
+  "inputs": {
+    "recordBytes": 1024,
+    "recordFields": 20,
+    "seed": 20260101
+  },
+  "load": {
+    "after": {
+      "busyCpuShare": 0.014,
+      "loadAverage": [
+        2.87,
+        3.42,
+        3.08
+      ]
+    },
+    "before": {
+      "busyCpuShare": 0.001,
+      "loadAverage": [
+        3.44,
+        3.67,
+        3.11
+      ]
+    }
+  },
+  "machine": {
+    "arch": "x86_64",
+    "buildProfile": {
+      "release": {
+        "effective": {
+          "codegenUnits": "1",
+          "lto": "thin",
+          "optLevel": "3"
+        },
+        "overridden": false,
+        "repository": {
+          "codegenUnits": "1",
+          "lto": "thin",
+          "optLevel": "3"
+        }
+      },
+      "wasm": {
+        "effective": {
+          "codegenUnits": "1",
+          "lto": "default",
+          "optLevel": "s"
+        },
+        "overridden": false,
+        "repository": {
+          "codegenUnits": "1",
+          "lto": "default",
+          "optLevel": "s"
+        }
+      }
+    },
+    "containerLimits": {
+      "cpus": 7.0,
+      "memoryGib": 5.0
+    },
+    "cpu": "Intel(R) Core(TM) Ultra 7 265KF",
+    "hostCpus": 20,
+    "hostMemoryGib": 15.6,
+    "kernel": "6.18.33.2-microsoft-standard-WSL2",
+    "memoryGib": 5.0,
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "reference": {
+      "definition": "8 vCPU, 32 GiB, Linux x86_64 (spec §5)",
+      "differences": [
+        "7 vCPU instead of 8",
+        "5.0 GiB memory instead of 32"
+      ],
+      "matches": false
+    },
+    "tools": {
+      "commit": "52c4040",
+      "contractlens": "0.1.0",
+      "node": "v20.19.2",
+      "python": "Python 3.13.5",
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "semantics": "cl-sem-3",
+      "solver": "Z3 version 4.13.3 - 64 bit",
+      "wasmtime": "51.0.2"
+    },
+    "vcpus": 7.0
+  },
+  "mode": "full",
+  "notCertifiableBecause": [
+    "not the reference machine (8 vCPU, 32 GiB): 7 vCPU instead of 8, 5.0 GiB memory instead of 32"
+  ],
+  "targets": [
+    {
+      "certified": false,
+      "id": "CL-NFR-07",
+      "measured": {
+        "bijectiveMs": {
+          "max": 31.184,
+          "mean": 21.795,
+          "min": 19.146,
+          "n": 200,
+          "p5": 19.505,
+          "p50": 21.545,
+          "p95": 24.591,
+          "p99": 28.894
+        },
+        "preserveSelectedMs": {
+          "max": 16.273,
+          "mean": 11.305,
+          "min": 10.126,
+          "n": 200,
+          "p5": 10.278,
+          "p50": 10.967,
+          "p95": 13.651,
+          "p99": 14.349
+        }
+      },
+      "notCertifiableBecause": [
+        "not the reference machine (8 vCPU, 32 GiB): 7 vCPU instead of 8, 5.0 GiB memory instead of 32"
+      ],
+      "summary": "p95 13.7 ms (preserve_selected), 24.6 ms (bijective, with inverse)",
+      "target": "parse/check p95 <= 1 s on a 1000-node mapping",
+      "verdict": "pass"
+    },
+    {
+      "certified": false,
+      "id": "CL-NFR-10",
+      "measured": {
+        "cachedMs": {
+          "max": 282.644,
+          "mean": 237.451,
+          "min": 225.695,
+          "n": 20,
+          "p5": 225.695,
+          "p50": 234.538,
+          "p95": 246.578,
+          "p99": 282.644
+        },
+        "coldMs": {
+          "max": 1239.675,
+          "mean": 1193.388,
+          "min": 1165.533,
+          "n": 20,
+          "p5": 1165.533,
+          "p50": 1188.505,
+          "p95": 1226.816,
+          "p99": 1239.675
+        }
+      },
+      "notCertifiableBecause": [
+        "not the reference machine (8 vCPU, 32 GiB): 7 vCPU instead of 8, 5.0 GiB memory instead of 32"
+      ],
+      "summary": "cold p95 1227 ms, cached p95 247 ms",
+      "target": "compile of a small mapping <= 10 s, cold and cached reported (judged on the cold p95)",
+      "verdict": "pass"
+    },
+    {
+      "certified": false,
+      "id": "CL-NFR-11",
+      "measured": {
+        "native": {
+          "callMs": null,
+          "recordsPerSecond": {
+            "max": 731672.08,
+            "mean": 685095.763,
+            "min": 620807.476,
+            "n": 50,
+            "p5": 632488.122,
+            "p50": 690066.206,
+            "p95": 721859.352,
+            "p99": 731672.08
+          },
+          "threads": 7
+        },
+        "nativeSingleThread": {
+          "callMs": null,
+          "recordsPerSecond": {
+            "max": 114681.939,
+            "mean": 105177.624,
+            "min": 93659.22,
+            "n": 50,
+            "p5": 95917.883,
+            "p50": 105945.883,
+            "p95": 112972.53,
+            "p99": 114681.939
+          },
+          "threads": 1
+        },
+        "python": {
+          "callMs": {
+            "max": 5.201,
+            "mean": 0.427,
+            "min": 0.333,
+            "n": 10000,
+            "p5": 0.347,
+            "p50": 0.387,
+            "p95": 0.612,
+            "p99": 1.195
+          },
+          "recordsPerSecond": {
+            "max": 2586.044,
+            "mean": 2347.082,
+            "min": 2081.978,
+            "n": 50,
+            "p5": 2121.99,
+            "p50": 2347.753,
+            "p95": 2565.357,
+            "p99": 2586.044
+          },
+          "threads": 1
+        },
+        "typescript": {
+          "callMs": {
+            "max": 5.365,
+            "mean": 0.719,
+            "min": 0.437,
+            "n": 10000,
+            "p5": 0.47,
+            "p50": 0.579,
+            "p95": 1.416,
+            "p99": 3.087
+          },
+          "recordsPerSecond": {
+            "max": 1494.697,
+            "mean": 1393.611,
+            "min": 1263.213,
+            "n": 50,
+            "p5": 1287.095,
+            "p50": 1397.409,
+            "p95": 1488.451,
+            "p99": 1494.697
+          },
+          "threads": 1
+        },
+        "wasm": {
+          "callMs": null,
+          "recordsPerSecond": {
+            "max": 14975.85,
+            "mean": 13992.561,
+            "min": 10432.852,
+            "n": 50,
+            "p5": 12694.469,
+            "p50": 14182.774,
+            "p95": 14892.956,
+            "p99": 14975.85
+          },
+          "threads": 7
+        },
+        "wasmSingleThread": {
+          "callMs": null,
+          "recordsPerSecond": {
+            "max": 4818.994,
+            "mean": 4416.803,
+            "min": 4024.538,
+            "n": 50,
+            "p5": 4141.736,
+            "p50": 4424.688,
+            "p95": 4721.472,
+            "p99": 4818.994
+          },
+          "threads": 1
+        }
+      },
+      "notCertifiableBecause": [
+        "not the reference machine (8 vCPU, 32 GiB): 7 vCPU instead of 8, 5.0 GiB memory instead of 32"
+      ],
+      "summary": "native p5 632488/s, p50 690066/s; WASM p50 14183/s; Python p50 2348/s; TypeScript p50 1397/s",
+      "target": "native batch >= 10,000 records/s (1 KiB, 20 fields, exact decimals; judged on the p5 batch), WASM and wrappers published separately",
+      "verdict": "pass"
+    },
+    {
+      "certified": false,
+      "id": "CL-NFR-15",
+      "measured": {
+        "backend": "file store",
+        "byEndpointMs": {
+          "mapping": {
+            "max": 121.974,
+            "mean": 10.195,
+            "min": 1.149,
+            "n": 14299,
+            "p5": 3.182,
+            "p50": 9.269,
+            "p95": 19.089,
+            "p99": 42.281
+          },
+          "mapping-version": {
+            "max": 121.914,
+            "mean": 10.089,
+            "min": 1.128,
+            "n": 14296,
+            "p5": 3.281,
+            "p50": 9.232,
+            "p95": 18.292,
+            "p99": 37.598
+          },
+          "project": {
+            "max": 91.471,
+            "mean": 5.679,
+            "min": 0.77,
+            "n": 14303,
+            "p5": 1.818,
+            "p50": 4.761,
+            "p95": 11.253,
+            "p99": 22.14
+          },
+          "project-jobs": {
+            "max": 122.992,
+            "mean": 10.588,
+            "min": 1.202,
+            "n": 14294,
+            "p5": 3.361,
+            "p50": 9.807,
+            "p95": 19.35,
+            "p99": 37.218
+          },
+          "project-schemas": {
+            "max": 122.603,
+            "mean": 10.129,
+            "min": 1.011,
+            "n": 14301,
+            "p5": 3.275,
+            "p50": 9.26,
+            "p95": 18.845,
+            "p99": 37.228
+          },
+          "projects": {
+            "max": 91.008,
+            "mean": 5.203,
+            "min": 0.83,
+            "n": 14300,
+            "p5": 1.776,
+            "p50": 4.3,
+            "p95": 10.567,
+            "p99": 20.888
+          }
+        },
+        "clients": 50,
+        "deployment": "one local server on the same machine as the clients",
+        "errors": 0,
+        "latencyMs": {
+          "max": 122.992,
+          "mean": 8.647,
+          "min": 0.77,
+          "n": 85793,
+          "p5": 2.244,
+          "p50": 7.393,
+          "p95": 17.644,
+          "p99": 32.2
+        },
+        "rounds": [
+          {
+            "admitted": 20,
+            "fair": true,
+            "queueWaitMs": [
+              [
+                46,
+                18,
+                174,
+                264,
+                365,
+                460,
+                553,
+                643,
+                692,
+                741,
+                790,
+                833,
+                880,
+                926
+              ],
+              [
+                64,
+                241,
+                512
+              ],
+              [
+                151,
+                332,
+                426
+              ]
+            ],
+            "submitted": 20,
+            "succeeded": 20
+          },
+          {
+            "admitted": 20,
+            "fair": true,
+            "queueWaitMs": [
+              [
+                136,
+                233,
+                332,
+                429,
+                522,
+                618,
+                753,
+                720,
+                855,
+                823,
+                953,
+                917,
+                1060,
+                1019
+              ],
+              [
+                75,
+                364,
+                267
+              ],
+              [
+                172,
+                457,
+                560
+              ]
+            ],
+            "submitted": 20,
+            "succeeded": 20
+          },
+          {
+            "admitted": 20,
+            "fair": true,
+            "queueWaitMs": [
+              [
+                146,
+                303,
+                410,
+                525,
+                618,
+                720,
+                822,
+                881,
+                935,
+                1060,
+                1007,
+                1168,
+                1116,
+                1227
+              ],
+              [
+                185,
+                417,
+                629
+              ],
+              [
+                32,
+                301,
+                521
+              ]
+            ],
+            "submitted": 20,
+            "succeeded": 20
+          },
+          {
+            "admitted": 20,
+            "fair": true,
+            "queueWaitMs": [
+              [
+                106,
+                233,
+                349,
+                462,
+                576,
+                693,
+                808,
+                869,
+                937,
+                999,
+                1065,
+                1131,
+                1270,
+                1206
+              ],
+              [
+                295,
+                529,
+                657
+              ],
+              [
+                67,
+                182,
+                415
+              ]
+            ],
+            "submitted": 20,
+            "succeeded": 20
+          },
+          {
+            "admitted": 20,
+            "fair": true,
+            "queueWaitMs": [
+              [
+                130,
+                263,
+                388,
+                511,
+                647,
+                774,
+                882,
+                926,
+                1012,
+                1047,
+                1138,
+                1168,
+                1255,
+                1289
+              ],
+              [
+                77,
+                472,
+                718
+              ],
+              [
+                216,
+                342,
+                606
+              ]
+            ],
+            "submitted": 20,
+            "succeeded": 20
+          },
+          {
+            "admitted": 20,
+            "fair": true,
+            "queueWaitMs": [
+              [
+                146,
+                260,
+                373,
+                518,
+                650,
+                775,
+                969,
+                925,
+                1039,
+                1088,
+                1215,
+                1174,
+                1335,
+                1282
+              ],
+              [
+                70,
+                195,
+                604
+              ],
+              [
+                321,
+                466,
+                734
+              ]
+            ],
+            "submitted": 20,
+            "succeeded": 20
+          },
+          {
+            "admitted": 20,
+            "fair": true,
+            "queueWaitMs": [
+              [
+                147,
+                267,
+                379,
+                506,
+                649,
+                805,
+                999,
+                948,
+                1078,
+                1132,
+                1207,
+                1264,
+                1339,
+                1399
+              ],
+              [
+                213,
+                630,
+                775
+              ],
+              [
+                91,
+                348,
+                493
+              ]
+            ],
+            "submitted": 20,
+            "succeeded": 20
+          },
+          {
+            "admitted": 20,
+            "fair": true,
+            "queueWaitMs": [
+              [
+                79,
+                207,
+                335,
+                476,
+                618,
+                772,
+                907,
+                965,
+                1037,
+                1093,
+                1158,
+                1238,
+                1294,
+                1366
+              ],
+              [
+                299,
+                442,
+                584
+              ],
+              [
+                26,
+                181,
+                727
+              ]
+            ],
+            "submitted": 20,
+            "succeeded": 20
+          },
+          {
+            "admitted": 20,
+            "fair": true,
+            "queueWaitMs": [
+              [
+                129,
+                284,
+                419,
+                551,
+                668,
+                816,
+                1023,
+                974,
+                1124,
+                1176,
+                1276,
+                1335,
+                1419,
+                1476
+              ],
+              [
+                359,
+                634,
+                775
+              ],
+              [
+                89,
+                224,
+                503
+              ]
+            ],
+            "submitted": 20,
+            "succeeded": 20
+          },
+          {
+            "admitted": 20,
+            "fair": true,
+            "queueWaitMs": [
+              [
+                119,
+                259,
+                392,
+                522,
+                656,
+                806,
+                954,
+                1003,
+                1154,
+                1100,
+                1229,
+                1289,
+                1372,
+                1422
+              ],
+              [
+                194,
+                323,
+                762
+              ],
+              [
+                70,
+                466,
+                603
+              ]
+            ],
+            "submitted": 20,
+            "succeeded": 20
+          }
+        ]
+      },
+      "notCertifiableBecause": [
+        "not the reference machine (8 vCPU, 32 GiB): 7 vCPU instead of 8, 5.0 GiB memory instead of 32",
+        "the spec asks for the cluster reference deployment, which this harness cannot verify"
+      ],
+      "summary": "p95 17.6 ms over 85793 requests, 0 errors; all jobs admitted and finished, queue fair",
+      "target": "API metadata p95 <= 500 ms with 50 concurrent clients while 20 admitted small verification jobs run, fair queue",
+      "verdict": "pass"
+    },
+    {
+      "certified": false,
+      "id": "CL-NFR-21",
+      "measured": null,
+      "notCertifiableBecause": [
+        "not the reference machine (8 vCPU, 32 GiB): 7 vCPU instead of 8, 5.0 GiB memory instead of 32",
+        "the restore drill ran separately; this harness cannot verify the machine it ran on"
+      ],
+      "summary": "no restore drill report given (PERF_RESTORE_REPORT)",
+      "target": "backup RPO <= 15 min and restore RTO <= 2 h, with proof metadata replayed",
+      "verdict": "not measured"
+    }
+  ],
+  "verification": {
+    "ms": {
+      "max": 114.3,
+      "mean": 107.267,
+      "min": 98.654,
+      "n": 20,
+      "p5": 98.654,
+      "p50": 107.965,
+      "p95": 111.905,
+      "p99": 114.3
+    },
+    "notRun": null,
+    "note": "solver time, measured separately from parse/check (no target)",
+    "verdict": "verified"
+  }
+}
