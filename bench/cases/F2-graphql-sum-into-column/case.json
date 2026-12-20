@@ -1,0 +1,19 @@
+{
+ "id": "F2-graphql-sum-into-column",
+ "category": "formats_counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "collision:a": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "different pairs have the same sum",
+ "formats": [
+  "graphql"
+ ],
+ "holdout": false
+}

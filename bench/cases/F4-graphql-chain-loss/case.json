@@ -1,0 +1,20 @@
+{
+ "id": "F4-graphql-chain-loss",
+ "category": "formats_drift_multihop",
+ "kind": "compose",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "collision:st": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "hop1.yaml",
+  "hop2.yaml"
+ ],
+ "note": "the second hop merges new and paid, which the first hop must preserve",
+ "formats": [
+  "graphql"
+ ],
+ "holdout": false
+}

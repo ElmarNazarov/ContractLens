@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: native-overflow
+source: src#S
+target: tgt#Row
+mode: preserve_selected
+preserve: [price]
+mapping:
+  amount: {op: field, path: price}

@@ -1,12 +1,9 @@
-"""Regenerate schemas/openapi.json from the axum router in crates/server/src/api.rs
-(handlers in api.rs and ai.rs).
+"""Regenerate schemas/openapi.json from the axum router in crates/server/src/api.rs.
 
-Handlers may live in the handler modules crates/server/src/api_*.rs; routes are registered
-in api.rs only.
-
-Handlers live in api.rs, auth.rs (service principals) and quota.rs (project quotas). The
-unversioned operational endpoints (/health, /ready, /metrics) are outside /v1 and are documented
-in docs/operations/ instead.
+Routes are registered in api.rs only; their handlers live in api.rs, the handler modules
+api_*.rs, ai.rs, auth.rs (service principals), quota.rs (project quotas) and retention.rs
+(retention, legal hold, deletion, maintenance). The unversioned operational endpoints (/health,
+/ready, /metrics) are outside /v1 and are documented in docs/operations/ instead.
 
 Request bodies are derived from the serde request structs the handlers parse (field names,
 types, required fields and `deny_unknown_fields`); success status codes and media types from
@@ -28,6 +25,7 @@ API_MODULES = sorted((root / "crates/server/src").glob("api_*.rs"))
 AI = root / "crates/server/src/ai.rs"
 AUTH = root / "crates/server/src/auth.rs"
 QUOTA = root / "crates/server/src/quota.rs"
+RETENTION = root / "crates/server/src/retention.rs"
 # Later sources win on a name clash: the server's own request structs come last.
 SOURCES = [
     root / "crates/core/src/schema.rs",
@@ -36,6 +34,7 @@ SOURCES = [
     AI,
     AUTH,
     QUOTA,
+    RETENTION,
     *API_MODULES,
     API,
 ]
@@ -221,6 +220,7 @@ RESPONSES = {
             "allowSelfApproval": {"type": "boolean"},
             "policyVersion": {"type": "integer"},
             "policyHash": {"type": "string"},
+            "legalHold": ref("LegalHold"),
         },
     ),
     "Policy": obj(
@@ -232,10 +232,7 @@ RESPONSES = {
             "requireVerified": {"type": "boolean"},
             "strictGate": {"type": "boolean"},
             "requireSignature": {"type": "boolean"},
-            "retention": {
-                "type": "object",
-                "properties": {"evidenceDays": {"type": "integer"}, "rawDays": {"type": "integer"}, "auditDays": {"type": "integer"}},
-            },
+            "retention": ref("RetentionPolicy"),
             "domainReviewers": {"type": "array", "items": {"type": "string"}},
             "updatedAt": NULLABLE_TS,
             "updatedBy": {"type": ["string", "null"]},
@@ -274,6 +271,52 @@ RESPONSES = {
             "createdAt": TS,
         },
     ),
+    "LegalHold": obj(["setBy", "reason"], {"setAt": TS}),
+    "Retention": {
+        "type": "object",
+        "required": ["projectId", "policy", "defaults", "min", "max", "legalHold"],
+        "properties": {
+            "projectId": {"type": "string"},
+            "policy": {
+                "allOf": [ref("RetentionPolicy")],
+                "description": "The periods in force: those of the project policy within the server limits",
+            },
+            "configured": {
+                "allOf": [ref("RetentionPolicy")],
+                "description": "The periods in the project policy, before the server limits apply",
+            },
+            "defaults": ref("RetentionPolicy"),
+            "min": ref("RetentionPolicy"),
+            "max": ref("RetentionPolicy"),
+            "legalHold": {"anyOf": [ref("LegalHold"), {"type": "null"}]},
+        },
+    },
+    "Deletion": {
+        "type": "object",
+        "required": ["id", "deleted"],
+        "properties": {
+            "id": {"type": "string"},
+            "deleted": {"type": "object", "additionalProperties": {"type": "integer"}, "description": "Deleted documents by kind"},
+            "casObjects": {"type": "string"},
+        },
+    },
+    "MaintenanceReport": {
+        "type": "object",
+        "required": ["dryRun", "skipped", "sweep", "reap"],
+        "properties": {
+            "dryRun": {"type": "boolean"},
+            "skipped": {"type": "boolean", "description": "Another process was running maintenance; nothing was done"},
+            "sweep": {
+                "type": "object",
+                "properties": {
+                    "projects": {"type": "integer"},
+                    "held": {"type": "integer"},
+                    "expired": {"type": "object", "additionalProperties": {"type": "integer"}},
+                },
+            },
+            "reap": {"type": "object", "additionalProperties": {"type": ["integer", "boolean"]}},
+        },
+    },
     "ApprovedRef": obj(
         ["id", "projectId", "uri", "sha256", "textRef", "approvedBy"],
         {"size": {"type": "integer"}, "approvedAt": TS, "revokedAt": NULLABLE_TS, "revokedBy": {"type": ["string", "null"]}},
@@ -357,6 +400,9 @@ RESPONSES = {
             "cancelRequested": {"type": "boolean"},
             "createdAt": TS,
             "staleAt": {**NULLABLE_TS, "description": "Set when a drift check invalidated this result; gates refuse stale jobs"},
+            "purgedAt": {**TS, "description": "Set when retention expired the result (a tombstone: result is null)"},
+            "purgedVerdict": {"type": ["string", "null"]},
+            "purgeReason": {"type": "string"},
             "policyVersion": {"type": "integer"},
             "policyHash": {"type": "string"},
             "releases": {"type": "integer", "description": "Times a draining worker handed the job back to the queue"},
@@ -465,9 +511,12 @@ RESPONSES = {
     "Bundle": obj(
         ["id", "projectId", "mappingVersionId", "verificationJobId", "sha256"],
         {
+            "sha256": {"type": ["string", "null"], "description": "Null once retention expired the bundle"},
             "size": {"type": "integer"},
             "signed": {"type": "boolean"},
             "createdAt": TS,
+            "purgedAt": TS,
+            "purgeReason": {"type": "string"},
             "stale": {"type": "boolean"},
             "staleReason": {"type": ["string", "null"]},
             "unverified": {"type": "boolean"},
@@ -726,6 +775,13 @@ RESPONSE_OF = {
     "create_webhook_binding": "WebhookBinding",
     "list_webhook_bindings": "WebhookBindingPage",
     "webhook": "Object",
+    "get_retention": "Retention",
+    "set_retention": "Retention",
+    "set_legal_hold": "Retention",
+    "delete_project": "Deletion",
+    "delete_schema": "Deletion",
+    "delete_bundle": "Deletion",
+    "run_maintenance": "MaintenanceReport",
     "get_quota": "ProjectQuota",
     "put_quota": "ProjectQuota",
     "create_service_principal": "ServicePrincipal",
@@ -790,7 +846,7 @@ def problem_codes() -> list:
 def build() -> dict:
     src = API.read_text(encoding="utf-8")
     hs = {}
-    for path in (*API_MODULES, AI, AUTH, QUOTA, API):
+    for path in (*API_MODULES, AI, AUTH, QUOTA, RETENTION, API):
         hs.update(handlers(path.read_text(encoding="utf-8")))
     # Only the /v1 router; the operational endpoints outside it are not part of the API.
     v1 = src[src.index("let v1 = Router::new()") : src.index('.route("/openapi.json"')]
@@ -800,7 +856,7 @@ def build() -> dict:
         if p == "/openapi.json":
             continue
         ops = {}
-        for meth, fn in re.findall(r"(get|post|put|patch)\((\w+)\)", h):
+        for meth, fn in re.findall(r"(get|post|put|patch|delete)\((\w+)\)", h):
             code = hs[fn]
             params = [{"name": n, "in": "path", "required": True, "schema": {"type": "string"}} for n in re.findall(r"\{(\w+)\}", p)]
             op = {
@@ -823,6 +879,8 @@ def build() -> dict:
                 op["parameters"].append(
                     {"name": "limit", "in": "query", "required": False, "schema": {"type": "integer", "minimum": 1, "maximum": 200}}
                 )
+            if "Query<CascadeQuery>" in code:
+                op["parameters"].append({"name": "cascade", "in": "query", "required": False, "schema": {"type": "boolean"}})
             if "Query(q): Query<JobQuery>" in code:
                 op["parameters"].append(
                     {
@@ -860,7 +918,7 @@ def build() -> dict:
             ops[meth] = op
         if not ops:
             raise SystemExit(f"gen-openapi: no operations parsed for route {p}")
-        paths["/v1" + p] = ops
+        paths.setdefault("/v1" + p, {}).update(ops)
     schemas = {
         "Problem": {
             "type": "object",

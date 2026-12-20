@@ -1,0 +1,19 @@
+{
+ "id": "F3-graphql-approved-merge",
+ "category": "formats_lens_or_approved_loss",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "collision:status": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the merge is exactly the approved equivalence",
+ "formats": [
+  "graphql"
+ ],
+ "holdout": false
+}

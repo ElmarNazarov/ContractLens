@@ -1,0 +1,17 @@
+apiVersion: contractlens.io/v1
+name: lens
+source: src#Item
+target: tgt#T
+mode: lens
+complement: {fields: [memo, n], key: id}
+lossPolicy: {complement: enabled}
+domain:
+  $: {closed: true}
+mapping:
+  id: {op: field, path: id}
+  state: {op: map_enum, value: {op: field, path: status}, cases: {new: N, paid: P, void: V}}
+inverse:
+  id: {op: field, path: id}
+  status: {op: map_enum, value: {op: field, path: state}, cases: {N: new, P: paid, V: void}}
+  memo: {op: complement, path: memo}
+  n: {op: complement, path: n}

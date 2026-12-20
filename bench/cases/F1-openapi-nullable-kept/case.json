@@ -1,0 +1,20 @@
+{
+ "id": "F1-openapi-nullable-kept",
+ "category": "formats_valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "target_validity": "PROVED",
+   "collision:memo": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "null and absent values stay distinct in a nullable, optional target field",
+ "formats": [
+  "openapi"
+ ],
+ "holdout": false
+}

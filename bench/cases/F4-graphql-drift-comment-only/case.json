@@ -1,0 +1,20 @@
+{
+ "id": "F4-graphql-drift-comment-only",
+ "category": "formats_drift_multihop",
+ "kind": "drift",
+ "expect": {
+  "exit": 0
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "drift": {
+  "old": "old.graphql",
+  "new": "new.graphql"
+ },
+ "note": "only a description changed",
+ "formats": [
+  "graphql"
+ ],
+ "holdout": false
+}

@@ -1,0 +1,20 @@
+{
+ "id": "F3-odata-lens",
+ "category": "formats_lens_or_approved_loss",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "lens_get_put": "PROVED",
+   "lens_put_get": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the hidden columns are kept in the complement and restored",
+ "formats": [
+  "odata"
+ ],
+ "holdout": true
+}

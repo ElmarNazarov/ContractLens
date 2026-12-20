@@ -1,0 +1,20 @@
+{
+ "id": "F5-graphql-unmodeled-constraint",
+ "category": "formats_unsupported_empty",
+ "kind": "verify",
+ "expect": {
+  "verdict": "inconclusive",
+  "obligations": {
+   "target_validity": "UNKNOWN",
+   "collision:code": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "valid, but the target constraint is not modeled: UNKNOWN, never PROVED",
+ "formats": [
+  "graphql"
+ ],
+ "holdout": false
+}

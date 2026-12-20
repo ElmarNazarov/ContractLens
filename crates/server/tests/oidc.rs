@@ -304,7 +304,11 @@ async fn a_jwks_with_symmetric_keys_or_unknown_algorithms_is_refused_at_startup(
         .err()
         .unwrap();
     assert!(err.contains("HS256"), "{err}");
-    assert!(state::AppState::new(cfg(json!(["ES256"]))).await.is_ok());
+    // The refused starts released the metadata store.
+    state::AppState::new(cfg(json!(["ES256"])))
+        .await
+        .map(|_| ())
+        .expect("starts");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -49,6 +49,8 @@ input, select, textarea { font: inherit; color: var(--ink); background: var(--pa
 textarea { font-family: var(--mono); font-size: 13px; line-height: 1.55; width: 100%; min-height: 260px; tab-size: 2; }
 button { font: inherit; font-weight: 560; border-radius: var(--radius-control); padding: 7px 14px; cursor: pointer; border: 1px solid var(--cobalt); background: var(--cobalt); color: var(--on-cobalt); }
 button.quiet { background: transparent; color: var(--cobalt); }
+@media (prefers-color-scheme: dark) { button { color: #121820; } }
+button.quiet, button.link { color: var(--cobalt); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th { text-align: left; font-weight: 600; color: var(--ink-soft); border-bottom: 1px solid var(--rule); padding: 6px 10px 6px 0; }
@@ -156,7 +158,7 @@ ol.plan { columns: 2; }
   main { padding: 20px 16px 48px; }
   .split { grid-template-columns: 1fr; }
   /* Long identifiers wrap instead of widening the page. */
-  main { overflow-wrap: break-word; }
+  main { min-width: 0; overflow-wrap: break-word; }
   main code { overflow-wrap: anywhere; }
   table { font-size: 13px; }
   th, td { padding-right: 6px; }

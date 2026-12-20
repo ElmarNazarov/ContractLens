@@ -22,8 +22,8 @@ export default defineConfig({
   reporter: [["list"]],
   use: { baseURL, trace: "retain-on-failure" },
   projects: [
-    { name: "screens-en", testMatch: "screens*.spec.ts", use: { ...browser, locale: "en-US" } },
-    { name: "screens-ru", testMatch: "screens*.spec.ts", use: { ...browser, locale: "ru-RU" } },
+    { name: "screens-en", testMatch: "**/*screens.spec.ts", use: { ...browser, locale: "en-US" } },
+    { name: "screens-ru", testMatch: "**/*screens.spec.ts", use: { ...browser, locale: "ru-RU" } },
     { name: "walkthrough-en", testMatch: "walkthrough.spec.ts", use: { ...browser, locale: "en-US" } },
     { name: "walkthrough-ru", testMatch: "walkthrough.spec.ts", use: { ...browser, locale: "ru-RU" } },
   ],

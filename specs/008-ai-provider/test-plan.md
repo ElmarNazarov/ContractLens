@@ -9,6 +9,9 @@
 - `services/ai-worker/tests/test_worker.py` covers off-by-default, redaction and draft screening; the server test `model_suggestions_authenticate_to_the_ai_worker` covers the authenticated hop.
 - Privacy canaries (CL-NFR-14: a unique description, sample value and token must not reach provider requests, logs or outputs) are tracked by the CL-NFR-14 RTM evidence.
 - Negative cases: foreign ops in drafts, hallucinated paths or units; denial: provider calls without consent.
+- `services/ai-worker/tests/test_screening.py` covers worker authentication (a configured but empty token file refuses),
+  locality and consent combinations, redaction of nested and malformed shapes and its limits, provider timeouts and
+  redirects, and malformed or hostile provider answers.
 
 ## Requirements and their acceptance tests
 

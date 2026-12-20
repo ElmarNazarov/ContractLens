@@ -1,0 +1,12 @@
+apiVersion: contractlens.io/v1
+name: approved-merge
+source: src#Row
+target: tgt#T
+mode: preserve_selected
+preserve:
+  - id
+  - {path: status, equiv: [[new, paid]]}
+lossPolicy: {reviewer: domain-owner}
+mapping:
+  id: {op: field, path: id}
+  state: {op: map_enum, value: {op: field, path: status}, cases: {new: open, paid: open, void: closed}}

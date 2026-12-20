@@ -6,7 +6,7 @@ use contractlens_compile::{bundle, host, runtime};
 use contractlens_core::diag::{Diagnostic, Severity};
 use contractlens_core::dsl::{MappingSpec, parse_mapping};
 use contractlens_core::interp::{backward_json, forward_json};
-use contractlens_core::ir::TransformIr;
+use contractlens_core::ir::{InvariantIr, TransformIr};
 use contractlens_core::limits::Limits;
 use contractlens_core::schema::SchemaIr;
 use contractlens_core::typecheck::{CompileInput, compile};
@@ -360,9 +360,8 @@ pub fn strip_missing(v: &serde_json::Value) -> Option<serde_json::Value> {
 /// Indices of a witness's inputs that are source values (the others are target values).
 pub fn witness_source_inputs(kind: &str, n: usize) -> Option<Vec<usize>> {
     match kind {
-        "totality" | "target_validity" | "collision" | "roundtrip_left" | "lens_get_put" => {
-            Some((0..n).collect())
-        }
+        "totality" | "target_validity" | "collision" | "invariant" | "relation"
+        | "roundtrip_left" | "lens_get_put" => Some((0..n).collect()),
         "lens_put_get" => Some(vec![0]),
         // roundtrip_right witnesses are target values; unknown kinds are not guessed.
         _ => None,
@@ -1028,7 +1027,15 @@ pub fn drift_impact(old: &SchemaIr, diff: &SchemaDiff, ir: Option<&TransformIr>)
                 reads.extend(o.node.source_paths().into_iter().map(|p| p.join(".")));
             }
             reads.extend(ir.preserve.iter().map(|p| p.path.join(".")));
-            let writes: Vec<String> = ir.outputs.iter().map(|o| o.name.clone()).collect();
+            let mut writes: Vec<String> = ir.outputs.iter().map(|o| o.name.clone()).collect();
+            // Declared invariants read both sides: `src.<path>` and `out.<path>`.
+            for p in ir.invariants.iter().flat_map(|i| i.node.source_paths()) {
+                match p.split_first() {
+                    Some((side, rest)) if side == InvariantIr::SRC => reads.push(rest.join(".")),
+                    Some((_, rest)) => writes.push(rest.join(".")),
+                    None => {}
+                }
+            }
             let plan = contractlens_verify::obligations::plan(std::slice::from_ref(ir));
             // Entities of the diffed schema that are the mapping's target type; when none matches
             // exactly (e.g. narrowed by target domain rules), or the expansion budget does not

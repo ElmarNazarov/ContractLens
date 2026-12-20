@@ -37,7 +37,11 @@ def render(text: str, trace: dict[str, Any]) -> str:
             gaps = [f"- {rid}: {trace[rid]['gap']}" for rid in ids if trace[rid].get("gap")]
             out.extend(gaps or ["None recorded in the RTM."])
             i += 1
-            while i < len(lines) and not lines[i].startswith("#") and not (lines[i].strip() and not lines[i].startswith("- ") and lines[i - 1].strip() == ""):
+            # Drop the old bullets and the "None recorded" placeholder; keep hand-written prose after them.
+            while i < len(lines) and not lines[i].startswith("#"):
+                prose = lines[i].strip() and not lines[i].startswith(("- ", "None recorded")) and lines[i - 1].strip() == ""
+                if prose:
+                    break
                 i += 1
             out.append("")
             continue

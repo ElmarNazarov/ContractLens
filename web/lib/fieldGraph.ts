@@ -2,7 +2,7 @@
 // The edges come from the canonical mapping document the server parsed and type-checked (the
 // `spec` of the mapping revision: the same operator tree the transform IR is compiled from),
 // the rows from the two schema revisions the version is pinned to, and the state of a source
-// field from the collision obligations of one verification job. Only a current, unscoped
+// field from the collision and relation obligations of one verification job. Only a current, unscoped
 // PROVED obligation makes a field "preserved": anything else keeps a weaker state.
 import { rowView } from "./obligations";
 import { gate, staleness, type VerdictContext } from "./verdict";
@@ -221,7 +221,10 @@ export function fieldGraph({ spec, source, target, plan, job, ctx = {} }: GraphI
   // The gate field explains the verdict; the bound of the profile is checked on its own.
   const limited = !!job && !gate({ result: job.result, input: job.input }, ctx).eligible;
   const ids = [...new Set([...plan, ...byId.keys()])];
-  const collisions = ids.filter((id) => id.startsWith("collision:")).map((id) => ({ id, path: split(id.slice("collision:".length)) }));
+  // `collision:<path>` asks that the field stays distinct, `relation:<path>` that its target
+  // value keeps the declared relation to it. Both must hold for the field to be preserved.
+  const ofField = /^(collision|relation):(.+)$/;
+  const fieldObs = ids.flatMap((id) => { const m = ofField.exec(id); return m ? [{ id, kind: m[1], path: split(m[2]) }] : []; });
   const weakened = ((spec.preserve ?? []) as unknown[])
     .filter((p): p is Json => !!p && typeof p === "object" && (!!(p as Json).equiv || !!(p as Json).tolerance))
     .map((p) => split(p.path));
@@ -252,8 +255,8 @@ export function fieldGraph({ spec, source, target, plan, job, ctx = {} }: GraphI
         for (const n of names) if (!targets.some((t) => t.label === n && t.ops.join() === r.ops.join())) targets.push({ label: n, ops: r.ops });
       }
     }
-    const mine = collisions.filter((c) => touches(c.path, leaf.path));
-    const full = mine.filter((c) => covers(c.path, leaf.path));
+    const mine = fieldObs.filter((c) => touches(c.path, leaf.path));
+    const full = mine.filter((c) => c.kind === "collision" && covers(c.path, leaf.path));
     const rows = mine.map((c) => byId.get(c.id));
     let state: FieldState;
     let whyKey: string | null = null;
@@ -276,7 +279,7 @@ export function fieldGraph({ spec, source, target, plan, job, ctx = {} }: GraphI
     written: writes.some((w) => touches(w.path, leaf.path)),
     sources: edges.filter((e) => e.to === i).map((e) => sources[e.from].label),
   }));
-  return { sources, targets, edges, whole: ids.filter((id) => !id.startsWith("collision:")).map(viewOf), truncated: src.truncated || tgt.truncated };
+  return { sources, targets, edges, whole: ids.filter((id) => !ofField.test(id)).map(viewOf), truncated: src.truncated || tgt.truncated };
 }
 
 /** Number of source fields per state, in the order of FIELD_STATES. */

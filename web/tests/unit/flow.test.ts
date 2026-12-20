@@ -134,6 +134,14 @@ describe("field graph: states", () => {
     expect(states(j).id).toBe("lossy");
   });
 
+  test("a broken declared relation is a loss even when the field stays distinct", () => {
+    const j = (status: string) => job({}, [...PLAN.map((id) => result(id, "PROVED")), result("relation:id", status, status === "COUNTEREXAMPLE" ? { witness } : {}), result("invariant:total", "PROVED")]);
+    expect(states(j("PROVED")).id).toBe("preserved");
+    expect(states(j("UNKNOWN")).id).toBe("unproved");
+    expect(states(j("COUNTEREXAMPLE")).id).toBe("lossy");
+    expect(graph(j("PROVED")).whole.map((o) => o.id)).toEqual(["domain_sat", "totality", "target_validity", "invariant:total"]);
+  });
+
   test("an approved equivalence is not plain preservation", () => {
     const j = job({}, PLAN.map((id) => result(id, "PROVED")));
     const s = { ...spec, preserve: ["id", "buyer", { path: "status", equiv: [["a", "b"]] }] };

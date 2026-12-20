@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+name: invalid-complement
+source: src#Item
+target: tgt#T
+mode: lens
+complement: {fields: [no_such_column], key: id}
+lossPolicy: {complement: enabled}
+mapping:
+  id: {op: field, path: id}
