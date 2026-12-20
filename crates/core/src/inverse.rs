@@ -1,8 +1,13 @@
 //! Inverse synthesis (CL-FR-16). Only constructors with a known exact inverse are inverted:
 //! field copy/rename, record construction, injective total `map_enum`, exact unit scaling
 //! (`exact_minor_units` / `from_minor_units` / exact up-`rescale`), negation and addition of
-//! a literal. Anything else yields "inverse unavailable" — never a guessed inverse.
-//! The synthesized inverse is then type-checked and verified like a user-provided one.
+//! a literal. A copy into a wider target type (integer into decimal, decimal into a larger
+//! scale, enum/identifier/timestamp/date into string, enum into a larger enum) is inverted by
+//! the matching exact conversion back (`exact_minor_units` scale 0, exact `rescale`,
+//! `cast_exact`), which fails at runtime on values outside the source domain; the inverse laws
+//! (`inverse_totality`) then decide whether the mapping is onto. Anything else yields "inverse
+//! unavailable" — never a guessed inverse. The synthesized inverse is then type-checked and
+//! verified like a user-provided one.
 use crate::decimal::Rounding;
 use crate::dsl::Expr;
 use crate::schema::Ty;
@@ -68,10 +73,49 @@ fn back_to(inner: &Expr, src: &Ty, acc: Expr) -> Option<Expr> {
     }
 }
 
+/// Static type of a target accessor built from `field`/`get` steps, if it is one.
+fn acc_ty<'t>(acc: &Expr, tgt: &'t Ty) -> Option<&'t Ty> {
+    match acc {
+        Expr::Field { path } => tgt.field_at(&path_of(path)).map(|f| &f.ty),
+        Expr::Get { value, path } => acc_ty(value, tgt)?.field_at(&path_of(path)).map(|f| &f.ty),
+        _ => None,
+    }
+}
+
+/// The exact conversion of `acc` (of type `from`, the target side of a copy) back into the
+/// source type `to`, or `None` when no exact back-conversion exists.
+fn back_convert(acc: Expr, from: &Ty, to: &Ty) -> Option<Expr> {
+    if crate::typecheck::assignable(from, to).is_ok() {
+        return Some(acc);
+    }
+    let value = Box::new(acc);
+    match (from, to) {
+        (Ty::Decimal { .. }, Ty::Int { .. }) => Some(Expr::ExactMinorUnits { value, scale: 0 }),
+        (Ty::Decimal { scale: t, .. }, Ty::Decimal { scale: s, .. }) if t > s => {
+            Some(Expr::Rescale {
+                value,
+                scale: *s,
+                rounding: Rounding::Exact,
+            })
+        }
+        (f, t) if f.is_stringy() && t.is_stringy() => Some(Expr::CastExact {
+            value,
+            to: t.clone(),
+        }),
+        _ => None,
+    }
+}
+
 /// Try to express source path `want` from target accessor `acc`, given forward expression `e`.
-fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty) -> Option<Expr> {
+fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty, tgt: &Ty) -> Option<Expr> {
     match e {
-        Expr::Field { path } if path_of(path) == want => Some(acc),
+        Expr::Field { path } if path_of(path) == want => {
+            let from = acc_ty(&acc, tgt).cloned();
+            match (from, src.field_at(want)) {
+                (Some(from), Some(f)) => back_convert(acc, &from, &f.ty),
+                _ => Some(acc),
+            }
+        }
         Expr::MapEnum {
             value,
             cases,
@@ -92,6 +136,7 @@ fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty) -> Option<Expr> {
                     default: None,
                 },
                 src,
+                tgt,
             )
         }
         Expr::ExactMinorUnits { value, scale } => {
@@ -103,7 +148,7 @@ fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty) -> Option<Expr> {
                     scale: *scale,
                 },
             )?;
-            invert(value, want, back, src)
+            invert(value, want, back, src, tgt)
         }
         Expr::FromMinorUnits { value, scale } => invert(
             value,
@@ -113,13 +158,14 @@ fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty) -> Option<Expr> {
                 scale: *scale,
             },
             src,
+            tgt,
         ),
         Expr::Rescale { value, scale, .. } => {
             let s0 = scale_of(value, src)?;
             if *scale < s0 {
                 return None; // down-scaling loses information
             }
-            invert(value, want, back_to(value, src, acc)?, src)
+            invert(value, want, back_to(value, src, acc)?, src, tgt)
         }
         Expr::Neg { value } => invert(
             value,
@@ -128,6 +174,7 @@ fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty) -> Option<Expr> {
                 value: Box::new(acc),
             },
             src,
+            tgt,
         ),
         Expr::Add { a, b } if matches!(**b, Expr::Lit { .. }) => invert(
             a,
@@ -137,6 +184,7 @@ fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty) -> Option<Expr> {
                 b: b.clone(),
             },
             src,
+            tgt,
         ),
         Expr::Add { a, b } if matches!(**a, Expr::Lit { .. }) => invert(
             b,
@@ -146,6 +194,7 @@ fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty) -> Option<Expr> {
                 b: a.clone(),
             },
             src,
+            tgt,
         ),
         Expr::Sub { a, b } if matches!(**b, Expr::Lit { .. }) => invert(
             a,
@@ -155,6 +204,7 @@ fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty) -> Option<Expr> {
                 b: b.clone(),
             },
             src,
+            tgt,
         ),
         Expr::Record { fields } => {
             for (k, sub) in fields {
@@ -166,6 +216,7 @@ fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty) -> Option<Expr> {
                         path: k.clone(),
                     },
                     src,
+                    tgt,
                 ) {
                     return Some(r);
                 }
@@ -176,9 +227,14 @@ fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty) -> Option<Expr> {
     }
 }
 
-fn synth_path(mapping: &BTreeMap<String, Expr>, want: &[String], src: &Ty) -> Option<Expr> {
+fn synth_path(
+    mapping: &BTreeMap<String, Expr>,
+    want: &[String],
+    src: &Ty,
+    tgt: &Ty,
+) -> Option<Expr> {
     for (t, e) in mapping {
-        if let Some(r) = invert(e, want, Expr::Field { path: t.clone() }, src) {
+        if let Some(r) = invert(e, want, Expr::Field { path: t.clone() }, src, tgt) {
             return Some(r);
         }
     }
@@ -193,7 +249,7 @@ fn synth_path(mapping: &BTreeMap<String, Expr>, want: &[String], src: &Ty) -> Op
         for sf in fields {
             let mut p = want.to_vec();
             p.push(sf.name.clone());
-            out.insert(sf.name.clone(), synth_path(mapping, &p, src)?);
+            out.insert(sf.name.clone(), synth_path(mapping, &p, src, tgt)?);
         }
         return Some(Expr::Record { fields: out });
     }
@@ -201,9 +257,11 @@ fn synth_path(mapping: &BTreeMap<String, Expr>, want: &[String], src: &Ty) -> Op
 }
 
 /// Returns (inverse mapping source_field -> expr over target, source fields without inverse).
+/// `tgt` is the target record type (needed to convert widened copies back exactly).
 pub fn synthesize(
     mapping: &BTreeMap<String, Expr>,
     src: &Ty,
+    tgt: &Ty,
     complement_fields: &[String],
 ) -> (BTreeMap<String, Expr>, Vec<String>) {
     let mut out = BTreeMap::new();
@@ -221,7 +279,7 @@ pub fn synthesize(
             );
             continue;
         }
-        match synth_path(mapping, std::slice::from_ref(&f.name), src) {
+        match synth_path(mapping, std::slice::from_ref(&f.name), src, tgt) {
             Some(e) => {
                 out.insert(f.name.clone(), e);
             }
