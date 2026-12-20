@@ -18,7 +18,7 @@ const countKey: Record<string, keyof ReturnType<typeof counts>> = {
   PROVED: "proved", COUNTEREXAMPLE: "counterexample", UNKNOWN: "unknown", NOT_APPLICABLE: "notApplicable", INVALID_DOMAIN: "invalidDomain",
 };
 
-const rowId = (id: string) => `ob-${id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+export const rowId = (id: string) => `ob-${id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
 /** Per-status counts; each count links to the first row with that status once rows exist. */
 export function StatusSummary({ results, live }: { results: Json[]; live?: Record<string, string> }) {

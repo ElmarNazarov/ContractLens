@@ -20,6 +20,16 @@ Reversible defaults chosen during implementation (D0). Architecture decisions li
 - The Counterexample Lab shows only witnesses the interpreter replayed, never invents a
   severity, and says so when the server does not report an intermediate value. Repair
   suggestions can be copied, never applied.
+- The field graph is drawn from the canonical mapping document (`spec`) of the approved revision:
+  REST returns that operator tree, not the compiled transform IR. The list of preserved paths comes
+  from the obligation plan of the version, so it is the compiler's list, not the browser's.
+- The states of the graph come from one verification job: the newest current one, else the newest.
+  An approved equivalence or tolerance has its own state and is not shown in the proved colour.
+- The graph is an SVG between two lists of buttons with fixed row heights and no library. It is
+  hidden from assistive technology; the tables below carry the same fields, states and links.
+- The hop that loses information is read from the verifier's explanation (`first lost at hop N of
+  M`). When it is absent, the screen says that the hop was not reported instead of guessing.
+- A severity the UI does not know is shown as "verify again", never as harmless.
 - The contract editor works on the server's parsed `spec` of a saved revision, rewrites only the
   changed top-level sections (`preserve`, `lossPolicy`, `complement`) and leaves every other byte
   of the text alone. Comments inside a rewritten section are listed before saving. A text whose

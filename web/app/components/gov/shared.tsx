@@ -17,7 +17,7 @@ export function ProjectNav({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const path = usePathname();
   const base = `/projects/${projectId}`;
-  const items = [["", "policy.nav.overview"], ["/approvals", "policy.nav.approvals"], ["/annotations", "policy.nav.annotations"], ["/settings", "policy.nav.settings"], ["/audit", "policy.nav.audit"]];
+  const items = [["", "policy.nav.overview"], ["/approvals", "policy.nav.approvals"], ["/annotations", "policy.nav.annotations"], ["/drift", "drift.link"], ["/compositions", "compose.link"], ["/settings", "policy.nav.settings"], ["/audit", "policy.nav.audit"]];
   return (
     <nav aria-label={t("policy.nav.label")}>
       <ul className="tabs">
