@@ -61,7 +61,16 @@ lists the narrowings under `narrowedScope` and its verdict is `inconclusive`, ne
   interpreter (signed 64-bit, i128 for ratio intermediates) is encoded as an error condition.
 - Decimals are exact scaled integers. Rounding modes are encoded exactly.
 - Strings and enum values are `(id, length)` pairs; only equality and length are observable, which is
-  sound for the operations in the fragment. String length is not capped.
+  sound for the operations in the fragment. String length is not capped, so a proof also covers the
+  64-character profile of CL-NFR-03 (`specs/003-verifier/decisions.md`, D-003-01).
+- Integers without declared bounds and decimals with precision above 18 are limited to the signed
+  64-bit runtime representation; the IR lists each such narrowing as an assumption (`source
+  integers without declared bounds (...)`, `... is limited to 18 significant digits`), and the
+  adapter guard rejects values outside it.
+- Open records: proofs model declared fields only. `bijective` and `lens` refuse open source or
+  target records unless the schema or an approved `closed: true` domain rule closes them (the
+  runtime guard then rejects undeclared keys); `explicit_loss` lists the dropped undeclared
+  properties as an assumption.
 - Timestamps are opaque strings of any length a legal RFC 3339 form can have (20 to 35
   characters); only equality and length are observable. This is listed under `overApproximated`.
 - A chain hand-off into a closed record rejects undeclared keys, exactly like the runtime guard.
@@ -82,15 +91,23 @@ Larger limits are a project setting (`profile`) and appear in the report.
 
 ## Outside the certified fragment (always UNKNOWN)
 
-`concat`, `parse_int`, `to_string`, `ts_date`, multiplication of two variables, regex `pattern`
-constraints on target strings, opaque or unsupported schema constructs (including those returned by
-plugins), and lists whose minimum length exceeds the profile bound.
+`concat`, `parse_int`, `to_string`, `ts_date`, `split`, `filter`, `fold` and its accumulator
+`acc`, multiplication of two variables, regex `pattern` constraints on target strings, opaque or
+unsupported schema constructs (including those returned by plugins), and lists whose minimum length
+exceeds the profile bound.
 
 ## Assumptions you approve
 
-Domain rules (`domain:` in a mapping) and equivalences (`preserve: [{path, equiv}]`) narrow what is
-proved. They are listed under `assumptions` and are part of the IR digest, so changing them makes
-earlier results stale.
+Domain rules (`domain:`/`targetDomain:` in a mapping, including `closed: true` and the spec 7.1
+`decimalScale`/`minMinor`/`maxMinor` form), equivalences and tolerances (`preserve: [{path, equiv |
+tolerance, rationale}]`), allowed losses (`lossPolicy.allow`, with an optional `severity`) and a
+retained lens complement (its fields, key, TTL and any PII it keeps) weaken what is claimed. Each one
+is written to `assumptions` with the reviewer and rationale named in `lossPolicy` (or "no reviewer
+named"), and they are part of the IR digest, so changing them makes earlier results stale. The
+reviewer in the mapping text is self-declared: the compiler warns (`POLICY_REVIEWER_MISSING`) when a
+weakening has none, and the binding approval is the server's approval of the revision by a reviewer
+who is not its author. Raised typed-node limits (`approved limits override: ...`) are listed the same
+way.
 
 The `lossPolicy.reviewer` field is a label written in the mapping text itself. It authorizes
 nothing: the author of a revision could name anyone. On the server, a revision that weakens the
