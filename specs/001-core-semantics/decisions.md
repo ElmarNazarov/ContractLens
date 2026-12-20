@@ -117,3 +117,10 @@ compiler. The interpreter itself no longer indexes operands unchecked and refuse
 ratio denominator, so a malformed IR is `E_INTERNAL`, never a panic. All runtime error codes are
 listed in `contractlens_core::ERROR_CODES` (with `describe_error_code`); a test checks that every
 code the crate emits is listed.
+
+## D-001-11: UnitValue as an annotated number (CL-FR-07, CL-FR-08, CL-FR-14)
+
+Proposed in [ADR-0005](../../docs/adr/0005-unit-value.md), awaiting maintainer acceptance: a value with
+a unit stays an `Int` or `Decimal`, and its unit, dimension and currency field are annotations checked
+by the type checker. The grammar, operations and limits are documented for users in
+[`docs/dsl-reference.md`](../../docs/dsl-reference.md).
