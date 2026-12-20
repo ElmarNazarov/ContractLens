@@ -2,27 +2,32 @@
 # Verify a downloaded ContractLens release before installing it (spec §14, §17.4; CL-NFR-20).
 #
 # Usage:
-#   scripts/release/verify.sh DIR --certificate-identity ID --certificate-oidc-issuer URL [--repo OWNER/REPO]
-#   scripts/release/verify.sh DIR --key cosign.pub
+#   scripts/release/verify.sh DIR --certificate-identity ID --certificate-oidc-issuer URL [--repo OWNER/REPO] [--images]
+#   scripts/release/verify.sh DIR --key cosign.pub [--images]
 #
-# DIR holds the release assets: *.tar.gz, SHA256SUMS and SHA256SUMS.sigstore.json.
+# DIR holds all release assets: archives, packages, the Helm chart, image digests, SHA256SUMS and
+# SHA256SUMS.sigstore.json.
 #  1. SHA256SUMS carries a valid Sigstore signature: keyless (the release workflow identity and the
 #     GitHub OIDC issuer) or a maintainer public key;
-#  2. every archive matches its SHA256SUMS line and no archive in DIR is missing from SHA256SUMS;
+#  2. every asset matches its SHA256SUMS line and no archive, package (*.tar.gz, *.tgz, *.whl, *.zip) or
+#     image list (*.txt, *.yaml) in DIR is missing from SHA256SUMS;
 #  3. every binary archive ships the runtime digest it was built for, and the runtime matches it;
-#  4. with --repo, each archive's GitHub build-provenance attestation verifies (needs `gh`).
+#  4. with --repo, each asset's GitHub build-provenance attestation verifies (needs `gh`);
+#  5. with --images, each container image of images.txt is signed by the same identity or key and carries
+#     a signed CycloneDX SBOM (contacts the registry).
 # Exit 0 only when every check passes; any failure prints the reason and exits 1 (2 for usage).
 set -euo pipefail
-usage() { sed -n '2,14p' "$0" >&2; exit 2; }
+usage() { sed -n '2,19p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 DIR="$1"; shift
-KEY="" IDENTITY="" ISSUER="" REPO=""
+KEY="" IDENTITY="" ISSUER="" REPO="" IMAGES=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --key) KEY="$2"; shift 2 ;;
     --certificate-identity) IDENTITY="$2"; shift 2 ;;
     --certificate-oidc-issuer) ISSUER="$2"; shift 2 ;;
     --repo) REPO="$2"; shift 2 ;;
+    --images) IMAGES=1; shift ;;
     *) usage ;;
   esac
 done
@@ -62,11 +67,12 @@ while read -r sum name; do
   listed=$((listed + 1))
 done < SHA256SUMS
 [ "$listed" -gt 0 ] || fail "SHA256SUMS is empty"
-for f in *.tar.gz; do
+for f in *.tar.gz *.tgz *.whl *.zip *.txt *.yaml; do
   [ -e "$f" ] || continue
-  grep -q "  \*\?$f\$" SHA256SUMS || fail "$f is not covered by SHA256SUMS"
+  awk -v f="$f" '{ n = $0; sub(/^[0-9a-f]+ [ *]/, "", n); if (n == f) found = 1 } END { exit !found }' SHA256SUMS \
+    || fail "$f is not covered by SHA256SUMS"
 done
-echo "ok   $listed archive checksum(s)"
+echo "ok   $listed checksum(s)"
 
 # 3. Runtime digest shipped with each binary archive.
 for f in *.tar.gz; do
@@ -84,11 +90,26 @@ done
 
 # 4. Build provenance (GitHub artifact attestations).
 if [ -n "$REPO" ]; then
-  for f in *.tar.gz; do
+  for f in *.tar.gz *.tgz *.whl *.zip; do
     [ -e "$f" ] || continue
-    case "$f" in sbom*|image-sboms*) continue ;; esac
     gh attestation verify "$f" --repo "$REPO" >/dev/null || fail "$f: build provenance does not verify for $REPO"
     echo "ok   $f provenance"
   done
+fi
+
+# 5. Container images, by the digests of the (already verified) images.txt.
+if [ "$IMAGES" = 1 ]; then
+  [ -s images.txt ] || fail "images.txt missing"
+  if [ -n "$KEY" ]; then
+    trust=(--key "$KEY" --insecure-ignore-tlog=true)
+  else
+    trust=(--certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER")
+  fi
+  while read -r ref; do
+    case "$ref" in *@sha256:*) ;; *) fail "images.txt: '$ref' is not pinned by digest" ;; esac
+    cosign verify "${trust[@]}" "$ref" </dev/null >/dev/null 2>&1 || fail "$ref: image signature does not verify"
+    cosign verify-attestation "${trust[@]}" --type cyclonedx "$ref" </dev/null >/dev/null 2>&1 || fail "$ref: SBOM attestation does not verify"
+    echo "ok   $ref signature and SBOM"
+  done < images.txt
 fi
 echo "RELEASE VERIFIED"
