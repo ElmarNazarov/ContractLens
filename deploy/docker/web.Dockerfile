@@ -1,10 +1,11 @@
 FROM node:22-trixie-slim AS build
 WORKDIR /web
-COPY web/package.json web/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm install -g pnpm@10.34.10 --no-audit --no-fund
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
 COPY web ./
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npx next build
+RUN pnpm build
 
 FROM node:22-trixie-slim
 WORKDIR /app
