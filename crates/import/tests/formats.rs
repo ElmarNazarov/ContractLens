@@ -572,7 +572,7 @@ fn graphql_type_enum_and_scalar_directives_are_retained_and_scalars_need_specifi
         matches!(field(t, "t").ty, Ty::Opaque { .. }),
         "named DateTime only"
     );
-    assert_eq!(field(t, "i").ty, Ty::Timestamp);
+    assert_eq!(field(t, "i").ty, Ty::timestamp());
     assert!(field(t, "old").deprecated && !field(t, "t").deprecated);
     assert_eq!(s.deprecated_values["S"], ["B"]);
 }

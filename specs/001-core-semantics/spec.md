@@ -27,7 +27,7 @@ Missing is distinct from null; decimals are exact scaled integers; the DSL is de
 
 ## Known gaps
 
-- CL-FR-07: UnitValue is modelled as a Decimal plus a unit/dimension annotation, not a distinct type; TaggedUnion is imported as opaque (proofs over it are UNKNOWN).
+- CL-FR-07: UnitValue is modelled as a Decimal plus a unit/dimension annotation, not a distinct type. Nullable items, charsets and timestamp profiles have no importer.
 - CL-FR-08: Annotation sets are applied only when their schema digest matches; there is no dedicated automated test for annotation versioning.
 - CL-FR-15: keys/join with declared bounds (spec §2 support matrix, DSL row) is not implemented; the DSL offers vmap, split, filter and fold only.
 - CL-NFR-07: p95 on the 8 vCPU / 32 GiB reference machine was not measured.

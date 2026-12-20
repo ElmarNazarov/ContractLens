@@ -2,7 +2,8 @@
 //! restricted front-end for the same AST (CL-FR-11). There is no eval, shell, network,
 //! clock, randomness, recursion or unbounded loop construct in the grammar: `vmap`,
 //! `filter` and `fold` iterate once over a finite input vector, `split` uses a literal
-//! separator and a declared part bound.
+//! separator and a declared part bound, `join` and `lookup` match keys with a declared bound on
+//! the matches per item, `match_tag` branches once on the tag of a closed tagged union.
 use crate::decimal::Rounding;
 use crate::diag::Diagnostic;
 use crate::schema::Ty;
@@ -417,9 +418,13 @@ pub enum Expr {
     ToString {
         value: B,
     },
-    /// RFC 3339 timestamp -> UTC calendar date. Runtime-only (not in the proof fragment).
+    /// RFC 3339 timestamp -> calendar date in the declared time zone policy: `UTC` (default)
+    /// or a fixed offset `+hh:mm` / `-hh:mm` (no time zone database). Runtime-only (not in the
+    /// proof fragment).
     TsDate {
         value: B,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tz: Option<String>,
     },
     Len {
         value: B,
@@ -458,6 +463,53 @@ pub enum Expr {
     },
     /// Current accumulator inside a `fold` body.
     Acc,
+    /// Bounded key join (spec 2 "keys/join with declared bounds"): for every `left` item in
+    /// order, the `right` items (in order) whose key `on.right` equals the left key `on.left`,
+    /// as records `{left, right}`. More than `max_matches` matches for one left item is
+    /// `E_JOIN_BOUND`; an absent key is `E_MISSING` / `E_NULL`. Unmatched right items, and
+    /// unmatched left items unless `keep_unmatched` (then `{left}` alone), are dropped: `loss`
+    /// declares it (reported as an approved assumption).
+    Join {
+        left: B,
+        right: B,
+        on: JoinOn,
+        max_matches: u32,
+        #[serde(default, skip_serializing_if = "is_false")]
+        keep_unmatched: bool,
+        loss: String,
+    },
+    /// Keyed lookup: the single item of `value` whose `key` equals `find`, or missing when
+    /// there is none. A key that is not unique among the items is `E_JOIN_BOUND` (declared
+    /// bound: at most one match); an absent key or `find` is `E_MISSING` / `E_NULL`.
+    Lookup {
+        value: B,
+        key: String,
+        find: B,
+    },
+    /// Case analysis of a closed tagged union: the body of the value's tag is evaluated with
+    /// `item` bound to the value seen as that case's record (discriminator included); `default`
+    /// (with `item` bound to the union value) covers the tags without a case. Lifted in `value`.
+    MatchTag {
+        value: B,
+        cases: BTreeMap<String, Expr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default: Option<B>,
+    },
+    /// Construct a tagged-union value of case `tag`: an object whose `discriminator` is `tag`
+    /// and whose other properties are `fields`.
+    Tagged {
+        discriminator: String,
+        tag: String,
+        fields: BTreeMap<String, Expr>,
+    },
+}
+
+/// Key paths of a [`Expr::Join`] (dotted paths inside the left and right items).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct JoinOn {
+    pub left: String,
+    pub right: String,
 }
 
 impl Expr {
@@ -488,7 +540,7 @@ impl Expr {
             | CastExact { value, .. }
             | ParseInt { value }
             | ToString { value }
-            | TsDate { value }
+            | TsDate { value, .. }
             | Len { value }
             | Index { value, .. }
             | Split { value, .. }
@@ -559,6 +611,30 @@ impl Expr {
                 ("/init".into(), init.as_ref()),
                 ("/body".into(), body.as_ref()),
             ],
+            Join { left, right, .. } => vec![
+                ("/left".into(), left.as_ref()),
+                ("/right".into(), right.as_ref()),
+            ],
+            Lookup { value, find, .. } => vec![
+                ("/value".into(), value.as_ref()),
+                ("/find".into(), find.as_ref()),
+            ],
+            MatchTag {
+                value,
+                cases,
+                default,
+            } => {
+                let mut v = vec![("/value".to_string(), value.as_ref())];
+                v.extend(cases.iter().map(|(k, e)| (format!("/cases/{}", esc(k)), e)));
+                if let Some(d) = default {
+                    v.push(("/default".into(), d.as_ref()));
+                }
+                v
+            }
+            Tagged { fields, .. } => fields
+                .iter()
+                .map(|(k, v)| (format!("/fields/{}", esc(k)), v))
+                .collect(),
         }
     }
     pub fn count_nodes(&self) -> usize {
@@ -774,6 +850,11 @@ fn check_paths(spec: &MappingSpec, diags: &mut Vec<Diagnostic>) {
         match e {
             Expr::Field { path } | Expr::Complement { path } | Expr::Get { path, .. } => {
                 chk(path, format!("{at}/path"))
+            }
+            Expr::Lookup { key, .. } => chk(key, format!("{at}/key")),
+            Expr::Join { on, .. } => {
+                chk(&on.left, format!("{at}/on/left"));
+                chk(&on.right, format!("{at}/on/right"));
             }
             _ => {}
         }

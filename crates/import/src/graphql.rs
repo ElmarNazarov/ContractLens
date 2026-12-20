@@ -1,9 +1,11 @@
 //! GraphQL SDL typed objects/enums (CL-FR-04). Object, input and enum types are modeled, and
-//! `extend type|input|enum|scalar` definitions are merged into them. Input fields that are
+//! `extend type|input|enum|scalar|union` definitions are merged into them. Input fields that are
 //! nullable or have a default value may be omitted (not required); output fields are always
-//! present. Interfaces, unions, `Float` and custom scalars are retained as opaque; a custom
-//! scalar becomes `Timestamp` or `Date` only when it is declared with `@specifiedBy` pointing to
-//! the GraphQL Scalars date-time or local-date specification (never because of its name).
+//! present. A union of object types is a tagged union whose discriminator is `__typename` (the
+//! field a client selects to tell the members apart) with the member type names as tags.
+//! Interfaces, `Float` and custom scalars are retained as opaque; a custom scalar becomes
+//! `Timestamp` or `Date` only when it is declared with `@specifiedBy` pointing to the GraphQL
+//! Scalars date-time or local-date specification (never because of its name).
 //! Recursive object references are flagged (no implicit unrolling).
 //!
 //! Directives: `@deprecated` is modeled (field/enum value deprecation). The Apollo Federation
@@ -14,7 +16,7 @@
 //! not data shapes: they are skipped with an info note.
 use crate::ImportOptions;
 use contractlens_core::diag::{Diagnostic, Span};
-use contractlens_core::schema::{Field, OpaqueConstraint, SchemaIr, SourceLoc, Ty};
+use contractlens_core::schema::{Field, OpaqueConstraint, SchemaIr, SourceLoc, Ty, UnionCase};
 
 /// Directives that do not restrict the values of a payload (Apollo Federation 2 structure:
 /// entity keys, field ownership, query planning, tagging, schema linking). `@inaccessible` and
@@ -393,7 +395,7 @@ fn to_ty(t: &TRef, enums: &[String], objects: &[String], scalars: &Scalars) -> T
             }
             other => match scalars.iter().find(|(s, _)| s == other) {
                 Some((_, Some(url))) if DATE_TIME_SPECS.contains(&url.trim_end_matches('/')) => {
-                    Ty::Timestamp
+                    Ty::timestamp()
                 }
                 Some((_, Some(url))) if DATE_SPECS.contains(&url.trim_end_matches('/')) => Ty::Date,
                 Some(_) => Ty::Opaque {
@@ -540,6 +542,20 @@ fn scalar_dirs(s: &mut SchemaIr, n: &str, dirs: &[Dir]) -> Option<String> {
     url
 }
 
+/// Parse `[@dirs] [= A | B]` after a union name.
+fn union_body(p: &mut P) -> Result<Vec<String>, Diagnostic> {
+    p.directives()?;
+    let mut members = vec![];
+    if p.eat('=') {
+        p.eat('|');
+        members.push(p.name()?);
+        while p.eat('|') {
+            members.push(p.name()?);
+        }
+    }
+    Ok(members)
+}
+
 pub fn import(
     name: &str,
     text: &str,
@@ -575,6 +591,8 @@ pub fn import(
         d.span = Some(Span { line, col: 1 });
         s.diagnostics.push(d);
     };
+    let mut unions: Vec<(String, Vec<String>)> = vec![];
+    let mut ext_unions: Vec<(String, Vec<String>, usize)> = vec![];
     while p.peek().is_some() {
         p.skip_desc();
         if p.peek().is_none() {
@@ -602,7 +620,7 @@ pub fn import(
                     });
                 }
             }
-            "extend" if matches!(p.peek(), Some(Tok::Name(k)) if ["type", "input", "enum", "scalar"].contains(&k.as_str())) =>
+            "extend" if matches!(p.peek(), Some(Tok::Name(k)) if ["type", "input", "enum", "scalar", "union"].contains(&k.as_str())) =>
             {
                 let sub = p.name().map_err(|d| vec![d])?;
                 let n = p.name().map_err(|d| vec![d])?;
@@ -616,6 +634,10 @@ pub fn import(
                         let dirs = p.directives().map_err(|d| vec![d])?;
                         let url = scalar_dirs(&mut s, &n, &dirs);
                         ext_scalars.push((n, url, line));
+                    }
+                    "union" => {
+                        let members = union_body(&mut p).map_err(|d| vec![d])?;
+                        ext_unions.push((n, members, line));
                     }
                     _ => {
                         let fields = type_body(&mut p, &mut s, &n, false).map_err(|d| vec![d])?;
@@ -637,19 +659,8 @@ pub fn import(
             }
             "union" => {
                 let n = p.name().map_err(|d| vec![d])?;
-                p.directives().map_err(|d| vec![d])?;
-                p.expect('=').map_err(|d| vec![d])?;
-                p.eat('|');
-                p.name().map_err(|d| vec![d])?;
-                while p.eat('|') {
-                    p.name().map_err(|d| vec![d])?;
-                }
-                s.entities.insert(
-                    n,
-                    Ty::Opaque {
-                        reason: "union types are not in the certified subset".into(),
-                    },
-                );
+                let members = union_body(&mut p).map_err(|d| vec![d])?;
+                unions.push((n, members));
             }
             "extend" => {
                 // Extensions of the schema, interfaces and unions (not data shapes, or opaque
@@ -682,7 +693,9 @@ pub fn import(
         let mut d = Diagnostic::warning(
             "GRAPHQL_EXTENSION_UNRESOLVED",
             n,
-            format!("extension of '{n}' has no matching object, input, enum or scalar definition"),
+            format!(
+                "extension of '{n}' has no matching object, input, enum, scalar or union definition"
+            ),
         );
         d.span = Some(Span { line, col: 1 });
         s.diagnostics.push(d);
@@ -714,8 +727,42 @@ pub fn import(
             None => orphan(&mut s, &n, line),
         }
     }
+    for (n, members, line) in ext_unions {
+        match unions.iter_mut().find(|u| u.0 == n) {
+            Some(u) => u.1.extend(members),
+            None => orphan(&mut s, &n, line),
+        }
+    }
     let enum_names: Vec<String> = enums.iter().map(|e| e.0.clone()).collect();
-    let obj_names: Vec<String> = objs.iter().map(|o| o.name.clone()).collect();
+    let mut obj_names: Vec<String> = objs.iter().map(|o| o.name.clone()).collect();
+    for (n, mut members) in unions {
+        members.sort();
+        members.dedup();
+        let is_object = |m: &String| objs.iter().any(|o| &o.name == m && !o.input);
+        let ty = if !members.is_empty() && members.iter().all(is_object) {
+            Ty::TaggedUnion {
+                discriminator: "__typename".into(),
+                cases: members
+                    .into_iter()
+                    .map(|m| UnionCase {
+                        ty: Ty::Ref { name: m.clone() },
+                        tag: m,
+                    })
+                    .collect(),
+            }
+        } else {
+            s.diagnostics.push(Diagnostic::warning(
+                "UNION_NOT_TAGGED",
+                n.clone(),
+                "union is kept opaque: not every member is an object type of this document",
+            ));
+            Ty::Opaque {
+                reason: "union with members that are not modeled object types".into(),
+            }
+        };
+        obj_names.push(n.clone());
+        s.entities.insert(n, ty);
+    }
     for (n, v, mut dep) in enums {
         if !dep.is_empty() {
             dep.sort();

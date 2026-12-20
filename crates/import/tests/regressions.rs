@@ -57,6 +57,7 @@ fn drift_reports_string_format_changes() {
                 max_len: None,
                 pattern: None,
                 format: format.map(String::from),
+                charset: None,
             },
         );
         s

@@ -1,8 +1,9 @@
 //! Deterministic, boundary-biased value generator for empirical fallback testing (CL-FR-21).
 //! Generated values are filtered through the domain guard, so every sample is a legal input.
+use crate::smt::ts_lengths;
 use crate::witness::{date_for, ts_with_len};
 use contractlens_core::decimal::{I64_MAX, I64_MIN, pow10};
-use contractlens_core::schema::{Ty, pattern_matches};
+use contractlens_core::schema::{Ty, charset_matches, pattern_matches};
 use contractlens_core::value::{Value, check_value};
 use std::collections::BTreeMap;
 
@@ -147,11 +148,29 @@ impl Core<'_> {
         self.rng.range(lo, hi)
     }
 
-    fn string(&mut self, min: u32, max: Option<u32>, pattern: Option<&String>) -> String {
+    fn string(
+        &mut self,
+        min: u32,
+        max: Option<u32>,
+        pattern: Option<&String>,
+        charset: Option<&String>,
+    ) -> String {
+        // Characters of the declared alphabet among printable ASCII and a few others.
+        let allowed: Option<Vec<char>> = charset.map(|cs| {
+            (' '..='~')
+                .chain(['\u{e9}', '\u{416}', '\u{65e5}', '\t', '\n'])
+                .filter(|c| charset_matches(cs, &c.to_string()).unwrap_or(false))
+                .collect()
+        });
         let max = max.unwrap_or(min.max(12)).min(64);
         for _ in 0..20 {
             let s = if !self.literals.is_empty() && self.rng.chance(40) {
                 self.literals[self.rng.below(self.literals.len() as u64) as usize].clone()
+            } else if let Some(cs) = allowed.as_ref().filter(|cs| !cs.is_empty()) {
+                let len = self.rng.range(min as i128, max.max(min) as i128) as usize;
+                (0..len)
+                    .map(|_| cs[self.rng.below(cs.len() as u64) as usize])
+                    .collect()
             } else {
                 let len = self.rng.range(min as i128, max.max(min) as i128) as usize;
                 let alpha: &[u8] = match self.rng.below(4) {
@@ -164,7 +183,9 @@ impl Core<'_> {
                     .map(|_| alpha[self.rng.below(alpha.len() as u64) as usize] as char)
                     .collect()
             };
-            if pattern.is_none_or(|p| pattern_matches(p, &s).unwrap_or(false)) {
+            if pattern.is_none_or(|p| pattern_matches(p, &s).unwrap_or(false))
+                && charset.is_none_or(|c| charset_matches(c, &s).unwrap_or(false))
+            {
                 return s;
             }
         }
@@ -204,13 +225,22 @@ impl Core<'_> {
                 min_len,
                 max_len,
                 pattern,
+                charset,
                 ..
-            } => Value::Str(self.string(*min_len, *max_len, pattern.as_ref())),
+            } => Value::Str(self.string(*min_len, *max_len, pattern.as_ref(), charset.as_ref())),
             Ty::Identifier {
                 max_len, pattern, ..
-            } => Value::Str(self.string(1, *max_len, pattern.as_ref())),
+            } => Value::Str(self.string(1, *max_len, pattern.as_ref(), None)),
             Ty::Date => Value::Str(date_for(self.rng.below(40_000) as u128)),
-            Ty::Timestamp => {
+            Ty::Timestamp { precision, offset } if precision.is_some() || !offset.is_required() => {
+                let n = self.rng.below(3_000_000_000) as u128;
+                let lens = ts_lengths(*precision);
+                Value::Str(ts_with_len(
+                    n,
+                    lens[self.rng.below(lens.len() as u64) as usize],
+                ))
+            }
+            Ty::Timestamp { .. } => {
                 // Canonical UTC form half of the time, otherwise a padded form (fraction
                 // and/or offset) of up to 35 characters.
                 let n = self.rng.below(3_000_000_000) as u128;
@@ -255,6 +285,24 @@ impl Core<'_> {
                 }
                 let n = self.rng.range(lo as i128, hi as i128) as usize;
                 Value::List((0..n).map(|_| self.value(item, depth + 1)).collect())
+            }
+            Ty::Nullable { of } => {
+                if self.rng.chance(15) {
+                    Value::Null
+                } else {
+                    self.value(of, depth)
+                }
+            }
+            Ty::TaggedUnion {
+                discriminator,
+                cases,
+            } if !cases.is_empty() => {
+                let c = &cases[self.rng.below(cases.len() as u64) as usize];
+                let mut v = self.value(&c.ty, depth);
+                if let Value::Rec(m) = &mut v {
+                    m.insert(discriminator.clone(), Value::Str(c.tag.clone()));
+                }
+                v
             }
             _ => Value::Null,
         }

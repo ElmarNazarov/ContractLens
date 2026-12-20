@@ -6,7 +6,9 @@
 //! (items/minItems/maxItems/uniqueItems), nullability (`type: [T, "null"]`; OAS 3.0 `nullable`
 //! only in OpenAPI 3.0 documents, on a schema that declares `type` and is not a `$ref`),
 //! local `$ref` to `$defs`/`definitions`/`components/schemas`, single-branch `allOf`,
-//! `deprecated`. Everything else is retained as an opaque type or constraint with its JSON
+//! `deprecated`, and `oneOf`/`anyOf` of object schemas told apart by one required string
+//! property (a tagged union). A `pattern` is kept when it is in the certified regex subset, with
+//! its JSON Schema search semantics. Everything else is retained as an opaque type or constraint with its JSON
 //! pointer. Fields and diagnostics carry the source line of their pointer.
 //!
 //! OpenAPI payloads: request bodies and responses (also through local `components/requestBodies`,
@@ -21,7 +23,9 @@
 use crate::ImportOptions;
 use contractlens_core::decimal::{parse_decimal, pow10};
 use contractlens_core::diag::{Diagnostic, Span};
-use contractlens_core::schema::{Annotations, Field, OpaqueConstraint, SchemaIr, SourceLoc, Ty};
+use contractlens_core::schema::{
+    Annotations, Field, MAX_EXPANDED_NODES, OpaqueConstraint, SchemaIr, SourceLoc, Ty, UnionCase,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,6 +98,24 @@ struct Ctx<'a> {
     remote_entities: BTreeSet<String>,
     /// Entity names of the main document's definitions by reference (`#/$defs/Name`, ...).
     names: BTreeMap<String, String>,
+    /// The main document: union branches given by `$ref` are read from it.
+    doc: &'a Value,
+    /// Pointers of the definitions being read as union branches (a branch that contains its
+    /// own union is recursive and stays opaque).
+    union_stack: Vec<String>,
+    /// Union branches already read, by definition pointer.
+    branch_cache: BTreeMap<String, Option<Ty>>,
+}
+
+const RECURSIVE: &str = "contains this union (recursive)";
+
+/// Local definition pointer and definition name of a `$ref`.
+fn local_def(r: &str) -> Option<(String, String)> {
+    ["#/$defs/", "#/definitions/", "#/components/schemas/"]
+        .iter()
+        .find_map(|pre| r.strip_prefix(pre))
+        .filter(|n| !n.contains('/'))
+        .map(|n| (r[1..].to_string(), n.replace("~1", "/").replace("~0", "~")))
 }
 
 fn esc(k: &str) -> String {
@@ -409,6 +431,247 @@ impl Ctx<'_> {
         }
     }
 
+    /// The record type of a union branch: an inline object schema or a local `$ref` to one.
+    /// `None` when the branch is anything else.
+    fn union_branch(&mut self, v: &Value, ptr: &str, depth: usize) -> Option<Ty> {
+        let plain = |o: &serde_json::Map<String, Value>| {
+            o.contains_key("properties")
+                && o.get("type").is_none_or(|t| t == "object")
+                && ![
+                    "$ref", "allOf", "oneOf", "anyOf", "not", "if", "enum", "const",
+                ]
+                .iter()
+                .any(|k| o.contains_key(*k))
+                && o.get("nullable") != Some(&Value::Bool(true))
+        };
+        let Some(Value::String(r)) = v.get("$ref") else {
+            if !v.as_object().is_some_and(plain) {
+                return None;
+            }
+            return match self.conv(v, ptr, depth + 1) {
+                (t @ Ty::Record { .. }, false) => Some(t),
+                _ => None,
+            };
+        };
+        // A branch that adds keywords next to its reference is not just the definition.
+        let alone = v.as_object().is_some_and(|o| {
+            o.keys()
+                .all(|k| k == "$ref" || ANNOTATION_KEYWORDS.contains(&k.as_str()))
+        });
+        if !alone || !self.remote_stack.is_empty() {
+            return None;
+        }
+        let (def, _) = local_def(r)?;
+        if let Some(t) = self.branch_cache.get(&def) {
+            return t.clone();
+        }
+        if self.union_stack.contains(&def) {
+            return None;
+        }
+        let doc = self.doc;
+        let node = doc.pointer(&def)?;
+        if !node.as_object().is_some_and(plain) {
+            return None;
+        }
+        self.union_stack.push(def.clone());
+        // The definition is converted (and its constraints are recorded) on its own as well.
+        let (u, d) = (self.schema.unsupported.len(), self.schema.diagnostics.len());
+        let (t, nullable) = self.conv(node, &def, depth + 1);
+        self.schema.unsupported.truncate(u);
+        // A union cut here because it is recursive is complete in the definition's own
+        // conversion, so only this conversion can report it.
+        let cut: Vec<Diagnostic> = self
+            .schema
+            .diagnostics
+            .split_off(d)
+            .into_iter()
+            .filter(|x| x.code == "UNION_NOT_TAGGED" && x.message.contains(RECURSIVE))
+            .collect();
+        self.schema.diagnostics.extend(cut);
+        self.union_stack.pop();
+        let t = Some(t).filter(|t| matches!(t, Ty::Record { .. }) && !nullable);
+        self.branch_cache.insert(def, t.clone());
+        t
+    }
+
+    /// Read `branches` (no `null` branch) of a `oneOf`/`anyOf` as a closed tagged union, or say
+    /// why they are not one. The branches must be object schemas that each require the same
+    /// string property with values no other branch accepts: then a value matches at most one
+    /// branch, the one its tag names, and `oneOf` and `anyOf` mean the same.
+    fn tagged_union(
+        &mut self,
+        obj: &serde_json::Map<String, Value>,
+        branches: &[(usize, &Value)],
+        ptr: &str,
+        comb: &str,
+        depth: usize,
+    ) -> Result<Ty, String> {
+        let disc = obj.get("discriminator");
+        let named = disc
+            .and_then(|d| d.get("propertyName"))
+            .and_then(Value::as_str);
+        if disc.is_some() && named.is_none() {
+            return Err("the discriminator names no property".into());
+        }
+        // Explicit OpenAPI mapping: tag -> definition pointer.
+        let mut mapping: Vec<(String, String)> = vec![];
+        if let Some(m) = disc
+            .and_then(|d| d.get("mapping"))
+            .and_then(Value::as_object)
+        {
+            for (tag, to) in m {
+                let to = to.as_str().unwrap_or("");
+                let def = local_def(to)
+                    .map(|x| x.0)
+                    .unwrap_or_else(|| format!("/components/schemas/{}", esc(to)));
+                mapping.push((tag.clone(), def));
+            }
+        }
+        let mut recs = vec![];
+        for (i, b) in branches {
+            let t = self
+                .union_branch(b, &format!("{ptr}/{comb}/{i}"), depth)
+                .ok_or_else(|| {
+                    let recursive = b
+                        .get("$ref")
+                        .and_then(Value::as_str)
+                        .and_then(local_def)
+                        .is_some_and(|(def, _)| self.union_stack.contains(&def));
+                    if recursive {
+                        format!("branch {i} {RECURSIVE}")
+                    } else {
+                        format!("branch {i} is not a plain object schema")
+                    }
+                })?;
+            let Ty::Record { fields, closed } = t else {
+                return Err(format!("branch {i} is not an object schema"));
+            };
+            let def = b.get("$ref").and_then(Value::as_str).and_then(local_def);
+            recs.push((*i, fields, closed, def));
+        }
+        if let Some((tag, def)) = mapping.iter().find(|(_, d)| {
+            !recs
+                .iter()
+                .any(|(_, _, _, r)| r.as_ref().is_some_and(|r| &r.0 == d))
+        }) {
+            return Err(format!(
+                "discriminator mapping '{tag}' names '{def}', which is not a branch"
+            ));
+        }
+        // Tag values of one branch under discriminator `p`.
+        let tags_of = |p: &str,
+                       fields: &[Field],
+                       def: &Option<(String, String)>|
+         -> Result<Vec<String>, String> {
+            let f = fields
+                .iter()
+                .find(|f| f.name == p)
+                .ok_or_else(|| format!("does not declare '{p}'"))?;
+            if !f.required || f.nullable {
+                return Err(format!("does not require '{p}'"));
+            }
+            if f.annotations != Annotations::default() {
+                return Err(format!("annotates '{p}', which a union tag cannot carry"));
+            }
+            let mapped: Vec<String> = def
+                .iter()
+                .flat_map(|(d, _)| mapping.iter().filter(move |m| &m.1 == d))
+                .map(|m| m.0.clone())
+                .collect();
+            match &f.ty {
+                Ty::Enum { values } => {
+                    if mapped.iter().any(|m| !values.contains(m))
+                        || (!mapped.is_empty() && mapped.len() != values.len())
+                    {
+                        return Err(format!(
+                            "the discriminator mapping and the values of '{p}' disagree"
+                        ));
+                    }
+                    Ok(values.clone())
+                }
+                // OpenAPI: without an explicit mapping the tag is the schema name.
+                t if named.is_some() && *t == Ty::string() => match (mapped.is_empty(), def) {
+                    (false, _) => Ok(mapped),
+                    (true, Some((_, name))) => Ok(vec![name.clone()]),
+                    (true, None) => Err(format!("gives '{p}' no fixed value")),
+                },
+                _ => Err(format!("gives '{p}' no fixed string value")),
+            }
+        };
+        let cases_for = |p: &str| -> Result<Vec<UnionCase>, String> {
+            let mut cases: Vec<UnionCase> = vec![];
+            for (i, fields, closed, def) in &recs {
+                let tags = tags_of(p, fields, def).map_err(|e| format!("branch {i} {e}"))?;
+                for tag in tags {
+                    if tag.is_empty() {
+                        return Err(format!("branch {i} has an empty tag"));
+                    }
+                    if cases.iter().any(|c| c.tag == tag) {
+                        return Err(format!("tag '{tag}' selects more than one branch"));
+                    }
+                    cases.push(UnionCase {
+                        tag,
+                        ty: Ty::Record {
+                            fields: fields.iter().filter(|f| f.name != p).cloned().collect(),
+                            closed: *closed,
+                        },
+                    });
+                }
+            }
+            cases.sort_by(|a, b| a.tag.cmp(&b.tag));
+            Ok(cases)
+        };
+        let (discriminator, cases) = match named {
+            Some(p) => (p.to_string(), cases_for(p)?),
+            None => {
+                let mut found: Vec<(String, Vec<UnionCase>)> = recs[0]
+                    .1
+                    .iter()
+                    .filter_map(|f| Some((f.name.clone(), cases_for(&f.name).ok()?)))
+                    .collect();
+                match found.len() {
+                    1 => found.remove(0),
+                    0 => return Err("no required string property tells the branches apart".into()),
+                    _ => return Err("several properties could be the discriminator".into()),
+                }
+            }
+        };
+        let t = Ty::TaggedUnion {
+            discriminator,
+            cases,
+        };
+        if contractlens_core::typecheck::type_nodes(&t) > MAX_EXPANDED_NODES {
+            return Err("the union has too many nodes".into());
+        }
+        if let Some((p, m)) = t.structure_errors().first() {
+            return Err(format!("{p}: {m}"));
+        }
+        Ok(t)
+    }
+
+    /// The IR pattern of the schema's `pattern` keyword. A pattern outside the certified regex
+    /// subset is retained as an unsupported constraint.
+    fn pattern(&mut self, obj: &serde_json::Map<String, Value>, ptr: &str) -> Option<String> {
+        let v = obj.get("pattern")?;
+        let ir = v
+            .as_str()
+            .ok_or_else(|| "pattern is not a string".to_string())
+            .and_then(contractlens_core::regex_subset::from_ecma_search)
+            .and_then(|p| contractlens_core::schema::pattern_matches(&p, "").map(|_| p));
+        match ir {
+            Ok(p) => Some(p),
+            Err(e) => {
+                self.unsupported(
+                    ptr,
+                    "pattern",
+                    v,
+                    &format!("pattern outside the certified regex subset: {e}"),
+                );
+                None
+            }
+        }
+    }
+
     /// Convert a schema node into (type, nullable).
     fn conv(&mut self, v: &Value, ptr: &str, depth: usize) -> (Ty, bool) {
         if depth > self.opts.limits.max_depth {
@@ -478,11 +741,41 @@ impl Ctx<'_> {
                     );
                     return (t, true);
                 }
+                let null_branches = br.len() - non_null.len();
+                let why = if non_null.len() > 1 && null_branches <= 1 {
+                    let (u, d) = (self.schema.unsupported.len(), self.schema.diagnostics.len());
+                    match self.tagged_union(obj, &non_null, ptr, comb, depth) {
+                        Ok(t) => {
+                            // `type: object` next to the union says nothing new.
+                            let mut rest = obj.clone();
+                            if rest.get("type") == Some(&Value::String("object".into())) {
+                                rest.remove("type");
+                            }
+                            self.unsupported_siblings(&rest, ptr, comb);
+                            let nullable = null_branches == 1
+                                || obj.get("nullable") == Some(&Value::Bool(true));
+                            return (t, nullable);
+                        }
+                        Err(e) => {
+                            // Nothing of the branches is kept: the whole union is opaque.
+                            self.schema.unsupported.truncate(u);
+                            self.schema.diagnostics.truncate(d);
+                            e
+                        }
+                    }
+                } else {
+                    "the branches are not distinct object schemas".to_string()
+                };
+                self.schema.diagnostics.push(Diagnostic::warning(
+                    "UNION_NOT_TAGGED",
+                    ptr,
+                    format!("{comb} is kept opaque: {why}"),
+                ));
                 self.unsupported(
                     ptr,
                     comb,
                     &Value::Null,
-                    "union types are not in the certified subset",
+                    "union without an unambiguous discriminator is not in the certified subset",
                 );
                 return (
                     Ty::Opaque {
@@ -809,14 +1102,11 @@ impl Ctx<'_> {
                         Ty::Identifier {
                             namespace: ns.into(),
                             max_len: self.max_facet(obj, "maxLength", ptr),
-                            pattern: obj
-                                .get("pattern")
-                                .and_then(|x| x.as_str())
-                                .map(String::from),
+                            pattern: self.pattern(obj, ptr),
                         }
                     } else {
                         match fmt {
-                            Some("date-time") => Ty::Timestamp,
+                            Some("date-time") => Ty::timestamp(),
                             Some("date") => Ty::Date,
                             other => {
                                 if let Some(f) = other {
@@ -827,23 +1117,13 @@ impl Ctx<'_> {
                                         "string format is not validated",
                                     );
                                 }
-                                if let Some(p) = obj.get("pattern").and_then(|x| x.as_str())
-                                    && contractlens_core::schema::pattern_matches(p, "").is_err()
-                                {
-                                    self.unsupported(ptr, "pattern", &Value::String(p.into()), "pattern syntax not supported (no backreferences/lookaround)");
-                                }
-                                let pat = obj
-                                    .get("pattern")
-                                    .and_then(|x| x.as_str())
-                                    .map(String::from)
-                                    .filter(|p| {
-                                        contractlens_core::schema::pattern_matches(p, "").is_ok()
-                                    });
+                                let pat = self.pattern(obj, ptr);
                                 Ty::String {
                                     min_len: self.min_facet(obj, "minLength", ptr),
                                     max_len: self.max_facet(obj, "maxLength", ptr),
                                     pattern: pat,
                                     format: None,
+                                    charset: None,
                                 }
                             }
                         }
@@ -1043,6 +1323,9 @@ pub fn import(
         remote_docs: BTreeMap::new(),
         remote_entities: BTreeSet::new(),
         names: BTreeMap::new(),
+        doc: &doc,
+        union_stack: vec![],
+        branch_cache: Default::default(),
     };
     // Name every definition before converting anything, so that references resolve to the
     // definition they point at even when two containers share a key.

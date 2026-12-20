@@ -19,6 +19,7 @@ fn s(min_len: u32, max_len: Option<u32>, pattern: Option<&str>, format: Option<&
         max_len,
         pattern: pattern.map(String::from),
         format: format.map(String::from),
+        charset: None,
     }
 }
 

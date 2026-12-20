@@ -52,6 +52,7 @@ fn str_max(n: u32) -> Ty {
         max_len: Some(n),
         pattern: None,
         format: None,
+        charset: None,
     }
 }
 
@@ -105,7 +106,7 @@ fn source() -> SchemaIr {
                 false,
                 true,
             ),
-            Field::new("ts", Ty::Timestamp, true, false),
+            Field::new("ts", Ty::timestamp(), true, false),
         ],
         true,
     )
@@ -411,7 +412,7 @@ fn cases() -> Vec<(&'static str, Ty, &'static str)> {
         // strings and timestamps
         ("lit_string", s(), "{op: lit, value: hello}"),
         ("field_string", s(), "{op: field, path: t}"),
-        ("field_ts", Ty::Timestamp, "{op: field, path: ts}"),
+        ("field_ts", Ty::timestamp(), "{op: field, path: ts}"),
         // vectors
         ("len", i(), "{op: len, value: {op: field, path: v}}"),
         (

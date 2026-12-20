@@ -149,6 +149,174 @@ fn wasm_matches_interpreter() {
     assert_eq!(inexact["error"]["code"], "E_DOMAIN");
 }
 
+/// Tagged unions, `lookup`, `join`, nullable items and fixed-offset dates behave the same in the
+/// artifact as in the interpreter, values and typed errors alike.
+fn language_ir() -> TransformIr {
+    let ty = |j: serde_json::Value| -> Ty { serde_json::from_value(j).unwrap() };
+    let item = json!({"kind": "record", "closed": true, "fields": [
+        {"name": "id", "type": {"kind": "int", "min": 0, "max": 6}, "required": true, "nullable": false},
+        {"name": "big", "type": {"kind": "int"}, "required": true, "nullable": false}]});
+    let pay = json!({"kind": "tagged_union", "discriminator": "kind", "cases": [
+        {"tag": "card", "type": {"kind": "record", "closed": true, "fields": [
+            {"name": "fee", "type": {"kind": "decimal", "precision": 6, "scale": 2}, "required": true, "nullable": false}]}},
+        {"tag": "cash", "type": {"kind": "record", "closed": true, "fields": [
+            {"name": "fee", "type": {"kind": "int"}, "required": true, "nullable": false}]}}]});
+    let list = |item: serde_json::Value| json!({"kind": "vector", "item": item, "maxLen": 4});
+    let a = schema(
+        "lsrc",
+        vec![
+            Field::new("pay", ty(pay.clone()), true, false),
+            Field::new("items", ty(list(item)), true, false),
+            Field::new(
+                "want",
+                ty(json!({"kind": "int", "min": 0, "max": 6})),
+                true,
+                false,
+            ),
+            Field::new("at", ty(json!({"kind": "timestamp"})), true, false),
+            Field::new(
+                "ns",
+                ty(list(json!({"kind": "nullable", "of": {"kind": "int"}}))),
+                true,
+                false,
+            ),
+            Field::new(
+                "code",
+                ty(json!({"kind": "string", "maxLen": 4, "charset": "[0-9A-F]"})),
+                true,
+                false,
+            ),
+        ],
+    );
+    let b = schema(
+        "ltgt",
+        vec![
+            Field::new("pay", ty(pay), true, false),
+            Field::new(
+                "fee",
+                ty(json!({"kind": "decimal", "precision": 18, "scale": 2})),
+                true,
+                false,
+            ),
+            Field::new("found", ty(json!({"kind": "int"})), false, false),
+            Field::new("pairs", ty(json!({"kind": "int"})), true, false),
+            Field::new("day", ty(json!({"kind": "date"})), true, false),
+            Field::new(
+                "ns",
+                ty(list(json!({"kind": "nullable", "of": {"kind": "int"}}))),
+                true,
+                false,
+            ),
+            Field::new(
+                "code",
+                ty(json!({"kind": "string", "pattern": "[\\dA-F]{0,4}"})),
+                true,
+                false,
+            ),
+        ],
+    );
+    let y = r#"apiVersion: contractlens.io/v1
+source: lsrc#Order
+target: ltgt#Order
+mode: preserve_selected
+mapping:
+  pay: {op: field, path: pay}
+  fee:
+    op: match_tag
+    value: {op: field, path: pay}
+    cases:
+      card: {op: get, value: {op: item}, path: fee}
+      cash: {op: get, value: {op: item}, path: fee}
+  found: {op: get, value: {op: lookup, value: {op: field, path: items}, key: id, find: {op: field, path: want}}, path: big}
+  pairs:
+    op: len
+    value: {op: join, left: {op: field, path: items}, right: {op: field, path: items}, on: {left: id, right: id}, max_matches: 1, loss: only the count is kept}
+  day: {op: ts_date, value: {op: field, path: at}, tz: '-05:30'}
+  ns: {op: field, path: ns}
+  code: {op: cast_exact, value: {op: field, path: code}, to: {kind: string, pattern: '[\dA-F]{0,4}'}}
+"#;
+    let (spec, _) = parse_mapping(y, &Limits::for_mappings()).unwrap_or_else(|d| panic!("{d:?}"));
+    let (ir, d) = compile(&CompileInput {
+        spec: &spec,
+        source: &a,
+        target: &b,
+    });
+    ir.unwrap_or_else(|| panic!("{d:?}"))
+}
+
+#[test]
+fn wasm_matches_the_interpreter_on_unions_joins_and_offsets() {
+    let ir = language_ir();
+    let mut a = host::Artifact::load(&artifact(&ir), &host::Limits::default()).unwrap();
+    let mut g = Gen {
+        rng: Rng::new(23),
+        literals: &[],
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..300 {
+        let Some(x) = g.sample(&ir.source) else {
+            continue;
+        };
+        let xj = x.to_json();
+        let want = match forward_json(&ir, &xj) {
+            Ok(y) => json!({"ok": y}),
+            Err(e) => json!({"error": {"code": e.code, "at": e.at, "message": e.message}}),
+        };
+        let got = a.forward(&xj).unwrap();
+        assert_eq!(canonical_json(&got), canonical_json(&want), "input {xj}");
+        seen.insert(match want["error"]["code"].as_str() {
+            Some(c) => c.to_string(),
+            None => format!("ok {}", xj["pay"]["kind"].as_str().unwrap()),
+        });
+    }
+    for s in ["ok card", "ok cash", "E_JOIN_BOUND", "E_OVERFLOW"] {
+        assert!(seen.contains(s), "{s} not exercised: {seen:?}");
+    }
+    let wire = json!({"pay": {"kind": "wire"}, "items": [], "want": 1, "at": "2024-01-01T00:00:00Z", "ns": [], "code": ""});
+    assert_eq!(a.forward(&wire).unwrap()["error"]["code"], "E_DOMAIN");
+}
+
+#[test]
+fn ts_wrapper_encodes_the_active_union_case_exactly() {
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipping: node not installed");
+        return;
+    }
+    let dir = write_artifacts(&language_ir(), "union");
+    let script = r#"
+import { forward, ContractLensError } from "./ts/index.mjs";
+import assert from "node:assert/strict";
+const base = { items: [], want: 1, at: "2024-01-01T02:00:00Z", ns: [null, 9007199254740993n], code: "AB" };
+let y = forward({ ...base, pay: { kind: "cash", fee: 9007199254740993n } });
+assert.deepEqual(y.pay, { kind: "cash", fee: "9007199254740993" });
+assert.equal(y.fee, "9007199254740993.00");
+assert.deepEqual(y.ns, [null, "9007199254740993"]);
+assert.equal(y.day, "2023-12-31");
+y = forward({ ...base, pay: { kind: "card", fee: "1.5" } });
+assert.deepEqual(y.pay, { kind: "card", fee: "1.50" });
+assert.throws(() => forward({ ...base, pay: { kind: "wire" } }), (e) => e instanceof ContractLensError && e.code === "E_DOMAIN");
+console.log("union ok");
+"#;
+    std::fs::write(dir.join("check.mjs"), script).unwrap();
+    let dts = std::fs::read_to_string(dir.join("ts/index.d.ts")).unwrap();
+    let out = std::process::Command::new("node")
+        .arg(dir.join("check.mjs"))
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success() && text.contains("union ok"), "{text}");
+    assert!(dts.contains("\"kind\": \"card\";"), "{dts}");
+}
+
 #[test]
 fn sandbox_limits_and_blob_checks() {
     let ir = ir();
@@ -660,6 +828,7 @@ fn wasm_matches_interpreter_on_invalid_and_utf8_inputs() {
                     max_len: Some(4),
                     pattern: None,
                     format: None,
+                    charset: None,
                 },
                 true,
                 false,

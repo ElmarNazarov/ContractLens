@@ -144,7 +144,7 @@ pub fn parse_type(t: &str) -> Result<Ty, String> {
         "int" | "integer" => Ty::int(),
         "bool" | "boolean" => Ty::Bool,
         "date" => Ty::Date,
-        "timestamp" | "datetime" => Ty::Timestamp,
+        "timestamp" | "datetime" => Ty::timestamp(),
         "id" | "identifier" => Ty::Identifier {
             namespace: "csv".into(),
             max_len: None,
@@ -271,7 +271,7 @@ fn check_cell(cell: &str, ty: &Ty, nullable: bool) -> Result<(), (&'static str, 
                 bad(format!("'{cell}' is not a boolean (true/false)"))
             }
         }
-        Ty::Date | Ty::Timestamp => match ty.check_string(cell) {
+        Ty::Date | Ty::Timestamp { .. } => match ty.check_string(cell) {
             Ok(()) => Ok(()),
             Err(_) if culture_date(cell.split([' ', 'T']).next().unwrap_or(cell)) => Err((
                 "CSV_CULTURE",
@@ -356,7 +356,7 @@ fn infer(values: &[&str]) -> (Ty, bool, Option<String>) {
         .iter()
         .all(|v| contractlens_core::schema::parse_timestamp(v).is_some())
     {
-        return (Ty::Timestamp, nullable, None);
+        return (Ty::timestamp(), nullable, None);
     }
     if non_empty.iter().all(|v| culture_date(v)) {
         return (

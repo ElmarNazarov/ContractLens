@@ -132,6 +132,7 @@ fn scalar_type(t: &str, a: &BTreeMap<String, String>, types: &Types) -> Ty {
             max_len: num("MaxLength"),
             pattern: None,
             format: None,
+            charset: None,
         },
         "Edm.Boolean" => Ty::Bool,
         "Edm.Byte" => Ty::Int {
@@ -175,7 +176,7 @@ fn scalar_type(t: &str, a: &BTreeMap<String, String>, types: &Types) -> Ty {
         "Edm.Double" | "Edm.Single" => Ty::Opaque {
             reason: format!("{t} is binary floating point"),
         },
-        "Edm.DateTimeOffset" => Ty::Timestamp,
+        "Edm.DateTimeOffset" => Ty::timestamp(),
         "Edm.Date" => Ty::Date,
         "Edm.DateTime" => Ty::Opaque {
             reason: "Edm.DateTime (v3) has no offset; culture/time zone unknown".into(),

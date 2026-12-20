@@ -1,9 +1,9 @@
 //! Decoding solver models into concrete values (witness candidates). A decoded witness is a
 //! *candidate* only: the verifier re-runs it through the reference interpreter before it may
 //! be reported as COUNTEREXAMPLE (CL-FR-20).
-use crate::smt::{Slot, StrTable, Sv, TS_LEN, TS_MAX_LEN};
+use crate::smt::{Slot, StrTable, Sv, TS_LEN, TS_MAX_LEN, item_ty};
 use crate::solver::Sexp;
-use contractlens_core::schema::{Ty, pattern_matches};
+use contractlens_core::schema::{Ty, charset_matches, pattern_matches};
 use contractlens_core::value::Value;
 use std::collections::BTreeMap;
 
@@ -42,8 +42,25 @@ fn terms_v(v: &Sv, ty: &Ty, out: &mut Vec<String>) {
             if !out.contains(len) {
                 out.push(len.clone());
             }
+            let (item, _) = item_ty(item);
             for i in items {
-                terms_v(&i.v, item, out);
+                terms_of(i, item, out);
+            }
+        }
+        (Sv::Union { id, cases, .. }, Ty::TaggedUnion { cases: ct, .. }) => {
+            if !out.contains(id) {
+                out.push(id.clone());
+            }
+            for c in cases {
+                if let Some(Ty::Record { fields, .. }) =
+                    ct.iter().find(|x| x.tag == c.tag).map(|x| &x.ty)
+                {
+                    for f in fields {
+                        if let Some(s) = c.fields.get(&f.name) {
+                            terms_of(s, &f.ty, out);
+                        }
+                    }
+                }
             }
         }
         _ => {}
@@ -135,7 +152,7 @@ impl<'a> Model<'a> {
                 Ty::Enum { .. }
                 | Ty::String { .. }
                 | Ty::Identifier { .. }
-                | Ty::Timestamp
+                | Ty::Timestamp { .. }
                 | Ty::Date,
             ) => {
                 let id = self.i(id)?;
@@ -159,12 +176,33 @@ impl<'a> Model<'a> {
             }
             (Sv::Vec { len, items }, Ty::Vector { item, .. }) => {
                 let n = self.len(len, items.len() as i128)?;
+                let (item, _) = item_ty(item);
                 Value::List(
                     items[..n]
                         .iter()
-                        .map(|s| self.decode_v(&s.v, item))
+                        .map(|s| self.decode(s, item))
                         .collect::<Result<_, _>>()?,
                 )
+            }
+            (
+                Sv::Union { id, cases, .. },
+                Ty::TaggedUnion {
+                    discriminator,
+                    cases: ct,
+                },
+            ) => {
+                let id = self.i(id)?;
+                let active = cases.iter().find(|c| c.tid.parse() == Ok(id));
+                let Some((c, t)) =
+                    active.and_then(|c| Some((c, &ct.iter().find(|x| x.tag == c.tag)?.ty)))
+                else {
+                    return Err(format!("no case of the tagged union has tag id {id}"));
+                };
+                let mut v = self.decode_v(&Sv::Rec(c.fields.clone()), t)?;
+                if let Value::Rec(m) = &mut v {
+                    m.insert(discriminator.clone(), Value::Str(c.tag.clone()));
+                }
+                v
             }
             (_, t) => {
                 return Err(format!(
@@ -185,10 +223,14 @@ impl<'a> Model<'a> {
         let n = (id - k).max(0) as u128;
         match ty {
             Ty::Date => date_for(n),
-            Ty::Timestamp => ts_with_len(n, len),
+            Ty::Timestamp { .. } => ts_with_len(n, len),
             _ => {
                 let pattern = match ty {
                     Ty::String { pattern, .. } | Ty::Identifier { pattern, .. } => pattern.clone(),
+                    _ => None,
+                };
+                let charset = match ty {
+                    Ty::String { charset, .. } => charset.clone(),
                     _ => None,
                 };
                 let mut cands = vec![];
@@ -204,6 +246,9 @@ impl<'a> Model<'a> {
                             && pattern
                                 .as_ref()
                                 .is_none_or(|p| pattern_matches(p, c).unwrap_or(false))
+                            && charset
+                                .as_ref()
+                                .is_none_or(|p| charset_matches(p, c).unwrap_or(false))
                     })
                     .cloned()
                     .unwrap_or_else(|| cands[0].clone())
@@ -348,6 +393,7 @@ mod tests {
             max_len: None,
             pattern: None,
             format: None,
+            charset: None,
         };
         let m = Model::new(
             &["v0".into(), "(slen v0)".into()],
@@ -390,7 +436,7 @@ mod tests {
             for n in [0u128, 86_399, 1_234_567_890] {
                 let t = ts_with_len(n, len);
                 assert_eq!(t.len(), len, "{t}");
-                assert!(Ty::Timestamp.check_string(&t).is_ok(), "{t}");
+                assert!(Ty::timestamp().check_string(&t).is_ok(), "{t}");
             }
         }
     }

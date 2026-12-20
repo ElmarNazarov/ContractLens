@@ -361,12 +361,14 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
                 max_len: la,
                 pattern: pa,
                 format: fa,
+                charset: ca,
             },
             Ty::String {
                 min_len: nb,
                 max_len: lb,
                 pattern: pb,
                 format: fb,
+                charset: cb,
             },
         ) => {
             if la != lb || na != nb {
@@ -380,6 +382,9 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
             }
             if pa != pb {
                 push!("pattern_changed", Impact::Breaking, j(pa), j(pb));
+            }
+            if ca != cb {
+                push!("charset_changed", Impact::Breaking, j(ca), j(cb));
             }
             if fa != fb {
                 push!(
@@ -420,6 +425,48 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
                 );
             }
             diff_ty(entity, &format!("{path}[]"), ia, ib, out);
+        }
+        // Changes inside a case are reported at the path of the union: mappings read case
+        // fields through the union value.
+        (
+            Ty::TaggedUnion {
+                discriminator: da,
+                cases: ca,
+            },
+            Ty::TaggedUnion {
+                discriminator: db,
+                cases: cb,
+            },
+        ) if da == db => {
+            let tags = |c: &[contractlens_core::schema::UnionCase]| -> Vec<String> {
+                c.iter().map(|c| c.tag.clone()).collect()
+            };
+            let (ta, tb) = (tags(ca), tags(cb));
+            let removed: Vec<&String> = ta.iter().filter(|x| !tb.contains(x)).collect();
+            let added: Vec<&String> = tb.iter().filter(|x| !ta.contains(x)).collect();
+            if !removed.is_empty() {
+                push!(
+                    "union_cases_removed",
+                    Impact::Narrowing,
+                    j(&removed),
+                    j(&tb)
+                );
+            }
+            if !added.is_empty() {
+                push!("union_cases_added", Impact::Widening, j(&ta), j(&added));
+            }
+            for x in ca {
+                if let Some(y) = cb.iter().find(|y| y.tag == x.tag) {
+                    let mut inner = vec![];
+                    diff_ty(entity, "", &x.ty, &y.ty, &mut inner);
+                    out.extend(inner.into_iter().map(|c| Change {
+                        path: path.to_string(),
+                        before: serde_json::json!({"case": x.tag, "path": c.path, "value": c.before}),
+                        after: serde_json::json!({"case": x.tag, "path": c.path, "value": c.after}),
+                        ..c
+                    }));
+                }
+            }
         }
         (x, y) if x == y => {}
         (x, y) if std::mem::discriminant(x) == std::mem::discriminant(y) => {
