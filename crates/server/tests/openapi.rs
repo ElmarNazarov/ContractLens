@@ -322,3 +322,180 @@ fn problem_codes_cover_the_specified_set() {
         assert!(codes.as_array().unwrap().contains(&json!(c)), "{c}");
     }
 }
+
+/// CL-FR-31 / CL-FR-33: job GET, the version's job list and /obligations carry the read-only
+/// `stale`, `staleReason` and `gate` view, as documented. A drift check that affects the
+/// mapping makes the job stale and not gate-eligible; its verdict is not rewritten.
+#[tokio::test(flavor = "multi_thread")]
+async fn stale_view_matches_the_document() {
+    let dir = std::env::temp_dir().join(format!("cl-openapi-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg: state::Config =
+        serde_json::from_value(json!({"dataDir": dir.to_string_lossy(), "workers": 1})).unwrap();
+    let st = Arc::new(state::AppState::new(cfg).await.unwrap());
+    contractlens_server::worker::spawn(st.clone());
+    let app = App {
+        router: api::router(st),
+        spec: spec(),
+    };
+    let p = app
+        .call(
+            "POST",
+            "/v1/projects",
+            "/v1/projects",
+            Some(json!({"name": "stale"})),
+        )
+        .await;
+    let pid = p["id"].as_str().unwrap();
+    let order = |len: u32| {
+        format!(
+            r#"{{"title":"Order","type":"object","required":["id"],"properties":{{"id":{{"type":"string","maxLength":{len}}}}}}}"#
+        )
+    };
+    let erp = app
+        .call(
+            "POST",
+            &format!("/v1/projects/{pid}/schemas"),
+            "/v1/projects/{id}/schemas",
+            Some(json!({"name": "erp", "format": "jsonschema", "text": order(20)})),
+        )
+        .await;
+    app.call(
+        "POST",
+        &format!("/v1/projects/{pid}/schemas"),
+        "/v1/projects/{id}/schemas",
+        Some(json!({"name": "acc", "format": "jsonschema",
+            "text": r#"{"title":"Invoice","type":"object","required":["ref"],"properties":{"ref":{"type":"string","maxLength":20}}}"#})),
+    )
+    .await;
+    let mapping = "apiVersion: contractlens.io/v1\nname: o2i\nsource: erp#Order\ntarget: acc#Invoice\nmode: preserve_selected\npreserve: [id]\nmapping:\n  ref: {op: field, path: id}\n";
+    let m = app
+        .call(
+            "POST",
+            &format!("/v1/projects/{pid}/mappings"),
+            "/v1/projects/{id}/mappings",
+            Some(json!({"text": mapping})),
+        )
+        .await;
+    let mid = m["mapping"]["id"].as_str().unwrap();
+    let v = app
+        .call(
+            "POST",
+            &format!("/v1/mappings/{mid}/approve"),
+            "/v1/mappings/{id}/approve",
+            Some(json!({"revisionId": m["revision"]["id"]})),
+        )
+        .await;
+    let vid = v["id"].as_str().unwrap();
+    let j = app
+        .call(
+            "POST",
+            &format!("/v1/mapping-versions/{vid}/verification-jobs"),
+            "/v1/mapping-versions/{id}/verification-jobs",
+            Some(json!({"samples": 10})),
+        )
+        .await;
+    let jid = j["id"].as_str().unwrap().to_string();
+    let job_uri = format!("/v1/verification-jobs/{jid}");
+    let mut done = json!(null);
+    for _ in 0..600 {
+        done = app
+            .call("GET", &job_uri, "/v1/verification-jobs/{id}", None)
+            .await;
+        if done["state"] == "succeeded" || done["state"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(done["state"], "succeeded", "{done}");
+    assert_eq!(done["stale"], false, "{done}");
+    assert!(done["staleReason"].is_null(), "{done}");
+    let verified = done["result"]["verdict"] == "verified";
+    assert_eq!(done["gate"]["eligible"], verified, "{done}");
+    let ob = app
+        .call(
+            "GET",
+            &format!("{job_uri}/obligations"),
+            "/v1/verification-jobs/{id}/obligations",
+            None,
+        )
+        .await;
+    assert_eq!(ob["stale"], false, "{ob}");
+    assert_eq!(
+        ob["semantics"],
+        contractlens_core::SEMANTICS_VERSION,
+        "{ob}"
+    );
+    assert_eq!(ob["compiler"], contractlens_core::COMPILER_VERSION, "{ob}");
+    assert_eq!(ob["versionIds"], json!([vid]), "{ob}");
+    assert_eq!(ob["irDigests"], json!([v["irDigest"]]), "{ob}");
+
+    // A wider source id no longer fits the target: the drift check invalidates the proof.
+    let sid = erp["schema"]["id"].as_str().unwrap();
+    let rev = app
+        .call(
+            "POST",
+            &format!("/v1/schemas/{sid}/revisions"),
+            "/v1/schemas/{id}/revisions",
+            Some(json!({"format": "jsonschema", "text": order(40)})),
+        )
+        .await;
+    let d = app
+        .call(
+            "POST",
+            &format!("/v1/projects/{pid}/drift-checks"),
+            "/v1/projects/{id}/drift-checks",
+            Some(json!({"fromRevisionId": erp["revision"]["id"], "toRevisionId": rev["id"]})),
+        )
+        .await;
+    assert!(
+        !d["affectedMappingVersions"].as_array().unwrap().is_empty(),
+        "{d}"
+    );
+    let stale = app
+        .call("GET", &job_uri, "/v1/verification-jobs/{id}", None)
+        .await;
+    assert_eq!(stale["stale"], true, "{stale}");
+    assert!(
+        stale["staleReason"]
+            .as_str()
+            .unwrap()
+            .contains("drift check"),
+        "{stale}"
+    );
+    assert_eq!(stale["gate"]["eligible"], false, "{stale}");
+    assert!(stale["gate"]["reason"].as_str().is_some(), "{stale}");
+    assert_eq!(
+        stale["result"]["verdict"], done["result"]["verdict"],
+        "verdict rewritten"
+    );
+    let ob = app
+        .call(
+            "GET",
+            &format!("{job_uri}/obligations"),
+            "/v1/verification-jobs/{id}/obligations",
+            None,
+        )
+        .await;
+    assert_eq!(
+        (&ob["stale"], &ob["gate"]["eligible"]),
+        (&json!(true), &json!(false)),
+        "{ob}"
+    );
+    let list = app
+        .call(
+            "GET",
+            &format!("/v1/mapping-versions/{vid}/jobs"),
+            "/v1/mapping-versions/{id}/jobs",
+            None,
+        )
+        .await;
+    let item = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == json!(jid))
+        .unwrap();
+    assert_eq!(item["stale"], true, "{item}");
+    assert_eq!(item["gate"]["eligible"], false, "{item}");
+}

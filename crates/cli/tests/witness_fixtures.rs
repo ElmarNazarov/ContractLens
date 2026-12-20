@@ -45,7 +45,7 @@ fn witness_becomes_versioned_regression_fixture() {
         &dir,
         &["--json", "verify", "mappings/order-to-invoice.yaml"],
     );
-    if code == 4 {
+    if code == 4 || code == 5 {
         eprintln!("skipping: no SMT solver (set CONTRACTLENS_SOLVER=z3)");
         return;
     }

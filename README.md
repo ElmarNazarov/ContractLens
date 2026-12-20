@@ -83,7 +83,7 @@ rotation, upgrade, backup): [runbook](docs/operations/runbook.md),
 
 | Surface | Where | Notes |
 |---|---|---|
-| CLI | `crates/cli` (`contractlens`) | `init`, `doctor`, `schema import/inspect`, `mapping suggest/inspect`, `check`, `verify`, `counterexample`, `results`, `test`, `fixtures export` (validated witnesses as versioned regression fixtures), `compile`, `generate`, `compose`, `drift`, `gate`, `bundle export/verify/replay`. Exit codes: 0 ok, 2 invalid or policy, 3 violation, 4 inconclusive, 5 infrastructure. |
+| CLI | `crates/cli` (`contractlens`) | `init`, `doctor`, `schema inspect`, `mapping suggest`, `check`, `plan`, `verify`, `counterexample`, `results`, `test`, `fixtures export` (validated witnesses as versioned regression fixtures), `compile`, `generate`, `compose`, `drift`, `gate`, `bundle export/verify/replay/keygen`. Exit codes: 0 ok, 2 invalid or policy, 3 violation, 4 inconclusive, 5 infrastructure, 128+n cancelled by a signal; see [`docs/cli.md`](docs/cli.md). |
 | REST API v1 | `crates/server` | OpenAPI in [`schemas/openapi.json`](schemas/openapi.json); problem+json errors, idempotency keys, cursor pagination, SSE job events. |
 | MCP | `integrations/mcp` | Official MCP SDK, stdio and authenticated Streamable HTTP. |
 | SDKs | `sdk/python`, `sdk/typescript` | Typed errors, job waiting. |
