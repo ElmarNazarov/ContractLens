@@ -6,6 +6,15 @@ All notable changes are listed here. Versions follow SemVer once the first relea
 
 First feature-complete build against the Master spec.
 
+### Fixed
+
+- `totality` could be PROVED for nested decimals of different scales although the runtime fails with
+  `E_OVERFLOW`; the overflow check is now part of the encoding at every depth.
+- Narrowing a domain by `closed`, `decimalScale`, `minMinor` or `maxMinor` now needs a domain reviewer like
+  every other weakening.
+- Adding or comparing amounts whose currencies are in different fields is refused, and so is a decimal bound
+  that cannot be read exactly.
+
 ### Added
 
 - `just perf` measures the numeric performance targets (parse/check, compile, transform throughput,
@@ -20,7 +29,9 @@ First feature-complete build against the Master spec.
   counterexamples, empirical fallback, multi-hop composition, deterministic repair suggestions.
 - Declared invariants (`invariants`) and preserved relations (`preserve` with `to` and `relation`)
   between a source value and its output, each a separate obligation.
-- WASM runtime and sandboxed host, Python and TypeScript wrappers, Ed25519-signed contract bundles
+- Tagged unions with `match_tag`, nullable list items, `lookup`, bounded `join` with a declared loss,
+  fixed-offset time zones and a certified regular-expression subset.
+- WASM runtime and sandboxed host (Wasmtime), Python and TypeScript wrappers, Ed25519-signed contract bundles
   with offline verification and replay.
 - CLI with stable exit codes and six reference examples.
 - REST API v1 with file or PostgreSQL storage, roles and separation of duties, idempotency, SSE job
@@ -28,10 +39,13 @@ First feature-complete build against the Master spec.
 - MCP server on the official SDK (stdio and authenticated Streamable HTTP).
 - Optional AI suggestion worker, off by default, with redaction.
 - Python and TypeScript SDKs; Next.js web UI in English and Russian.
-- Docker images, Compose team stack, Helm chart, GitHub workflow and GitLab template, backup script.
+- Docker images, Compose team stack, Helm chart, GitHub workflow and GitLab template.
+- S3 or file artifact store, versioned migrations, retention with legal hold, verified backups and a
+  timed restore drill.
 - Published JSON Schemas for mapping documents, loss policies, fixtures, both IRs, obligations and
   reports, and a reviewed snapshot of the MCP tools, all generated from the code.
-- ContractLensBench: 100 labelled cases with holdout and runner.
+- ContractLensBench: 220 labelled cases over every supported schema format, with holdout, runner and
+  rename, property-test and suggestion baselines.
 - Sandboxed, digest-pinned schema-import plugins with an Avro reference plugin.
 - Runtime-adapter plugins: typed operations a mapping calls with `op: plugin`, never proved, with a
   GTIN reference plugin; `contractlens plugin inspect` and a contract suite, `contractlens plugin test`.
