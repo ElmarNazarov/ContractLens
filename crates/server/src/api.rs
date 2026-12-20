@@ -819,7 +819,9 @@ fn valid_label(v: &str, max: usize) -> bool {
     !v.is_empty() && v.len() <= max && !v.chars().any(char::is_control)
 }
 
-fn import_text(
+/// Import a schema document on the blocking pool: imports are bounded but CPU-bound, so they
+/// never stall the async workers that serve other requests.
+async fn import_text(
     name: &str,
     format: Option<&str>,
     file_name: Option<&str>,
@@ -842,7 +844,11 @@ fn import_text(
         None => detect(file_name.unwrap_or(""), text)
             .ok_or_else(|| Problem::invalid("cannot detect the schema format; pass `format`"))?,
     };
-    import(name, text, fmt, opts).map_err(|d| {
+    let (name, text, opts) = (name.to_string(), text.to_string(), opts.clone());
+    let r = tokio::task::spawn_blocking(move || import(&name, &text, fmt, &opts))
+        .await
+        .map_err(Problem::internal)?;
+    r.map_err(|d| {
         Problem::invalid("schema could not be imported").with_fields(
             d.iter()
                 .map(|x| serde_json::to_value(x).expect("diag"))
@@ -879,7 +885,8 @@ async fn new_schema_revision(
         b.file_name.as_deref(),
         &b.text,
         &opts,
-    )?;
+    )
+    .await?;
     let rev = schema["latestRevision"].as_u64().unwrap_or(0) + 1;
     let id = new_id("srev");
     let ir_bytes = serde_json::to_vec(&ir).map_or(0, |v| v.len());
@@ -1048,7 +1055,9 @@ async fn validate_schema(
         b.file_name.as_deref(),
         &b.text,
         &opts,
-    ) {
+    )
+    .await
+    {
         Ok(ir) => Ok(Json(
             json!({"valid": true, "digest": ir.digest(), "diagnostics": ir.diagnostics, "unsupported": ir.unsupported, "entities": ir.entities.keys().collect::<Vec<_>>()}),
         )),
@@ -2490,7 +2499,13 @@ pub(crate) async fn run_drift_check(
     let (a, c) = drift_revisions(st, pid, from, to).await?;
     let old: SchemaIr = serde_json::from_value(a["ir"].clone()).map_err(Problem::internal)?;
     let new: SchemaIr = serde_json::from_value(c["ir"].clone()).map_err(Problem::internal)?;
-    let overall = contractlens_engine::drift_check(&old, &new, None);
+    // The diff is computed once, on the blocking pool, and reused for every mapping version.
+    let overall = {
+        let o = old.clone();
+        tokio::task::spawn_blocking(move || contractlens_engine::drift_check(&o, &new, None))
+            .await
+            .map_err(Problem::internal)?
+    };
     let id = new_id("drf");
     // Every job and version of the project, read page by page: a capped list would skip
     // the newest ones and leave their proofs open to the gates (fail-open).
@@ -2512,7 +2527,7 @@ pub(crate) async fn run_drift_check(
             continue;
         }
         let ir = version_ir(&v)?;
-        let r = contractlens_engine::drift_check(&old, &new, Some(&ir));
+        let r = contractlens_engine::drift_impact(&old, &overall.diff, Some(&ir));
         if !r.affected.is_empty() {
             let status = if r.exit == contractlens_engine::exit::VIOLATION {
                 "breaking"
@@ -2535,6 +2550,7 @@ pub(crate) async fn run_drift_check(
             )
             .await?;
             affected.push(json!({"mappingVersionId": v["id"], "mapping": v["mappingName"], "changes": r.affected,
+                                 "impactedObligations": r.impacted,
                                  "status": status, "staleProof": true, "staleJobs": stale, "staleBundles": stale_bundles}));
         }
     }

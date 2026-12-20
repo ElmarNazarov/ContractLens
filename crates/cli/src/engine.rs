@@ -588,6 +588,44 @@ pub struct DriftResult {
     pub diff: SchemaDiff,
     /// Changed paths the given mapping reads or writes.
     pub affected: Vec<String>,
+    /// Per affected change: the verification obligations it can invalidate and the mapping
+    /// nodes that read or write the changed path (empty without a mapping). Nothing is
+    /// re-verified or accepted automatically.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub impacted: Vec<ImpactedObligations>,
+    pub exit: u8,
+}
+
+/// The obligations of a mapping's verification that one schema change can invalidate.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImpactedObligations {
+    pub entity: String,
+    pub path: String,
+    pub kind: String,
+    pub impact: Impact,
+    /// `source`, `target` or `source/target`.
+    pub role: String,
+    pub breaking: bool,
+    /// Obligation ids as the verification report names them (`totality`, `target_validity`,
+    /// `collision:<path>`, `roundtrip_left`, ...).
+    pub obligations: Vec<String>,
+    /// Mapping outputs and the IR nodes (`at` pointers into the mapping spec) that read or
+    /// write the changed path.
+    pub nodes: Vec<ImpactedNode>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ImpactedNode {
+    pub output: String,
+    pub at: String,
+}
+
+/// The effect of a computed schema diff on one mapping (or on every consumer without one).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DriftImpact {
+    pub affected: Vec<String>,
+    pub impacted: Vec<ImpactedObligations>,
     pub exit: u8,
 }
 
@@ -605,12 +643,24 @@ fn worse(a: u8, b: u8) -> u8 {
 /// *source* can make proved obligations false, so both are breaking for that mapping.
 pub fn drift_check(old: &SchemaIr, new: &SchemaIr, ir: Option<&TransformIr>) -> DriftResult {
     let diff = drift::diff(old, new);
+    let i = drift_impact(old, &diff, ir);
+    DriftResult {
+        diff,
+        affected: i.affected,
+        impacted: i.impacted,
+        exit: i.exit,
+    }
+}
+
+/// [`drift_check`] for a diff computed once (e.g. for every mapping version of a project).
+pub fn drift_impact(old: &SchemaIr, diff: &SchemaDiff, ir: Option<&TransformIr>) -> DriftImpact {
     let relevant: Vec<&drift::Change> = diff
         .changes
         .iter()
         .filter(|c| c.impact != Impact::Neutral)
         .collect();
     let mut affected = vec![];
+    let mut impacted = vec![];
     let mut worst = exit::OK;
     let touches = |used: &[String], path: &str| {
         let cp = path.replace("[]", "");
@@ -643,27 +693,42 @@ pub fn drift_check(old: &SchemaIr, new: &SchemaIr, ir: Option<&TransformIr>) -> 
             }
             reads.extend(ir.preserve.iter().map(|p| p.path.join(".")));
             let writes: Vec<String> = ir.outputs.iter().map(|o| o.name.clone()).collect();
+            let plan = contractlens_verify::obligations::plan(std::slice::from_ref(ir));
             // Entities of the diffed schema that are the mapping's target type; when none matches
-            // exactly (e.g. narrowed by target domain rules) every entity is considered.
+            // exactly (e.g. narrowed by target domain rules), or the expansion budget does not
+            // allow checking them all, every entity is considered.
+            let mut budget = contractlens_import::MAX_TOTAL_EXPANSION;
+            let mut all_checked = true;
             let target_entities: Vec<&String> = old
                 .entities
                 .keys()
-                .filter(|n| old.resolve_entity(Some(n)).ok().as_ref() == Some(&ir.target))
+                .filter(|n| {
+                    if budget == 0 {
+                        all_checked = false;
+                        return false;
+                    }
+                    old.resolve_entity_budgeted(Some(n), &mut budget)
+                        .ok()
+                        .as_ref()
+                        == Some(&ir.target)
+                })
                 .collect();
             let is_target_entity = |e: &str| {
-                target_entities.is_empty()
+                !all_checked
+                    || target_entities.is_empty()
                     || e == drift::SCHEMA_WIDE
                     || target_entities.iter().any(|n| *n == e)
             };
+            // The diffed schema's role in this mapping, by digest; unknown provenance means both roles.
+            let old_digest = old.digest();
+            let (is_src, is_tgt) = match (
+                old_digest == ir.source_schema_digest,
+                old_digest == ir.target_schema_digest,
+            ) {
+                (false, false) => (true, true),
+                roles => roles,
+            };
             for c in &relevant {
-                // The diffed schema's role in this mapping, by digest; unknown provenance means both roles.
-                let (is_src, is_tgt) = match (
-                    old.digest() == ir.source_schema_digest,
-                    old.digest() == ir.target_schema_digest,
-                ) {
-                    (false, false) => (true, true),
-                    roles => roles,
-                };
                 // Record-level target validity: a field every output must now carry (added as
                 // required, or made required) or a record that now rejects extra fields
                 // invalidates outputs whether or not the mapping writes that path, as long as
@@ -682,7 +747,10 @@ pub fn drift_check(old: &SchemaIr, new: &SchemaIr, ir: Option<&TransformIr>) -> 
                         enclosing.replace("[]", "").is_empty() || touches(&writes, enclosing)
                     };
                 let as_target = is_tgt && (record_level || touches(&writes, &c.path));
-                let as_source = is_src && touches(&reads, &c.path);
+                // A PII change matters to every mapping that stores source values in a
+                // complement, whether or not it reads the path.
+                let pii_complement = drift::is_pii_change(c) && ir.complement.is_some();
+                let as_source = is_src && (touches(&reads, &c.path) || pii_complement);
                 if !as_target && !as_source {
                     continue;
                 }
@@ -702,6 +770,55 @@ pub fn drift_check(old: &SchemaIr, new: &SchemaIr, ir: Option<&TransformIr>) -> 
                     c.impact,
                     if breaking { ", breaking" } else { "" }
                 ));
+                let obligations: Vec<String> = plan
+                    .iter()
+                    .filter(|id| match id.as_str() {
+                        "domain_sat" | "totality" => as_source,
+                        "target_validity" => as_target,
+                        other => match other.strip_prefix("collision:") {
+                            Some(p) => as_source && touches(&[p.to_string()], &c.path),
+                            // Inverse and lens laws range over both domains.
+                            None => true,
+                        },
+                    })
+                    .cloned()
+                    .collect();
+                let mut nodes = vec![];
+                for o in &ir.outputs {
+                    if as_target
+                        && (record_level || touches(std::slice::from_ref(&o.name), &c.path))
+                    {
+                        nodes.push(ImpactedNode {
+                            output: o.name.clone(),
+                            at: o.node.at.clone(),
+                        });
+                    }
+                    if as_source {
+                        o.node.walk(&mut |n| {
+                            if let contractlens_core::ir::Op::Field { path } = &n.op
+                                && touches(&[path.join(".")], &c.path)
+                            {
+                                let node = ImpactedNode {
+                                    output: o.name.clone(),
+                                    at: n.at.clone(),
+                                };
+                                if !nodes.contains(&node) {
+                                    nodes.push(node);
+                                }
+                            }
+                        });
+                    }
+                }
+                impacted.push(ImpactedObligations {
+                    entity: c.entity.clone(),
+                    path: c.path.clone(),
+                    kind: c.kind.clone(),
+                    impact: c.impact,
+                    role: role.into(),
+                    breaking,
+                    obligations,
+                    nodes,
+                });
                 worst = worse(
                     worst,
                     if breaking {
@@ -713,9 +830,9 @@ pub fn drift_check(old: &SchemaIr, new: &SchemaIr, ir: Option<&TransformIr>) -> 
             }
         }
     }
-    DriftResult {
-        diff,
+    DriftImpact {
         affected,
+        impacted,
         exit: worst,
     }
 }

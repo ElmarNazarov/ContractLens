@@ -12,7 +12,7 @@ pub mod sqlddl;
 
 use contractlens_core::diag::Diagnostic;
 use contractlens_core::limits::Limits;
-use contractlens_core::schema::SchemaIr;
+use contractlens_core::schema::{SchemaIr, Ty};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -82,7 +82,34 @@ pub fn detect(file_name: &str, text: &str) -> Option<Format> {
     None
 }
 
-/// Externally referenced documents explicitly approved by the owner, pinned by digest.
+/// Default budget of typed schema nodes per document (CL-NFR-02 "1000 nodes default"): every
+/// type node of the imported IR (records, field types, list items, references, scalars) plus
+/// every enum value. The raw document parse budget ([`Limits::max_nodes`] of
+/// [`Limits::for_schema_documents`]) is separate and larger because raw documents also carry
+/// descriptions and examples. Only an approved [`SchemaLimitsProfile`] changes this budget.
+pub const DEFAULT_MAX_SCHEMA_NODES: usize = 1000;
+
+/// Total number of type nodes that the reference checks of one document may expand, shared by
+/// all its entities (each entity is also capped at
+/// [`contractlens_core::schema::MAX_EXPANDED_NODES`]).
+pub const MAX_TOTAL_EXPANSION: usize = 10 * contractlens_core::schema::MAX_EXPANDED_NODES;
+
+/// An owner-approved typed-node budget for schema documents (CL-NFR-02 "larger caps approved").
+/// It is recorded in the imported IR as a `SCHEMA_LIMITS_PROFILE` diagnostic, so the revision
+/// (and its digest) shows which budget it was imported under.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SchemaLimitsProfile {
+    /// Typed schema node budget (see [`DEFAULT_MAX_SCHEMA_NODES`]).
+    pub max_schema_nodes: usize,
+    /// Who approved the profile; required.
+    pub approved_by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Import options. Externally referenced documents must be explicitly approved by the owner and
+/// pinned by digest.
 #[derive(Clone, Debug, Default)]
 pub struct ImportOptions {
     pub limits: Limits,
@@ -90,6 +117,8 @@ pub struct ImportOptions {
     pub approved_refs: BTreeMap<String, (String, String)>,
     /// CSV only: infer column types from sample rows when the header is untyped.
     pub csv_infer: bool,
+    /// Approved typed-node budget; `None` means [`DEFAULT_MAX_SCHEMA_NODES`].
+    pub schema_limits: Option<SchemaLimitsProfile>,
 }
 
 impl ImportOptions {
@@ -98,6 +127,13 @@ impl ImportOptions {
             limits: Limits::for_schema_documents(),
             ..Default::default()
         }
+    }
+
+    /// The typed schema node budget in effect.
+    pub fn max_schema_nodes(&self) -> usize {
+        self.schema_limits
+            .as_ref()
+            .map_or(DEFAULT_MAX_SCHEMA_NODES, |p| p.max_schema_nodes)
     }
 }
 
@@ -120,8 +156,9 @@ pub fn import(
             ),
         )]);
     }
+    check_profile(opts)?;
     let digest = contractlens_core::digest::sha256(text.as_bytes());
-    match format {
+    let s = match format {
         Format::JsonSchema => jsonschema::import(name, text, &digest, false, opts),
         Format::OpenApi => jsonschema::import(name, text, &digest, true, opts),
         Format::Graphql => graphql::import(name, text, &digest, opts),
@@ -141,7 +178,82 @@ pub fn import(
             }
             Ok(s)
         }
+    }?;
+    finalize(s, opts)
+}
+
+fn check_profile(opts: &ImportOptions) -> Result<(), Vec<Diagnostic>> {
+    if let Some(p) = &opts.schema_limits {
+        if p.approved_by.trim().is_empty() {
+            return Err(vec![Diagnostic::error(
+                "LIMITS_PROFILE_UNAPPROVED",
+                "",
+                "a schema limits profile must name who approved it (approvedBy)",
+            )]);
+        }
+        let cap = Limits::for_schema_documents().max_nodes;
+        if p.max_schema_nodes == 0 || p.max_schema_nodes > cap {
+            return Err(vec![Diagnostic::error(
+                "LIMITS_PROFILE_INVALID",
+                "",
+                format!("maxSchemaNodes must be between 1 and the document parse budget {cap}"),
+            )]);
+        }
     }
+    Ok(())
+}
+
+/// Typed schema nodes of a type (see [`DEFAULT_MAX_SCHEMA_NODES`]).
+fn typed_nodes(t: &Ty) -> usize {
+    let mut n = 0usize;
+    let mut stack = vec![t];
+    while let Some(t) = stack.pop() {
+        n += 1;
+        match t {
+            Ty::Record { fields, .. } => stack.extend(fields.iter().map(|f| &f.ty)),
+            Ty::Vector { item, .. } => stack.push(item),
+            Ty::Enum { values } => n += values.len(),
+            _ => {}
+        }
+    }
+    n
+}
+
+/// Shared last step of every import (also for plugin-produced IR): enforce the typed schema
+/// node budget, record an approved limits profile, then check the reference graph (recursive,
+/// unresolved and too-deep references, opaque entities) under a total expansion budget.
+pub fn finalize(mut s: SchemaIr, opts: &ImportOptions) -> Result<SchemaIr, Vec<Diagnostic>> {
+    check_profile(opts)?;
+    let max = opts.max_schema_nodes();
+    let mut n = 0usize;
+    for t in s.entities.values() {
+        n = n.saturating_add(typed_nodes(t));
+    }
+    if n > max {
+        return Err(vec![Diagnostic::error(
+            "LIMIT_NODES",
+            "",
+            format!(
+                "schema has {n} typed nodes; the limit is {max} (raise it only through an approved schema limits profile)"
+            ),
+        )]);
+    }
+    if let Some(p) = &opts.schema_limits {
+        s.diagnostics.push(Diagnostic::info(
+            "SCHEMA_LIMITS_PROFILE",
+            "",
+            format!(
+                "typed schema node budget {} (default {DEFAULT_MAX_SCHEMA_NODES}) approved by {}{}",
+                p.max_schema_nodes,
+                p.approved_by,
+                p.reason
+                    .as_deref()
+                    .map(|r| format!(": {r}"))
+                    .unwrap_or_default()
+            ),
+        ));
+    }
+    Ok(finish(s))
 }
 
 /// Compare two exact decimal literals; `None` if either does not parse or cannot be rescaled.
@@ -154,17 +266,31 @@ pub(crate) fn dec_cmp(a: &str, b: &str) -> Option<std::cmp::Ordering> {
 }
 
 /// Check that the resolved entity graph has no reference cycles deeper than the limit and
-/// that every reference resolves; adds diagnostics to the schema.
-pub(crate) fn finish(mut s: SchemaIr) -> SchemaIr {
-    use contractlens_core::schema::Ty;
+/// that every reference resolves; adds diagnostics to the schema. The expansion work is bounded
+/// by [`MAX_TOTAL_EXPANSION`] for the whole document; entities left unchecked are reported.
+fn finish(mut s: SchemaIr) -> SchemaIr {
     let names: Vec<String> = s.entities.keys().cloned().collect();
     let mut diags = vec![];
-    for n in &names {
-        if let Ok(t) = s.resolve_entity(Some(n)) {
+    let mut total = MAX_TOTAL_EXPANSION;
+    for (i, n) in names.iter().enumerate() {
+        if total == 0 {
+            diags.push(Diagnostic::warning(
+                "SCHEMA_EXPANSION_BUDGET",
+                "",
+                format!(
+                    "reference checks stopped: the expansion budget ({MAX_TOTAL_EXPANSION} type nodes) is exhausted; {} of {} entities were not checked for recursive or unresolved references",
+                    names.len() - i,
+                    names.len()
+                ),
+            ));
+            break;
+        }
+        if let Ok(t) = s.resolve_entity_budgeted(Some(n), &mut total) {
             for (p, reason) in t.opaque_parts() {
                 if reason.starts_with("recursive")
                     || reason.starts_with("unresolved")
                     || reason.starts_with("reference depth")
+                    || reason.starts_with("type expansion node budget")
                 {
                     diags.push(Diagnostic::warning(
                         "SCHEMA_REF",
@@ -184,4 +310,35 @@ pub(crate) fn finish(mut s: SchemaIr) -> SchemaIr {
     }
     s.diagnostics.extend(diags);
     s
+}
+
+/// A deterministic entity name derived from `base` that is not in `taken`: `base` itself when
+/// free, else `base_2`, `base_3`, ...
+pub(crate) fn fresh_name(base: &str, taken: &dyn Fn(&str) -> bool) -> String {
+    if !taken(base) {
+        return base.to_string();
+    }
+    let mut i = 2usize;
+    loop {
+        let n = format!("{base}_{i}");
+        if !taken(&n) {
+            return n;
+        }
+        i += 1;
+    }
+}
+
+/// Line starts of a text, for turning byte offsets into 1-based line numbers.
+pub(crate) fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect()
+}
+
+/// 1-based line of byte offset `pos`.
+pub(crate) fn line_of(starts: &[usize], pos: usize) -> usize {
+    match starts.binary_search(&pos) {
+        Ok(i) => i + 1,
+        Err(i) => i,
+    }
 }
