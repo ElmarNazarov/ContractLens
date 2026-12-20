@@ -857,9 +857,8 @@ fn strip_missing(v: &serde_json::Value) -> Option<serde_json::Value> {
 /// which a forward fixture cannot run).
 fn source_inputs(kind: &str, n: usize) -> Option<Vec<usize>> {
     match kind {
-        "totality" | "target_validity" | "collision" | "roundtrip_left" | "lens_get_put" => {
-            Some((0..n).collect())
-        }
+        "totality" | "target_validity" | "collision" | "invariant" | "relation"
+        | "roundtrip_left" | "lens_get_put" => Some((0..n).collect()),
         "lens_put_get" => Some(vec![0]),
         // roundtrip_right witnesses are target values; unknown kinds are not guessed.
         _ => None,

@@ -3,6 +3,7 @@
 //!
 //! A mapping's contract is what its proofs promise: the legal source domain, the target
 //! validity domain, the preserved projection (with its approved equivalences and tolerances),
+//! the declared invariants and preserved relations R(x, f(x)),
 //! the declared loss and the retained complement. [`diff`] lists every change of a revision
 //! that makes that promise weaker than the previously approved one, so an approval can require
 //! a domain reviewer for it. Changes to the transformation itself are not listed: they are
@@ -13,7 +14,7 @@
 //! counts as a weakening. Over-reporting asks for one more review; under-reporting would let a
 //! relaxation pass silently.
 use crate::decimal::parse_decimal;
-use crate::dsl::{ComplementMode, DomainRule, MappingSpec, Mode};
+use crate::dsl::{ComplementMode, DomainRule, Expr, MappingSpec, Mode, Relation};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,6 +30,14 @@ pub enum WeakeningKind {
     EquivalenceWidened,
     /// A numeric tolerance was added or raised.
     ToleranceWidened,
+    /// A preserved path is no longer related to a target path (`to`).
+    RelationRemoved,
+    /// A preserved path is related to another target path, or in another way.
+    RelationChanged,
+    /// A declared semantic invariant was removed.
+    InvariantRemoved,
+    /// The expression of a declared invariant changed (whether it got weaker is not decided).
+    InvariantChanged,
     /// A source domain rule was added or narrowed (less input is covered by the proof).
     DomainNarrowed,
     /// A target domain rule was added or narrowed.
@@ -54,6 +63,10 @@ impl WeakeningKind {
             WeakeningKind::PreserveRemoved => "preserve_removed",
             WeakeningKind::EquivalenceWidened => "equivalence_widened",
             WeakeningKind::ToleranceWidened => "tolerance_widened",
+            WeakeningKind::RelationRemoved => "relation_removed",
+            WeakeningKind::RelationChanged => "relation_changed",
+            WeakeningKind::InvariantRemoved => "invariant_removed",
+            WeakeningKind::InvariantChanged => "invariant_changed",
             WeakeningKind::DomainNarrowed => "domain_narrowed",
             WeakeningKind::TargetDomainNarrowed => "target_domain_narrowed",
             WeakeningKind::LossAllowed => "loss_allowed",
@@ -169,6 +182,18 @@ fn preserve_map(s: &MappingSpec) -> BTreeMap<String, (Option<Vec<Vec<String>>>, 
         .collect()
 }
 
+/// Declared relations: source path -> (target path, relation), with the default spelled out.
+fn relation_map(s: &MappingSpec) -> BTreeMap<String, (String, Relation)> {
+    s.preserve
+        .iter()
+        .filter_map(|i| {
+            let p = i.spec();
+            let to = p.to?;
+            Some((p.path, (to, p.relation.unwrap_or(Relation::Exact))))
+        })
+        .collect()
+}
+
 /// Value pairs (a < b) that the classes treat as equal.
 fn merged_pairs(classes: &Option<Vec<Vec<String>>>) -> BTreeSet<(String, String)> {
     let mut out = BTreeSet::new();
@@ -251,6 +276,53 @@ pub fn diff(prev: Option<&MappingSpec>, next: &MappingSpec) -> Vec<Weakening> {
                         None => format!("'{path}' accepts a tolerance of {t}"),
                         Some(o) => format!("'{path}' tolerance raised from {o} to {t}"),
                     },
+                );
+            }
+        }
+    }
+
+    // Declared relations and invariants. Adding one strengthens the contract. Whether a changed
+    // one is weaker is not decidable in general, so every change is listed.
+    if let Some(p) = prev {
+        let new = relation_map(next);
+        for (path, old) in relation_map(p) {
+            let at = format!("/preserve/{}", esc(&path));
+            match new.get(&path) {
+                None => push(
+                    WeakeningKind::RelationRemoved,
+                    at,
+                    format!("'{path}' is no longer related to '{}'", old.0),
+                ),
+                Some(n) if *n != old => push(
+                    WeakeningKind::RelationChanged,
+                    at,
+                    format!("the relation of '{path}' to '{}' changed", old.0),
+                ),
+                Some(_) => {}
+            }
+        }
+        let find = |name: &str| -> Option<&Expr> {
+            let inv = next.invariants.iter().find(|i| i.name.trim() == name)?;
+            Some(&inv.expr)
+        };
+        for inv in &p.invariants {
+            let name = inv.name.trim();
+            // The same statement under another name promises the same.
+            if next.invariants.iter().any(|i| i.expr == inv.expr) {
+                continue;
+            }
+            let at = format!("/invariants/{}", esc(name));
+            if find(name).is_some() {
+                push(
+                    WeakeningKind::InvariantChanged,
+                    at,
+                    format!("invariant '{name}' changed"),
+                );
+            } else {
+                push(
+                    WeakeningKind::InvariantRemoved,
+                    at,
+                    format!("invariant '{name}' is no longer declared"),
                 );
             }
         }
@@ -424,6 +496,62 @@ mod tests {
         // Splitting a class is a strengthening.
         assert!(diff(Some(&c), &b).is_empty());
         assert!(diff(Some(&b), &a).is_empty());
+    }
+
+    #[test]
+    fn removing_or_changing_invariants_and_relations_is_a_weakening() {
+        let inv = |list: &str, preserve: &str| {
+            spec(&format!(
+                "mode: preserve_selected\npreserve: [{preserve}]\ninvariants: [{list}]"
+            ))
+        };
+        const STRICT: &str = "{name: same, expr: {op: eq, a: {op: field, path: out.x}, b: {op: field, path: src.x}}}";
+        const LOOSE: &str = "{name: same, expr: {op: or, args: [{op: lit, value: true}, {op: eq, a: {op: field, path: out.x}, b: {op: field, path: src.x}}]}}";
+        let plain = inv("", "x");
+        let strict = inv(STRICT, "x");
+        // Adding a declaration strengthens; a first version with one weakens nothing.
+        assert!(diff(Some(&plain), &strict).is_empty());
+        assert!(diff(None, &strict).is_empty());
+        assert!(diff(Some(&strict), &strict).is_empty());
+        let w = diff(Some(&strict), &plain);
+        assert_eq!(kinds(&w), vec![WeakeningKind::InvariantRemoved], "{w:?}");
+        assert_eq!(w[0].at, "/invariants/same");
+        let w = diff(Some(&strict), &inv(LOOSE, "x"));
+        assert_eq!(kinds(&w), vec![WeakeningKind::InvariantChanged], "{w:?}");
+        // A renamed invariant still promises the same.
+        assert!(diff(Some(&strict), &inv(&STRICT.replace("same", "id"), "x")).is_empty());
+
+        let exact = inv("", "{path: x, to: x}");
+        assert!(diff(Some(&plain), &exact).is_empty());
+        assert!(diff(Some(&exact), &inv("", "{path: x, to: x, relation: exact}")).is_empty());
+        assert_eq!(
+            kinds(&diff(Some(&exact), &plain)),
+            vec![WeakeningKind::RelationRemoved]
+        );
+        for changed in [
+            "{path: x, to: y}",
+            "{path: x, to: x, relation: {minorUnits: 2}}",
+        ] {
+            assert_eq!(
+                kinds(&diff(Some(&exact), &inv("", changed))),
+                vec![WeakeningKind::RelationChanged],
+                "{changed}"
+            );
+        }
+        // In bijective mode too: dropping a preserved path is no loss there, but the relation is.
+        let b = spec("mode: bijective\npreserve: [{path: x, to: x}]");
+        assert_eq!(
+            kinds(&diff(Some(&b), &spec("mode: bijective"))),
+            vec![WeakeningKind::RelationRemoved]
+        );
+        for k in [
+            WeakeningKind::RelationRemoved,
+            WeakeningKind::RelationChanged,
+            WeakeningKind::InvariantRemoved,
+            WeakeningKind::InvariantChanged,
+        ] {
+            assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
+        }
     }
 
     #[test]

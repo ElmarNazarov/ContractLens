@@ -6,7 +6,7 @@ use contractlens_compile::{bundle, host, runtime};
 use contractlens_core::diag::{Diagnostic, Severity};
 use contractlens_core::dsl::{MappingSpec, parse_mapping};
 use contractlens_core::interp::{backward_json, forward_json};
-use contractlens_core::ir::TransformIr;
+use contractlens_core::ir::{InvariantIr, TransformIr};
 use contractlens_core::limits::Limits;
 use contractlens_core::schema::SchemaIr;
 use contractlens_core::typecheck::{CompileInput, compile};
@@ -489,7 +489,15 @@ pub fn drift_check(old: &SchemaIr, new: &SchemaIr, ir: Option<&TransformIr>) -> 
                 reads.extend(o.node.source_paths().into_iter().map(|p| p.join(".")));
             }
             reads.extend(ir.preserve.iter().map(|p| p.path.join(".")));
-            let writes: Vec<String> = ir.outputs.iter().map(|o| o.name.clone()).collect();
+            let mut writes: Vec<String> = ir.outputs.iter().map(|o| o.name.clone()).collect();
+            // Declared invariants read both sides: `src.<path>` and `out.<path>`.
+            for p in ir.invariants.iter().flat_map(|i| i.node.source_paths()) {
+                match p.split_first() {
+                    Some((side, rest)) if side == InvariantIr::SRC => reads.push(rest.join(".")),
+                    Some((_, rest)) => writes.push(rest.join(".")),
+                    None => {}
+                }
+            }
             // Entities of the diffed schema that are the mapping's target type; when none matches
             // exactly (e.g. narrowed by target domain rules) every entity is considered.
             let target_entities: Vec<&String> = old

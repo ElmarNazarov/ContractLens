@@ -11,62 +11,12 @@
 //! Concrete field names, values and bounds are filled in only from validated witnesses and the
 //! transform IR the report was computed from; otherwise the patch keeps a `<placeholder>`.
 use crate::obligations::{ObligationResult, Report, Status, Witness};
+/// The encoder's own lists, also the `proofFragment` of `GET /v1/capabilities`.
+pub use crate::smt::{CERTIFIED_OPS, RUNTIME_ONLY_OPS};
 use contractlens_core::ir::{Node, Op, TransformIr};
 use contractlens_core::schema::Ty;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-/// Operations the SMT encoder certifies (spec §8.2). Mirrors `smt.rs` and the
-/// `proofFragment.certified` list of `GET /v1/capabilities`; every other operation is
-/// runtime-only, so obligations that depend on it are UNKNOWN with empirical results.
-pub const CERTIFIED_OPS: &[&str] = &[
-    "field",
-    "lit",
-    "record",
-    "vector",
-    "map_enum",
-    "if",
-    "eq",
-    "ne",
-    "lt",
-    "le",
-    "gt",
-    "ge",
-    "and",
-    "or",
-    "not",
-    "is_missing",
-    "is_null",
-    "is_present",
-    "coalesce",
-    "add",
-    "sub",
-    "mul (by a literal)",
-    "neg",
-    "exact_minor_units",
-    "from_minor_units",
-    "rescale",
-    "scale_ratio",
-    "cast_exact",
-    "len",
-    "index",
-    "vmap",
-    "get",
-    "item",
-    "complement",
-];
-
-/// Operations the interpreter runs but the encoder does not certify.
-pub const RUNTIME_ONLY_OPS: &[&str] = &[
-    "concat",
-    "parse_int",
-    "to_string",
-    "ts_date",
-    "split",
-    "filter",
-    "fold",
-    "mul (two variables)",
-];
 
 /// Who must review a suggestion in addition to the approver of the mapping revision.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,6 +352,33 @@ pub fn suggest_with(report: &Report, stages: &[TransformIr]) -> Vec<Repair> {
     out
 }
 
+/// A violated invariant or relation: the mapping is corrected, or the declaration is reviewed
+/// (which relaxes the contract and so needs the domain reviewer).
+fn invariant(o: &ObligationResult, out: &mut Vec<Repair>) {
+    let id = o.id.as_str();
+    out.push(r(
+        id,
+        "fix_mapping",
+        format!("The mapping output breaks the declared `{id}` for the witness input. Correct the mapping entries of the target fields the declaration reads (for example a field swapped with another of the same type, or a wrong factor)."),
+        "mapping:\n  <target_field>: <expression that satisfies the declared relation>".into(),
+        false,
+        ReviewerRole::None,
+    ));
+    let patch = if o.kind == "relation" {
+        "preserve:\n  - {path: <source_field>, to: <target_field>, relation: <exact | {minorUnits: n} | {enumMap: {..}} | equiv>, rationale: <why>}"
+    } else {
+        "invariants:\n  - {name: <name>, expr: <corrected expression over src.* and out.*>, rationale: <why>}"
+    };
+    out.push(r(
+        id,
+        "review_invariant",
+        format!("If the mapping is right and `{id}` states the wrong intent, correct the declaration; a domain reviewer must approve the change."),
+        patch.into(),
+        true,
+        ReviewerRole::DomainReviewer,
+    ));
+}
+
 fn counterexample(ir: &Ir, o: &ObligationResult, w: &Witness, out: &mut Vec<Repair>) {
     let id = o.id.as_str();
     if let Some(rest) = id.strip_prefix("collision") {
@@ -418,6 +395,10 @@ fn counterexample(ir: &Ir, o: &ObligationResult, w: &Witness, out: &mut Vec<Repa
             },
         };
         collision(ir, id, stage, path, w, out);
+        return;
+    }
+    if matches!(o.kind.as_str(), "invariant" | "relation") {
+        invariant(o, out);
         return;
     }
     match id {
