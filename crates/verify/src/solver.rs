@@ -23,7 +23,9 @@ pub fn os_limits(backend: &Backend, timeout_ms: u64, memory_mb: u64) -> (u64, u6
         Backend::Binary(_) => MEMORY_HEADROOM_MB,
         Backend::Python { .. } => PYTHON_MEMORY_HEADROOM_MB,
     };
-    let bytes = memory_mb.saturating_add(headroom).saturating_mul(1024 * 1024);
+    let bytes = memory_mb
+        .saturating_add(headroom)
+        .saturating_mul(1024 * 1024);
     let cpu = timeout_ms.div_ceil(1000).saturating_add(5);
     (bytes, cpu)
 }
@@ -272,14 +274,14 @@ impl Solver {
         #[cfg(unix)]
         {
             use std::os::unix::process::ExitStatusExt;
-            if let Some(sig) = status.signal()
-                && out.trim().is_empty()
-            {
+            // Whatever a killed or crashed solver printed before dying is not an answer.
+            if let Some(sig) = status.signal() {
                 return Err(format!(
                     "solver process terminated by signal {sig} (memory or CPU limit, or a crash)"
                 ));
             }
         }
+        #[cfg(not(unix))]
         let _ = status;
         Ok(out)
     }
@@ -356,7 +358,13 @@ fn parse_answer(out: &str, terms: &[String]) -> Answer {
     let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
     let first = lines.next().unwrap_or("");
     match first {
-        "unsat" => Answer::Unsat,
+        // Only the failed `get-value` (no model after `unsat`) may follow.
+        "unsat" => match lines.next() {
+            Some(l) if !l.starts_with("(error") => {
+                Answer::Unknown("malformed answer: output after `unsat`".into())
+            }
+            _ => Answer::Unsat,
+        },
         "sat" => {
             if terms.is_empty() {
                 return Answer::Sat(vec![]);
@@ -365,9 +373,13 @@ fn parse_answer(out: &str, terms: &[String]) -> Answer {
             let Some(items) = parse_sexps(&rest) else {
                 return Answer::Unknown("malformed model".into());
             };
-            let Some(Sexp::List(pairs)) = items.into_iter().next() else {
+            let mut items = items.into_iter();
+            let Some(Sexp::List(pairs)) = items.next() else {
                 return Answer::Unknown("missing model".into());
             };
+            if items.next().is_some() {
+                return Answer::Unknown("malformed model: output after the model".into());
+            }
             if pairs.len() != terms.len() {
                 return Answer::Unknown("incomplete model".into());
             }
@@ -412,7 +424,10 @@ mod tests {
     #[test]
     fn parses_answers() {
         assert_eq!(
-            parse_answer("unsat\n(error \"model is not available\")", &t(&["v0", "v1"])),
+            parse_answer(
+                "unsat\n(error \"model is not available\")",
+                &t(&["v0", "v1"])
+            ),
             Answer::Unsat
         );
         let terms = t(&["v0", "v1", "(slen v2)"]);

@@ -459,6 +459,15 @@ pub fn weakenings(prev: &MappingSpec, next: &MappingSpec) -> Vec<String> {
             out.push(format!("mapping '{t}' declares loss (filter or fold)"));
         }
     }
+    for w in contractlens_core::weakening::diff(Some(prev), next) {
+        use contractlens_core::weakening::WeakeningKind as K;
+        if matches!(
+            w.kind,
+            K::RelationRemoved | K::RelationChanged | K::InvariantRemoved | K::InvariantChanged
+        ) {
+            out.push(w.detail);
+        }
+    }
     let specs = |s: &MappingSpec| -> BTreeMap<String, (Option<Vec<Vec<String>>>, Option<String>)> {
         s.preserve
             .iter()
@@ -1461,5 +1470,10 @@ mod tests {
             apply_patch(&spec, &json!({"mapping": {"u": {"op": "lit", "value": 1}}})).unwrap();
         assert!(weakenings(&spec, &fixed).is_empty());
         assert_eq!(fixed.mapping.len(), 2);
+        // A repair can neither touch the declared invariants nor drop a relation unnoticed.
+        assert!(apply_patch(&spec, &json!({"invariants": []})).is_err());
+        let related = apply_patch(&spec, &json!({"preserve": [{"path": "s", "to": "t"}]})).unwrap();
+        assert!(weakenings(&spec, &related).is_empty());
+        assert_eq!(weakenings(&related, &spec).len(), 1);
     }
 }
