@@ -58,6 +58,8 @@ const ENUMS: Record<string, string[]> = {
   kind: KINDS,
   kindHelp: KINDS,
   ty: [...tyKinds(), "other"],
+  policy: Object.keys(openapi.components.schemas.RetentionReq.properties),
+  quota: Object.keys(openapi.components.schemas.QuotaReq.properties),
 };
 /** Prefixes whose keys are optional: the UI checks `hasKey` and falls back to the code. */
 const OPTIONAL = new Set(["diag"]);
@@ -84,7 +86,7 @@ describe("keys used by the UI", () => {
   });
 
   test("every key named in a string literal exists", () => {
-    const prefixes = "chip|ty|lab|stale|gate|verdict|jobState|status|test|verify|repair|adapter|schema|severity|profile|kind|empirical|target|plan|job|mapping|error|common|nav|project|projects|settings|app";
+    const prefixes = "chip|ty|lab|stale|gate|verdict|jobState|status|test|verify|repair|adapter|schema|severity|profile|kind|empirical|target|plan|job|mapping|error|common|nav|project|projects|settings|app|policy|approvals|annotations|members|audit|quota";
     const re = new RegExp(`["'\`]((?:${prefixes})\\.[A-Za-z0-9_.]*[A-Za-z0-9_])["'\`]`, "g");
     for (const [f, src] of files) {
       for (const m of src.matchAll(re)) expect(en, `${f}: ${m[1]}`).toHaveProperty([m[1]]);
