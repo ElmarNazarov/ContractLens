@@ -8,3 +8,8 @@ useDefault = true
 description = "OData Ref_Key sample GUID used by the odata-mock example fixtures and gateway tests; it is a public RFC 4122 example value, not a credential"
 regexTarget = "match"
 regexes = ['''3f2504e0-4f89-11d3-9a0c-0305e82c3301''']
+
+[[allowlists]]
+description = "Password of the throwaway PostgreSQL container used only by the test scripts and the CI service; distinctive so that log checks can find it, never a deployment credential (maintainer review pending)"
+regexTarget = "secret"
+regexes = ['''^pg-test-canary-71c4$''']
