@@ -1494,6 +1494,27 @@
           "createdAt": {
             "type": "integer",
             "description": "Unix time in milliseconds"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string",
+            "description": "deterministic | model (a cited suggestion's draft unchanged), edited-from:<suggestionId>, or author (no suggestion cited)",
+            "pattern": "^(deterministic|model|author|edited-from:sug_[0-9a-f]+)$"
+          },
+          "suggestionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suggestionOrigin": {
+            "type": "string",
+            "enum": [
+              "deterministic",
+              "model"
+            ]
           }
         }
       },
@@ -1605,6 +1626,26 @@
               "object",
               "null"
             ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "type": "string",
+            "description": "deterministic | model (a cited suggestion's draft unchanged), edited-from:<suggestionId>, or author (no suggestion cited)",
+            "pattern": "^(deterministic|model|author|edited-from:sug_[0-9a-f]+)$"
+          },
+          "suggestionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revisionAuthor": {
+            "type": "string"
           }
         }
       },
@@ -1816,6 +1857,17 @@
               "type": "string"
             },
             "description": "Pin schema revisions by schema name (default: latest revision of each schema)."
+          },
+          "suggestionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "The suggestion this text came from: the server derives the revision's origin from it (see `api_provenance`); clients never state an origin."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3090,6 +3142,10 @@
           "draft": {
             "type": "string",
             "description": "YAML projection of the selected candidates; never stored"
+          },
+          "draftDigest": {
+            "type": "string",
+            "description": "sha256 of the draft, recorded; a revision citing suggestionId with this exact text gets this origin"
           },
           "provider": {},
           "locality": {
