@@ -153,6 +153,7 @@ fn pii_change_affects_mappings_that_keep_a_complement() {
             fields: vec![Field::new("nickname", Ty::string(), true, false)],
             closed: true,
         },
+        sensitive: vec![],
     });
     let r = drift_check(&old, &new, Some(&with_complement));
     assert_eq!(r.exit, exit::VIOLATION, "{:?}", r.affected);

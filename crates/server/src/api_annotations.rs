@@ -49,8 +49,10 @@ struct NewAnnotationSet {
 }
 
 /// The annotation set as a core set, approved (only called for approved documents).
-fn core_set(doc: &Value, rev: &Value) -> ApiResult<AnnotationSet> {
+/// `schema` is the logical schema name the revision was imported under (its IR name).
+fn core_set(doc: &Value, rev: &Value, schema: &str) -> ApiResult<AnnotationSet> {
     Ok(AnnotationSet {
+        schema: schema.to_string(),
         schema_digest: doc["sourceDigest"].as_str().unwrap_or("").to_string(),
         revision: u32::try_from(rev["revision"].as_u64().unwrap_or(0)).unwrap_or(u32::MAX),
         reviewer: doc["approvedBy"].as_str().map(String::from),
@@ -85,7 +87,7 @@ pub(crate) async fn apply_approved(
     });
     let mut ids = vec![];
     for a in &sets {
-        let set = core_set(a, rev)?;
+        let set = core_set(a, rev, &ir.name)?;
         // Same rule as the CLI: a set applies only to the revision it was reviewed for.
         if set.schema_digest == ir.source_digest {
             let d = set.apply(ir);
@@ -134,6 +136,7 @@ pub(crate) async fn create_annotation_set(
     let mut probe: SchemaIr =
         serde_json::from_value(rev["ir"].clone()).map_err(Problem::internal)?;
     let check = AnnotationSet {
+        schema: probe.name.clone(),
         schema_digest: digest.clone(),
         revision: 0,
         reviewer: None,
