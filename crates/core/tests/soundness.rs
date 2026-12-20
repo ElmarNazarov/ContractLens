@@ -471,6 +471,80 @@ fn mixing_units_inside_an_expression_is_rejected() {
 }
 
 #[test]
+fn amounts_in_different_currency_fields_are_not_combined() {
+    let cur = |c: &str| Annotations {
+        currency_field: Some(c.into()),
+        ..Default::default()
+    };
+    let s = schema(
+        "s",
+        vec![
+            annotated("a", dec(2), cur("ca")),
+            annotated("b", dec(2), cur("cb")),
+            annotated("c", dec(2), cur("ca")),
+            Field::new("ca", en(&["EUR", "USD"]), true, false),
+            Field::new("cb", en(&["EUR", "USD"]), true, false),
+        ],
+    );
+    let t = schema(
+        "t",
+        vec![
+            Field::new("x", dec(2), false, false),
+            Field::new("y", Ty::Bool, false, false),
+        ],
+    );
+    let check = |out: &str| {
+        let y = format!("{}mapping:\n  {out}\n", head("explicit_loss"));
+        errors(&build(&y, &s, &t).1)
+    };
+    let f = |p: &str| format!("{{op: field, path: {p}}}");
+    let code = "TYPE_CURRENCY_MISMATCH".to_string();
+    for op in ["add", "sub"] {
+        let e = check(&format!("x: {{op: {op}, a: {}, b: {}}}", f("a"), f("b")));
+        assert!(e.contains(&code), "{op}: {e:?}");
+        let e = check(&format!("x: {{op: {op}, a: {}, b: {}}}", f("a"), f("c")));
+        assert!(!e.contains(&code), "same currency field, {op}: {e:?}");
+    }
+    let e = check(&format!("y: {{op: lt, a: {}, b: {}}}", f("a"), f("b")));
+    assert!(e.contains(&code), "{e:?}");
+    // A branch chooses one amount; the mapping can choose its currency by the same condition.
+    let e = check(&format!(
+        "x: {{op: if, cond: {{op: eq, a: {}, b: {{op: lit, value: EUR}}}}, then: {}, else: {}}}",
+        f("ca"),
+        f("a"),
+        f("b")
+    ));
+    assert!(!e.contains(&code), "{e:?}");
+}
+
+#[test]
+fn an_unreadable_decimal_bound_is_refused_not_ignored() {
+    let bounded = |min: Option<&str>, max: Option<&str>| {
+        let mut d = dec(2);
+        if let Ty::Decimal {
+            min: lo, max: hi, ..
+        } = &mut d
+        {
+            *lo = min.map(String::from);
+            *hi = max.map(String::from);
+        }
+        d
+    };
+    for bad in [bounded(Some("1e40"), None), bounded(None, Some("ten"))] {
+        let e = bad.structure_errors();
+        assert!(
+            e.len() == 1 && e[0].1.contains("not an exact bound"),
+            "{e:?}"
+        );
+    }
+    assert!(
+        bounded(Some("-1.50"), Some("99.99"))
+            .structure_errors()
+            .is_empty()
+    );
+}
+
+#[test]
 fn currency_of_an_amount_must_come_from_its_currency_field() {
     let cur = |c: &str| Annotations {
         currency_field: Some(c.into()),

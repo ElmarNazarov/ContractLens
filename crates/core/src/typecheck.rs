@@ -1553,6 +1553,26 @@ fn cur_name((d, p): &CurSrc) -> String {
 }
 
 impl Checker<'_> {
+    /// [`Self::join_units`] for operands that are computed with or compared: amounts whose
+    /// currency is in different fields are refused, because nothing says the two are equal.
+    /// Branches only choose between amounts, and may choose the currency alongside.
+    fn join_operands(&mut self, a: UnitTag, b: UnitTag, at: &str) -> UnitTag {
+        if let (Some(x), Some(y)) = (&a.currency, &b.currency)
+            && x != y
+        {
+            self.diags.push(Diagnostic::error(
+                "TYPE_CURRENCY_MISMATCH",
+                at,
+                format!(
+                    "operands have their currencies in different fields, '{}' and '{}'; convert one amount explicitly (mul by a rate) first",
+                    cur_name(x),
+                    cur_name(y)
+                ),
+            ));
+        }
+        self.join_units(a, b, at)
+    }
+
     fn join_units(&mut self, a: UnitTag, b: UnitTag, at: &str) -> UnitTag {
         let mut pick = |x: Option<String>, y: Option<String>, code: &str, what: &str| match (x, y) {
             (Some(x), Some(y)) if x != y => {
@@ -1700,7 +1720,7 @@ impl Checker<'_> {
                 let b = self.units(&n.args[2]);
                 self.unit_scopes.pop();
                 self.unit_scopes.pop();
-                self.join_units(i, b, &n.at)
+                self.join_operands(i, b, &n.at)
             }
             Op::Lookup { .. } => {
                 self.units(&n.args[1]);
@@ -1726,14 +1746,18 @@ impl Checker<'_> {
                 let mut acc = self.units(&n.args[0]);
                 for a in &n.args[1..] {
                     let b = self.units(a);
-                    acc = self.join_units(acc, b, &n.at);
+                    acc = if matches!(n.op, Op::Coalesce { .. }) {
+                        self.join_units(acc, b, &n.at)
+                    } else {
+                        self.join_operands(acc, b, &n.at)
+                    };
                 }
                 acc
             }
             Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
                 let a = self.units(&n.args[0]);
                 let b = self.units(&n.args[1]);
-                self.join_units(a, b, &n.at);
+                self.join_operands(a, b, &n.at);
                 UnitTag::default()
             }
             _ => {
