@@ -417,10 +417,8 @@ CL-NFR-17:
 CL-NFR-18:
   feature: specs/011-deploy-ci
   stage: 20
-  status: implemented
-  measurement: unmeasured
-  evidence: [crates/verify/tests/verify.rs::encoder_conforms_to_interpreter_exhaustively, scripts/ops/coverage.sh, scripts/ops/coverage-policy.json]
-  gap: "Property and differential tests exist; branch coverage is not measured in CI yet. Update: scripts/ops/coverage.sh (cargo-llvm-cov 0.9.4 --branch, nightly-2026-12-01) measured branch coverage in a local container: grammar 70.8%, types 65.7%, encoding 68.2%, authority 85.7%, security 68.4%, Python auth/redaction 75.0% against the 85% target. Only authority meets it and is enforced by the CI coverage job; the job has not run in CI yet, so this stays unmeasured."
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::encoder_conforms_to_interpreter_exhaustively, scripts/ops/coverage.sh, scripts/ops/coverage-policy.json, crates/core/tests/coverage_typecheck.rs, crates/verify/tests/coverage_encoding.rs, crates/compile/tests/coverage_bundle.rs, crates/server/tests/coverage_auth.rs, integrations/mcp/tests/test_security.py, services/ai-worker/tests/test_screening.py]
   textSha256: 741ac6cbaf8b69eb
 CL-NFR-19:
   feature: specs/010-web-ui

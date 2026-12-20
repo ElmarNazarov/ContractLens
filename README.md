@@ -144,11 +144,11 @@ proof.
 ### Benchmark
 
 [Recorded results](bench/results/results.md) on ContractLensBench, the labelled case set in this
-repository:
+repository, across JSON Schema, OpenAPI, GraphQL, PostgreSQL, MySQL, OData and CSV:
 
 | Cases | Label agreement | False `PROVED` | Validated counterexamples |
 |:---:|:---:|:---:|:---:|
-| 100 | 100 / 100 | **0** | 44 / 44 |
+| 220 | 220 / 220 | **0** | 93 / 93 |
 
 ## What works today
 
