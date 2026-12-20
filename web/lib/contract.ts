@@ -116,6 +116,7 @@ export const WEAKENING_KINDS = [
   "mode_changed", "preserve_removed", "equivalence_widened", "tolerance_widened", "relation_removed", "relation_changed",
   "invariant_removed", "invariant_changed", "domain_narrowed", "target_domain_narrowed",
   "loss_allowed", "prohibition_removed", "complement_enabled", "complement_field_added", "complement_sensitive_allowed", "complement_retention_extended",
+  "join_loss_declared",
 ] as const;
 export type WeakeningKind = (typeof WEAKENING_KINDS)[number];
 
@@ -157,7 +158,7 @@ export function compareDecimal(a: unknown, b: unknown): -1 | 0 | 1 | null {
 }
 
 /** Keys of a domain rule the server compares. */
-const RULE_KEYS = ["min", "max", "maxFractionDigits", "values", "minItems", "maxItems", "maxLen", "notNull", "required"];
+const RULE_KEYS = ["min", "max", "maxFractionDigits", "values", "minItems", "maxItems", "maxLen", "notNull", "required", "closed", "decimalScale", "minMinor", "maxMinor"];
 const unset = (v: unknown) => v === undefined || v === null || v === false;
 
 function narrowedKeys(old: Json, next: Json): string[] {
@@ -167,10 +168,21 @@ function narrowedKeys(old: Json, next: Json): string[] {
     const c = compareDecimal(next[k], old[k]);
     return c === null || c === worse;
   };
+  // Bounds in minor units are compared as exact amounts; without a scale they cannot be compared,
+  // which counts as narrowed.
+  const minor = (r: Json, k: string) => (unset(r.decimalScale) ? "" : `${numberText(r[k]) ?? ""}e-${numberText(r.decimalScale) ?? ""}`);
+  const minorBound = (k: string, worse: number) => {
+    if (unset(next[k])) return false;
+    if (unset(old[k])) return true;
+    const c = compareDecimal(minor(next, k), minor(old, k));
+    return c === null || c === worse;
+  };
   return RULE_KEYS.filter((k) => {
+    if (k === "minMinor") return minorBound(k, 1);
+    if (k === "maxMinor") return minorBound(k, -1);
     if (k === "min" || k === "minItems") return bound(k, 1);
     if (k === "values") return Array.isArray(next.values) && (!Array.isArray(old.values) || old.values.some((v: string) => !next.values.includes(v)));
-    if (k === "notNull" || k === "required") return next[k] === true && old[k] !== true;
+    if (k === "notNull" || k === "required" || k === "closed") return next[k] === true && old[k] !== true;
     return bound(k, -1);
   });
 }
@@ -186,6 +198,22 @@ const pick = (o: Json, keys: string[]) => {
   const e = keys.filter((k) => !unset(o?.[k])).map((k) => `${k}: ${text(o[k])}`);
   return e.length ? e.join(", ") : null;
 };
+
+interface Join { loss: string; max: bigint; keep: boolean }
+const joinText = (j: Join) => `${j.loss} (max_matches: ${j.max}${j.keep ? ", keep_unmatched" : ""})`;
+
+/** Every `join` of the mapping and its inverse, by JSON pointer. */
+function joins(spec: Json): Map<string, Join> {
+  const out = new Map<string, Join>();
+  const walk = (e: any, at: string) => {
+    if (Array.isArray(e)) { e.forEach((x, i) => walk(x, `${at}/${i}`)); return; }
+    if (e === null || typeof e !== "object" || e instanceof ExactNumber || e.op === "lit") return;
+    if (e.op === "join") out.set(at, { loss: String(e.loss ?? ""), max: BigInt(numberText(e.max_matches) ?? "0"), keep: e.keep_unmatched === true });
+    for (const [k, v] of Object.entries(e)) walk(v, `${at}/${esc(k)}`);
+  };
+  for (const part of ["mapping", "inverse"]) for (const [k, e] of Object.entries(spec[part] ?? {})) walk(e, `/${part}/${esc(k)}`);
+  return out;
+}
 
 /** Everything `next` weakens compared with `prev` (null: never approved, every assumption
  *  counts). Same rules as `diff` in crates/core/src/weakening.rs. */
@@ -246,6 +274,12 @@ export function weakenings(prev: Json | null, next: Json): Change[] {
     if (o?.ttlSeconds && (!n.complement.ttlSeconds || compareDecimal(n.complement.ttlSeconds, o.ttlSeconds) === 1)) {
       push("complement_retention_extended", "/complement/ttlSeconds", o.ttlSeconds, n.complement.ttlSeconds || null);
     }
+  }
+  // Joins: no proof covers one, so its declared loss is all a reviewer has.
+  const before = prev ? joins(prev) : new Map<string, Join>();
+  for (const [at, j] of joins(next)) {
+    const was = before.get(at);
+    if (!was || was.loss !== j.loss || (was.keep && !j.keep) || was.max > j.max) push("join_loss_declared", at, was ? joinText(was) : null, joinText(j));
   }
   const seen = new Set<string>();
   return out

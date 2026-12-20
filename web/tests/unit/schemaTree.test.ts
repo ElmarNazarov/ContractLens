@@ -89,3 +89,21 @@ describe("schema tree", () => {
     expect(t.roots[0].children[0].source?.line).toBe(3);
   });
 });
+
+describe("unions and nullable items", () => {
+  const u = { entities: { E: { kind: "record", closed: true, fields: [
+    { name: "pay", required: true, type: { kind: "tagged_union", discriminator: "kind", cases: [
+      { tag: "card", type: { kind: "record", closed: true, fields: [{ name: "last4", required: true, type: { kind: "string" } }] } },
+      { tag: "cash", type: { kind: "record", closed: true, fields: [] } }] } },
+    { name: "notes", required: true, type: { kind: "vector", item: { kind: "nullable", of: { kind: "int", min: 0 } } } },
+  ] } } };
+
+  test("every case is a branch with its own fields, and a nullable item keeps its type", () => {
+    const [pay, notes] = schemaTree(u as never).roots[0].children;
+    expect([pay.typeKey, pay.typeVars]).toEqual(["ty.tagged_union", { v: "kind" }]);
+    expect(pay.children.map((c) => c.label)).toEqual(["kind = card", "kind = cash"]);
+    expect(pay.children[0].children.map((c) => c.label)).toEqual(["last4"]);
+    expect(notes.children[0].typeKey).toBe("ty.int");
+    expect(chips(notes.children[0])).toEqual(["chip.min=0", "chip.nullable"]);
+  });
+});

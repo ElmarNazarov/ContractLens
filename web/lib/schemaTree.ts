@@ -56,6 +56,7 @@ function typeChips(ty: Json): { typeKey: string; typeVars?: Record<string, strin
       if (ty.maxLen !== undefined) chips.push({ key: "chip.maxLen", vars: { v: n(ty.maxLen) } });
       if (ty.pattern !== undefined) chips.push({ key: "chip.pattern", vars: { v: String(ty.pattern) } });
       if (ty.format !== undefined) chips.push({ key: "chip.format", vars: { v: String(ty.format) } });
+      if (ty.charset !== undefined) chips.push({ key: "chip.charset", vars: { v: String(ty.charset) } });
       return { typeKey: `ty.${kind}`, chips };
     case "vector":
       if (ty.minLen) chips.push({ key: "chip.minLen", vars: { v: n(ty.minLen) } });
@@ -67,6 +68,12 @@ function typeChips(ty: Json): { typeKey: string; typeVars?: Record<string, strin
       return { typeKey: "ty.record", chips };
     case "ref":
       return { typeKey: "ty.ref", typeVars: { v: String(ty.name ?? "") }, chips };
+    case "nullable": {
+      const of = typeChips(ty.of ?? {});
+      return { ...of, chips: [...of.chips, { key: "chip.nullable" }] };
+    }
+    case "tagged_union":
+      return { typeKey: "ty.tagged_union", typeVars: { v: String(ty.discriminator ?? "") }, chips };
     case "opaque":
       return { typeKey: "ty.opaque", chips, opaque: String(ty.reason ?? "") };
     case "bool":
@@ -97,7 +104,11 @@ function fieldChips(f: Json): Chip[] {
 function node(id: string, label: string, ty: Json, extra: Partial<TreeNode> = {}, chipsFirst: Chip[] = []): TreeNode {
   const t = typeChips(ty);
   const children: TreeNode[] = [];
-  if (ty?.kind === "record") {
+  // `Nullable<T>` is shown as T with a chip, so its own structure stays visible.
+  while (ty?.kind === "nullable" && ty.of) ty = ty.of;
+  if (ty?.kind === "tagged_union") {
+    for (const c of ty.cases ?? []) children.push(node(`${id}/${ty.discriminator}=${c.tag}`, `${ty.discriminator} = ${c.tag}`, c.type ?? {}));
+  } else if (ty?.kind === "record") {
     for (const f of ty.fields ?? []) {
       children.push(node(`${id}/${f.name}`, String(f.name), f.type, { source: f.source }, fieldChips(f)));
     }
