@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" role="img" aria-labelledby="t d">
+<title id="t">ContractLens</title>
+<desc id="d">Source statuses pending and reserved both map to open, so ContractLens reports a counterexample for the preserved field status.</desc>
+<style>.s{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}</style>
+<rect x="1" y="1" width="1198" height="338" rx="16" fill="#0d1117" stroke="#30363d"/>
+<text x="64" y="132" class="s" font-size="60" font-weight="700" letter-spacing="-1.5" fill="#f0f6fc">ContractLens</text>
+<text x="66" y="184" class="s" font-size="25" fill="#f0f6fc">Prove that a data mapping is safe,</text>
+<text x="66" y="218" class="s" font-size="25" fill="#f0f6fc">or see the exact records that break it.</text>
+<text x="66" y="266" class="m" font-size="16" fill="#9198a1">schema + mapping → proof | counterexample</text>
+<text x="765" y="50" text-anchor="middle" class="m" font-size="14" fill="#9198a1">erp#Order</text>
+<text x="1035" y="50" text-anchor="middle" class="m" font-size="14" fill="#9198a1">accounting#Invoice</text>
+<path d="M830 88C890 88 910 114 970 114" fill="none" stroke="#f85149" stroke-width="2.5"/>
+<path d="M830 140C890 140 910 114 970 114" fill="none" stroke="#f85149" stroke-width="2.5"/>
+<path d="M830 192C890 192 910 192 970 192" fill="none" stroke="#656c76" stroke-width="1.5"/>
+<path d="M830 244C890 244 910 244 970 244" fill="none" stroke="#656c76" stroke-width="1.5"/>
+<rect x="700" y="70" width="130" height="36" rx="8" fill="#2d1517" stroke="#f85149"/><text x="765.0" y="93" text-anchor="middle" class="m" font-size="15" fill="#f85149">pending</text>
+<rect x="700" y="122" width="130" height="36" rx="8" fill="#2d1517" stroke="#f85149"/><text x="765.0" y="145" text-anchor="middle" class="m" font-size="15" fill="#f85149">reserved</text>
+<rect x="700" y="174" width="130" height="36" rx="8" fill="#151b23" stroke="#30363d"/><text x="765.0" y="197" text-anchor="middle" class="m" font-size="15" fill="#f0f6fc">shipped</text>
+<rect x="700" y="226" width="130" height="36" rx="8" fill="#151b23" stroke="#30363d"/><text x="765.0" y="249" text-anchor="middle" class="m" font-size="15" fill="#f0f6fc">cancelled</text>
+<rect x="970" y="96" width="130" height="36" rx="8" fill="#2d1517" stroke="#f85149"/><text x="1035.0" y="119" text-anchor="middle" class="m" font-size="15" fill="#f85149">open</text>
+<rect x="970" y="174" width="130" height="36" rx="8" fill="#151b23" stroke="#30363d"/><text x="1035.0" y="197" text-anchor="middle" class="m" font-size="15" fill="#f0f6fc">done</text>
+<rect x="970" y="226" width="130" height="36" rx="8" fill="#151b23" stroke="#30363d"/><text x="1035.0" y="249" text-anchor="middle" class="m" font-size="15" fill="#f0f6fc">void</text>
+<text x="900" y="306" text-anchor="middle" class="m" font-size="16" font-weight="600" fill="#f85149">COUNTEREXAMPLE  collision:status</text>
+</svg>

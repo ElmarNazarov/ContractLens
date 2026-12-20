@@ -1,21 +1,48 @@
-# ContractLens
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <img src="docs/assets/banner-light.svg" alt="ContractLens: prove that a data mapping is safe, or see the exact records that break it" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ElmarNazarov/ContractLens/actions/workflows/ci.yml"><img src="https://github.com/ElmarNazarov/ContractLens/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/Rust-1.100-b7410e?logo=rust" alt="Rust 1.100">
+  <img src="https://img.shields.io/badge/solver-Z3_4.13.3-5c4ee5" alt="Solver: Z3 4.13.3">
+</p>
+
+<p align="center">
+  <a href="#see-it-catch-a-bug">Example</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#what-works-today">Features</a> ·
+  <a href="#what-comes-next">Roadmap</a> ·
+  <a href="docs/proof-scope.md">What a proof means</a> ·
+  <a href="docs/cli.md">CLI reference</a>
+</p>
 
 ContractLens checks data mappings between schemas before they reach production. You describe how
-records of one schema become records of another in a small declarative DSL; ContractLens type-checks
-the mapping, states each property you care about as a separate proof obligation, and asks an SMT
-solver (Z3) to prove it or produce a counterexample. Every counterexample is replayed by the reference
-interpreter before it is shown, and anything outside the certified fragment is reported as UNKNOWN
-together with separately labelled test results, never as proved.
+records of one schema become records of another; ContractLens asks an SMT solver to prove each
+property you care about, or shows two real records that violate it.
 
-Accepted mappings compile to a sandboxed WebAssembly adapter with Python and TypeScript wrappers, and
-to a signed contract bundle that can be verified offline.
+- **Real counterexamples.** Every counterexample is replayed by the reference interpreter before you
+  see it.
+- **Honest unknowns.** Anything outside the certified fragment is `UNKNOWN`. Test results are labelled
+  separately and never count as proof.
+- **Deployable output.** Accepted mappings compile to a sandboxed WebAssembly adapter with Python and
+  TypeScript wrappers, plus a signed contract bundle that can be verified offline.
+- **Works with your schemas.** JSON Schema, OpenAPI, GraphQL, PostgreSQL and MySQL DDL, OData and typed
+  CSV, with Avro as a sandboxed plugin.
 
-> Status: feature-complete against the Master spec for local and team use, not yet a GA release.
-> What is covered, partial or not yet measured is tracked per requirement in
-> [`docs/specifications/traceability.yaml`](docs/specifications/traceability.yaml)
-> (`python scripts/spec/check.py --report`).
+> [!NOTE]
+> Ready to try locally or with a team, not yet a GA release.
+> See [what works today](#what-works-today) and [what comes next](#what-comes-next).
 
-## What it catches
+## See it catch a bug
+
+An ERP order becomes an accounting invoice. `status` is declared as preserved, yet `pending` and
+`reserved` both turn into `open`:
 
 ```yaml
 # examples/status-collision/mappings/order-to-invoice.yaml
@@ -31,7 +58,7 @@ mapping:
     cases: {pending: open, reserved: open, shipped: done, cancelled: void}
 ```
 
-```
+```console
 $ contractlens verify mappings/order-to-invoice.yaml
 result f0c91b05588c: REJECTED
 solver: z3 4.13.3 (binary)
@@ -49,8 +76,8 @@ suggested repairs (review required, then verify again):
 summary: 4 proved, 1 counterexample, 0 unknown, 0 not applicable, 0 invalid domain; empirical 0 pass / 0 fail
 ```
 
-The exit code is 3 (violation), so CI gates fail on it. The six reference examples in [`examples/`](examples) cover enum collisions, null versus missing,
-decimal minor units, list cardinality, OData metadata and multi-hop composition.
+Exit code 3 fails the CI gate. More in [`examples/`](examples): null versus missing, decimal minor
+units, list cardinality, OData metadata and multi-hop composition.
 
 ## Quick start
 
@@ -79,26 +106,78 @@ Kubernetes: [`deploy/helm/contractlens`](deploy/helm/contractlens). Operations (
 rotation, upgrade, backup): [runbook](docs/operations/runbook.md),
 [configuration](docs/operations/configuration.md), [metrics](docs/operations/metrics.md).
 
-## Interfaces
+## How it works
 
-| Surface | Where | Notes |
-|---|---|---|
-| CLI | `crates/cli` (`contractlens`) | `init`, `doctor`, `schema inspect`, `mapping suggest`, `check`, `plan`, `verify`, `counterexample`, `results`, `test`, `fixtures export` (validated witnesses as versioned regression fixtures), `compile`, `generate`, `compose`, `drift`, `gate`, `bundle export/verify/replay/keygen`. Exit codes: 0 ok, 2 invalid or policy, 3 violation, 4 inconclusive, 5 infrastructure, 128+n cancelled by a signal; see [`docs/cli.md`](docs/cli.md). |
-| REST API v1 | `crates/server` | OpenAPI in [`schemas/openapi.json`](schemas/openapi.json); problem+json errors, idempotency keys, cursor pagination, SSE job events. |
-| MCP | `integrations/mcp` | Official MCP SDK, stdio and authenticated Streamable HTTP. |
-| SDKs | `sdk/python`, `sdk/typescript` | Typed errors, job waiting. |
-| Web UI | `web/` | English and Russian. |
-| Benchmark | `bench/`, `contractlens-bench` | 100 labelled cases, see [`bench/README.md`](bench/README.md). |
-| Plugins | `plugins/avro`, `crates/compile/src/plugin.rs` | Sandboxed, digest-pinned schema importers. |
+```mermaid
+flowchart LR
+  S[Source and target<br/>schemas] --> T[Type check]
+  M[Mapping DSL] --> T
+  T --> O[Proof obligations]
+  O --> Z{Z3}
+  Z -->|proved| V[Verified]
+  Z -->|model| R[Replay in the<br/>interpreter]
+  R -->|reproduced| C[Counterexample]
+  R -->|not reproduced| U[Unknown]
+  Z -->|timeout or unsupported| U
+  V --> W[WASM adapter and<br/>signed bundle]
+```
 
-## What a proof means
-
-A PROVED obligation holds for every value of the declared legal domain under the proof profile
+A `PROVED` obligation holds for every value of the declared legal domain under the proof profile
 (bounded lists, bounded strings, explicit numeric ranges). The scope, assumptions and approved domain
 rules are part of each result. Read [`docs/proof-scope.md`](docs/proof-scope.md) before relying on a
 proof.
 
-## Repository layout
+### Benchmark
+
+[Recorded results](bench/results/results.md) on ContractLensBench, the labelled case set in this
+repository:
+
+| Cases | Label agreement | False `PROVED` | Validated counterexamples |
+|:---:|:---:|:---:|:---:|
+| 100 | 100 / 100 | **0** | 44 / 44 |
+
+## What works today
+
+ContractLens is open source and in active development. This is what you can use now:
+
+| You can | With |
+|---|---|
+| 🔍 **Verify** | Totality, target validity, collisions, round trips and lens laws, each as a separate obligation |
+| 🧩 **Import** | JSON Schema, OpenAPI, GraphQL, SQL DDL, OData and typed CSV, plus Avro as a plugin |
+| 🔗 **Compose** | Multi-hop mappings checked end to end, naming the hop that loses information |
+| 🌊 **Detect drift** | Schema changes that affect a mapping, with the old proofs marked stale |
+| 📦 **Ship** | Sandboxed WebAssembly adapters and Ed25519-signed bundles |
+| 👥 **Work as a team** | Roles, approvals, audit export, webhooks, Compose and Helm deployments |
+
+### Interfaces
+
+| Surface | Where | Notes |
+|---|---|---|
+| CLI | `crates/cli` (`contractlens`) | `init`, `doctor`, `schema inspect`, `mapping suggest`, `check`, `plan`, `verify`, `counterexample`, `results`, `test`, `fixtures export` (validated witnesses as versioned regression fixtures), `compile`, `generate`, `compose`, `drift`, `gate`, `bundle export/verify/replay/keygen`. Exit codes: 0 ok, 2 invalid or policy, 3 violation, 4 inconclusive, 5 infrastructure, 128+n cancelled by a signal; see [`docs/cli.md`](docs/cli.md). |
+| REST API v1 | [`schemas/openapi.json`](schemas/openapi.json) | problem+json errors, idempotency keys, cursor pagination and live job events |
+| MCP server | [`integrations/mcp`](integrations/mcp) | Typed tools over stdio and authenticated Streamable HTTP |
+| SDKs | [`sdk/python`](sdk/python), [`sdk/typescript`](sdk/typescript) | Typed errors and job waiting |
+| Web UI | [`web/`](web) | English and Russian |
+| CI gates | [`deploy/ci`](deploy/ci) | Templates for GitHub Actions and GitLab CI |
+| Plugins | [`plugins/avro`](plugins/avro) | Sandboxed, digest-pinned schema importers |
+
+## What comes next
+
+These are known gaps, open to contributions. There are no promised dates.
+
+- [ ] **Richer types:** proofs over tagged unions, which are opaque today
+- [ ] **More plugins:** runtime adapters alongside schema importers
+- [ ] **Storage:** S3-compatible artifact storage and scheduled evidence retention
+- [ ] **Performance:** published latency and throughput on reference hardware
+- [ ] **Accessibility:** automated keyboard and axe checks for the web UI
+- [ ] **Supply chain:** SBOM, dependency audit and signed releases
+- [ ] **Platforms:** CI runs of the CLI on Windows and macOS
+
+The full list, requirement by requirement, is in
+[`traceability.yaml`](docs/specifications/traceability.yaml).
+
+<details>
+<summary><b>Repository layout</b></summary>
 
 ```
 crates/core          types, DSL, type checker, IR, interpreter, inverse, lenses
@@ -115,11 +194,19 @@ docs/                Master spec, requirements, traceability, ADRs
 specs/               feature folders (spec, plan, tasks, acceptance, decisions)
 ```
 
-## Contributing and security
+</details>
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md) and
-[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Agents working in this repository follow
-[`AGENTS.md`](AGENTS.md).
+## Contributing
+
+Ideas, bug reports and pull requests are welcome. Good places to start:
+
+- [Open an issue](https://github.com/ElmarNazarov/ContractLens/issues) with a mapping that ContractLens
+  gets wrong or cannot prove.
+- Pick an item from [What comes next](#what-comes-next).
+- Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the workflow and local checks.
+
+Please report vulnerabilities as described in [`SECURITY.md`](SECURITY.md), and follow the
+[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Coding agents follow [`AGENTS.md`](AGENTS.md).
 
 ## License
 
