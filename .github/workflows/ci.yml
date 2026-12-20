@@ -90,7 +90,7 @@ jobs:
       - run: uv run --frozen mypy scripts/spec scripts/ops scripts/release deploy/observability .github/scripts
       - run: uv run --frozen python scripts/spec/check.py --report
       - run: uv run --frozen pytest -q -p no:cacheprovider scripts/spec scripts/ops scripts/release scripts/test_docs_smoke.py .github/scripts deploy/observability
-      - run: CONTRACTLENS_SERVER_BIN=$PWD/bin/release/contractlens-server uv run --frozen pytest -q -rs --junitxml=pytest.xml integrations/mcp services/ai-worker sdk/python examples/odata-mock/gateway
+      - run: CONTRACTLENS_SERVER_BIN=$PWD/bin/release/contractlens-server uv run --frozen pytest -q -rs --junitxml=pytest.xml integrations/mcp services/ai-worker sdk/python examples/odata-mock/gateway verifier/solver-supervisor
       - run: uv run --frozen python .github/scripts/no_skips.py --junit pytest.xml
 
   # CL-T-30: the CLI, REST, both SDKs and MCP give the same results, refusals and authorization answers.

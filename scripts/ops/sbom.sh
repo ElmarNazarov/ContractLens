@@ -28,4 +28,7 @@ uv="${UV:-uv}"
 (cd sdk/typescript && npm sbom --package-lock-only --omit=dev --sbom-format spdx > "$OUT/npm-sdk-typescript.spdx.json")
 syft scan file:web/pnpm-lock.yaml --source-name contractlens-web -q -o "cyclonedx-json=$OUT/npm-web.cdx.json" -o "spdx-json=$OUT/npm-web.spdx.json"
 
-python3 .github/scripts/check_sbom.py --cargo-lock Cargo.lock "$OUT"/*.json
+# Crates built into the artifacts; dev-dependencies (tests only) are not shipped and not in the SBOM.
+shipped=$(mktemp); trap 'rm -f "$shipped"' EXIT
+cargo tree --locked --workspace -e normal,build --target all --all-features --prefix none --format "{p}" > "$shipped"
+python3 .github/scripts/check_sbom.py --cargo-lock Cargo.lock --shipped "$shipped" "$OUT"/*.json
