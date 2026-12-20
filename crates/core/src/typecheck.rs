@@ -197,10 +197,12 @@ impl<'a> Checker<'a> {
     }
 
     fn walk_path(&mut self, root: &Ty, path: &[String], at: &str) -> Option<(Ty, bool, bool)> {
-        let mut cur = root.clone();
+        // Walk by reference: cloning the record here made a mapping that reads every field of a
+        // wide schema quadratic in its size (CL-NFR-07).
+        let mut cur = root;
         let (mut mm, mut mn) = (false, false);
         for p in path {
-            let Ty::Record { fields, .. } = &cur else {
+            let Ty::Record { fields, .. } = cur else {
                 self.err(
                     "TYPE_NOT_RECORD",
                     at,
@@ -212,7 +214,7 @@ impl<'a> Checker<'a> {
                 Some(f) => {
                     mm |= !f.required;
                     mn |= f.nullable;
-                    cur = f.ty.clone();
+                    cur = &f.ty;
                 }
                 None => {
                     self.err(
@@ -224,7 +226,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        Some((cur, mm, mn))
+        Some((cur.clone(), mm, mn))
     }
 
     fn absent_warn(&mut self, a: &Node, op: &str, at: &str) {
@@ -250,8 +252,8 @@ impl<'a> Checker<'a> {
                 if p.is_empty() {
                     return self.err("TYPE_EMPTY_PATH", at, "empty path");
                 }
-                let root = self.input.clone();
-                let (t, mm, mn) = self.walk_path(&root, &p, at)?;
+                let root = self.input;
+                let (t, mm, mn) = self.walk_path(root, &p, at)?;
                 if let Ty::Opaque { reason } = &t {
                     let m = format!(
                         "field has an unsupported type and cannot be used in a mapping: {reason}"
@@ -268,9 +270,8 @@ impl<'a> Checker<'a> {
                         "complement(...) is only valid in a lens inverse",
                     );
                 };
-                let c = c.clone();
                 let p = path_of(path);
-                let (t, mm, mn) = self.walk_path(&c, &p, at)?;
+                let (t, mm, mn) = self.walk_path(c, &p, at)?;
                 Some(n(Op::Complement { path: p }, t, mm, mn, at, vec![]))
             }
             E::Item | E::Acc => {
@@ -2497,6 +2498,8 @@ pub fn compile_with(
         }
         _ => {}
     }
+    // Declared invariants and preserved relations R(x, f(x)) (CL-FR-10, spec 8.1).
+    let invariants = crate::invariant::compile_invariants(spec, &src, &tgt, &mut diags);
 
     if has_errors(&diags) {
         return (None, diags);
@@ -2528,6 +2531,7 @@ pub fn compile_with(
         complement: complement_ir,
         preserve: preserve.into_values().collect(),
         assumptions,
+        invariants,
     };
     (Some(ir), diags)
 }

@@ -9,12 +9,70 @@
 //!   operations in the fragment);
 //! * vectors are unrolled to the proof profile bound with an explicit length;
 //! * every expression yields an `err` condition; lazy operators guard their branches.
-//! Operations outside the fragment (`concat`, `parse_int`, `to_string`, `ts_date`,
-//! non-linear `mul`, regex patterns on targets, opaque types) make the obligation UNKNOWN.
+//! Operations outside the fragment ([`RUNTIME_ONLY_OPS`], non-linear `mul`, regex patterns on
+//! targets, opaque types) make the obligation UNKNOWN. An operation the encoder does not know
+//! (for example one added to the IR later) is never treated as supported: it is UNKNOWN too.
 use contractlens_core::decimal::{I64_MAX, I64_MIN, Rounding, pow10};
 use contractlens_core::ir::{Node, Op};
 use contractlens_core::schema::Ty;
 use std::collections::BTreeMap;
+
+/// Operations the encoder certifies (spec §8.2). Every other IR operation is runtime-only:
+/// obligations that depend on it are UNKNOWN, with empirical results reported separately. This
+/// is the single list the documentation (`docs/proof-scope.md`) and the repair hints follow.
+pub const CERTIFIED_OPS: &[&str] = &[
+    "field",
+    "lit",
+    "record",
+    "vector",
+    "map_enum",
+    "if",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "and",
+    "or",
+    "not",
+    "is_missing",
+    "is_null",
+    "is_present",
+    "coalesce",
+    "add",
+    "sub",
+    "mul (by a literal)",
+    "neg",
+    "exact_minor_units",
+    "from_minor_units",
+    "rescale",
+    "scale_ratio",
+    "cast_exact",
+    "len",
+    "index",
+    "vmap",
+    "get",
+    "item",
+    "complement",
+];
+
+/// Operations the interpreter runs but the encoder does not certify (always UNKNOWN).
+pub const RUNTIME_ONLY_OPS: &[&str] = &[
+    "concat",
+    "parse_int",
+    "to_string",
+    "ts_date",
+    "split",
+    "filter",
+    "fold",
+    "acc",
+    "mul (two variables)",
+];
+
+/// Largest SMT-LIB text sent to the solver. A larger encoding is UNKNOWN ("encoding exceeds
+/// size cap") instead of a query that could exhaust the solver or the worker (CL-NFR-13).
+pub const MAX_SMT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unsupported {
@@ -260,6 +318,9 @@ pub struct Smt {
     pub narrowed: Vec<String>,
     /// Over-approximations of the domain (sound for PROVED; witnesses are re-validated).
     pub over_approx: Vec<String>,
+    /// Opaque parts of a declared type that a validity check skipped, exactly as the runtime
+    /// guard does. An obligation that claims validity against such a type is UNKNOWN.
+    pub unchecked: Vec<String>,
 }
 
 pub struct Env<'a> {
@@ -279,6 +340,7 @@ impl Smt {
             profile,
             narrowed: vec![],
             over_approx: vec![],
+            unchecked: vec![],
         }
     }
 
@@ -719,6 +781,13 @@ impl Smt {
                 }
                 for f in fields {
                     let p = format!("{at}.{}", f.name);
+                    if let Ty::Opaque { .. } = f.ty {
+                        // The runtime guard skips opaque fields (`check_value`); mirror it and
+                        // record the gap, so no obligation claims validity over this part.
+                        self.unchecked
+                            .push(format!("{p}: opaque field is not checked by the runtime"));
+                        continue;
+                    }
                     match m.get(&f.name) {
                         Some(s) => {
                             let s = s.clone();
@@ -761,7 +830,11 @@ impl Smt {
                 }
                 and(&c)
             }
-            (Ty::Opaque { .. }, _) => return unsup(at, "opaque target type"),
+            (Ty::Opaque { .. }, _) => {
+                self.unchecked
+                    .push(format!("{at}: opaque value is not checked by the runtime"));
+                "true".into()
+            }
             (t, _) => {
                 return unsup(
                     at,
@@ -1335,22 +1408,6 @@ impl Smt {
                 };
                 self.lifted(&a, v, e)
             }
-            Op::Concat
-            | Op::ParseInt
-            | Op::ToString
-            | Op::TsDate
-            | Op::Split { .. }
-            | Op::Filter { .. }
-            | Op::Fold { .. }
-            | Op::Acc { .. } => {
-                return unsup(
-                    at,
-                    format!(
-                        "operation '{}' is runtime-only (outside the proof fragment)",
-                        op_name(&n.op)
-                    ),
-                );
-            }
             Op::Len => {
                 let a = self.encode(&n.args[0], env)?;
                 let Sv::Vec { len, .. } = &a.slot.v else {
@@ -1400,6 +1457,17 @@ impl Smt {
                 }
                 let e = or(&errs);
                 self.lifted(&a, Sv::Vec { len, items: out }, e)
+            }
+            // Every other operation (RUNTIME_ONLY_OPS, and any operation this encoder does not
+            // know) is outside the certified fragment: never treated as supported.
+            other => {
+                return unsup(
+                    at,
+                    format!(
+                        "operation '{}' is runtime-only (outside the proof fragment)",
+                        op_name(other)
+                    ),
+                );
             }
         })
     }

@@ -207,6 +207,50 @@ async fn live_responses_match_the_document() {
         None,
     )
     .await;
+    // Retention, legal hold and deletion (CL-FR-37).
+    let ret = format!("/v1/projects/{pid}/retention");
+    app.call("GET", &ret, "/v1/projects/{id}/retention", None)
+        .await;
+    app.call(
+        "PUT",
+        &ret,
+        "/v1/projects/{id}/retention",
+        Some(json!({"evidenceDays": 60, "rawDays": 7, "auditDays": 365})),
+    )
+    .await;
+    let hold = format!("/v1/projects/{pid}/legal-hold");
+    for on in [true, false] {
+        app.call(
+            "POST",
+            &hold,
+            "/v1/projects/{id}/legal-hold",
+            Some(json!({"hold": on, "reason": "contract test"})),
+        )
+        .await;
+    }
+    let schemas = app
+        .call(
+            "GET",
+            &format!("/v1/projects/{pid}/schemas"),
+            "/v1/projects/{id}/schemas",
+            None,
+        )
+        .await;
+    let sid = schemas["items"][0]["id"].as_str().unwrap();
+    app.call(
+        "DELETE",
+        &format!("/v1/schemas/{sid}?cascade=true"),
+        "/v1/schemas/{id}",
+        None,
+    )
+    .await;
+    app.call(
+        "DELETE",
+        &format!("/v1/projects/{pid}"),
+        "/v1/projects/{id}",
+        None,
+    )
+    .await;
 }
 
 #[test]
@@ -449,7 +493,7 @@ async fn every_operation_has_a_checked_success_and_problem() {
         "PUT",
         &uri(policy, &pid),
         policy,
-        Some(json!({"requireSignature": false, "retention": {"evidenceDays": 365, "rawDays": 30, "auditDays": 365}})),
+        Some(json!({"requireSignature": false, "retention": {"evidenceDays": 60, "rawDays": 7, "auditDays": 365}})),
     )
     .await;
     post(
@@ -816,6 +860,42 @@ async fn every_operation_has_a_checked_success_and_problem() {
         Some(json!({"reason": "contract test"})),
     )
     .await;
+
+    // Retention, legal hold, deletion and maintenance (CL-FR-37).
+    let retention = "/v1/projects/{id}/retention";
+    get(retention, &pid).await;
+    let days = json!({"evidenceDays": 60, "rawDays": 7, "auditDays": 365});
+    app.call_as(alice, "PUT", &uri(retention, &pid), retention, Some(days))
+        .await;
+    for hold in [true, false] {
+        post(
+            alice,
+            "/v1/projects/{id}/legal-hold",
+            &pid,
+            Some(json!({"hold": hold, "reason": "contract test"})),
+        )
+        .await;
+    }
+    post(
+        alice,
+        "/v1/maintenance/run",
+        "",
+        Some(json!({"dryRun": true})),
+    )
+    .await;
+    let delete = async |path: &str, x: &str, query: &str| {
+        let u = format!("{}{query}", uri(path, x));
+        app.call_as(alice, "DELETE", &u, path, None).await
+    };
+    delete("/v1/bundles/{id}", &bid, "").await;
+    delete(
+        "/v1/schemas/{id}",
+        &id(&schemas[2]["schema"]),
+        "?cascade=true",
+    )
+    .await;
+    let spare = post(alice, "/v1/projects", "", Some(json!({"name": "spare"}))).await;
+    delete("/v1/projects/{id}", &id(&spare), "").await;
 
     // Problems. Every operation refuses a request without credentials, an object that does
     // not exist (404, the same as one the caller may not see) and an unknown body member.

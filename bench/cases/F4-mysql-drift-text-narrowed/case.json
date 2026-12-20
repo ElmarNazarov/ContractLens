@@ -1,0 +1,20 @@
+{
+ "id": "F4-mysql-drift-text-narrowed",
+ "category": "formats_drift_multihop",
+ "kind": "drift",
+ "expect": {
+  "exit": 4
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "drift": {
+  "old": "old.sql",
+  "new": "new.sql"
+ },
+ "note": "the proof is stale but not broken",
+ "formats": [
+  "mysql"
+ ],
+ "holdout": false
+}

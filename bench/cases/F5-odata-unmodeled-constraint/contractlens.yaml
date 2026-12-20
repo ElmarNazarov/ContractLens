@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F5-odata-unmodeled-constraint",
+ "schemas": {
+  "src": {
+   "file": "src.json"
+  },
+  "tgt": {
+   "file": "tgt.xml"
+  }
+ }
+}

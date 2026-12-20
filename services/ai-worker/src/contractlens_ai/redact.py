@@ -44,6 +44,13 @@ def mask(s: str) -> tuple[str, int]:
     return s, n
 
 
+def _list(t: dict[str, Any], key: str) -> list[Any]:
+    v = t.get(key) or []
+    if not isinstance(v, list):
+        raise RedactionError(f"invalid schema {key}")
+    return v
+
+
 class Redactor:
     def __init__(self) -> None:
         self.count = 0
@@ -74,7 +81,7 @@ class Redactor:
         if not isinstance(t, dict) or not isinstance(t.get("kind"), str):
             raise RedactionError("invalid schema type")
         k = t["kind"]
-        out: dict[str, Any] = {"kind": k}
+        out: dict[str, Any] = {"kind": self.text(k)}
         for key in STRUCTURAL_KEYS:
             if isinstance(t.get(key), (bool, int, float)):
                 out[key] = t[key]
@@ -86,14 +93,18 @@ class Redactor:
         if "pattern" in t:
             self.count += 1
         if k == "enum":
-            out["values"] = [self.text(str(v)) for v in t.get("values", [])][:500]
+            out["values"] = [self.text(str(v)) for v in _list(t, "values")][:500]
         if k == "record":
             out["fields"] = []
-            for f in t.get("fields", []):
+            for f in _list(t, "fields"):
+                if not isinstance(f, dict):
+                    raise RedactionError("invalid schema field")
                 self.fields += 1
                 if self.fields > MAX_FIELDS:
                     raise RedactionError("schema too large")
                 ann = f.get("annotations") or {}
+                if not isinstance(ann, dict):
+                    raise RedactionError("invalid annotations")
                 field: dict[str, Any] = {
                     "name": self.text(str(f.get("name", ""))),
                     "required": bool(f.get("required")),
@@ -103,12 +114,17 @@ class Redactor:
                 # before the worker does): redaction is idempotent.
                 pii = bool(ann.get("pii")) or f.get("pii") is True
                 if pii:
-                    field["type"] = {"kind": f.get("type", {}).get("kind", "opaque")}
+                    kind = f["type"].get("kind") if isinstance(f.get("type"), dict) else None
+                    field["type"] = {"kind": self.text(kind) if isinstance(kind, str) else "opaque"}
                     field["pii"] = True
                     self.count += 1
                 else:
                     field["type"] = self.ty(f.get("type"), depth + 1)
-                kept = {} if pii else {a: (self.text(v) if isinstance(v, str) else v) for a, v in ann.items() if a in KEEP_ANNOTATIONS}
+                kept = (
+                    {}
+                    if pii
+                    else {a: (self.text(v) if isinstance(v, str) else self.strings(v)) for a, v in ann.items() if a in KEEP_ANNOTATIONS}
+                )
                 if kept:
                     field["annotations"] = kept
                 out["fields"].append(field)

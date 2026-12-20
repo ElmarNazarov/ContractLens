@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F1-openapi-nullable-kept",
+ "schemas": {
+  "src": {
+   "file": "src.openapi.json"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

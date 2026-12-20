@@ -104,8 +104,9 @@ fn owned_by(j: &Value, owner: &str) -> bool {
     j["state"] == "running" && j["lease"]["owner"] == owner
 }
 
-/// Write the terminal state of a job this worker still holds the lease of, then append the
-/// terminal event. Returns false (and writes nothing) when the lease was lost.
+/// Write the terminal state of a job this worker still holds the lease of together with its
+/// terminal event (one transaction, with the outbox entry). Returns false (and writes
+/// nothing) when the lease was lost.
 pub async fn finish(
     st: &St,
     id: &str,
@@ -117,36 +118,34 @@ pub async fn finish(
     let err = error.clone();
     let written = st
         .db
-        .update("job", id, |j| {
-            if !owned_by(j, owner) {
-                return false;
-            }
-            j["state"] = json!(state);
-            j["result"] = result;
-            j["error"] = err;
-            j["finishedAt"] = now_ms().into();
-            j["lease"] = Value::Null;
-            true
-        })
+        .update_with_events(
+            "job",
+            id,
+            |j| {
+                if !owned_by(j, owner) {
+                    return false;
+                }
+                j["state"] = json!(state);
+                j["result"] = result;
+                j["error"] = err;
+                j["finishedAt"] = now_ms().into();
+                j["lease"] = Value::Null;
+                true
+            },
+            |_| vec![json!({"type": state, "at": now_ms(), "error": error})],
+        )
         .await;
     match written {
-        Ok(Some(_)) => {}
+        Ok(Some(_)) => true,
         Ok(None) => {
             tracing::warn!(job_id = %id, worker = %owner, "lease lost; result dropped");
-            return false;
+            false
         }
         Err(e) => {
             tracing::error!(job_id = %id, error = %crate::telemetry::redact(&e), "terminal state not written");
-            return false;
+            false
         }
     }
-    event(
-        st,
-        id,
-        json!({"type": state, "at": now_ms(), "error": error}),
-    )
-    .await;
-    true
 }
 
 /// Hand a job this worker still holds back to the queue (drain): state `queued`, lease
@@ -155,27 +154,26 @@ pub async fn finish(
 pub async fn release(st: &St, id: &str, owner: &str) -> bool {
     let released = st
         .db
-        .update("job", id, |j| {
-            if !owned_by(j, owner) {
-                return false;
-            }
-            j["state"] = json!("queued");
-            j["lease"] = Value::Null;
-            j["attempts"] = j["attempts"].as_u64().unwrap_or(1).saturating_sub(1).into();
-            j["releases"] = (j["releases"].as_u64().unwrap_or(0) + 1).into();
-            true
-        })
+        .update_with_events(
+            "job",
+            id,
+            |j| {
+                if !owned_by(j, owner) {
+                    return false;
+                }
+                j["state"] = json!("queued");
+                j["lease"] = Value::Null;
+                j["attempts"] = j["attempts"].as_u64().unwrap_or(1).saturating_sub(1).into();
+                j["releases"] = (j["releases"].as_u64().unwrap_or(0) + 1).into();
+                true
+            },
+            |_| vec![json!({"type": "released", "at": now_ms(), "reason": "worker shutdown"})],
+        )
         .await;
     match released {
         Ok(Some(_)) => {
             crate::metrics::job_released();
             tracing::info!(job_id = %id, "job released to the queue (worker draining)");
-            event(
-                st,
-                id,
-                json!({"type": "released", "at": now_ms(), "reason": "worker shutdown"}),
-            )
-            .await;
             true
         }
         Ok(None) => false,
@@ -433,6 +431,7 @@ async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Resu
             if let Some(smt) = r["smt"].as_str().map(String::from) {
                 r["smtRef"] = st
                     .cas_put(smt.as_bytes())
+                    .await
                     .map(|d| json!(d))
                     .unwrap_or(Value::Null);
                 r.as_object_mut().map(|o| o.remove("smt"));
@@ -531,6 +530,7 @@ async fn compile(st: &St, _id: &str, job: &Value) -> Result<Value, Value> {
         }
         let d = st
             .cas_put(bytes)
+            .await
             .map_err(|p| json!({"code": p.code, "message": p.message}))?;
         crate::metrics::artifact_bytes(t, bytes.len());
         artifacts.push(json!({"path": path, "target": t, "sha256": d, "size": bytes.len()}));
@@ -559,6 +559,7 @@ async fn bundle_replay(st: &St, job: &Value) -> Result<Value, Value> {
     }
     let zip = st
         .cas_get(b["sha256"].as_str().unwrap_or(""))
+        .await
         .map_err(|p| failure(p.code, p.message))?;
     let mut keys = vec![];
     for k in job["input"]["trustedKeys"].as_array().into_iter().flatten() {

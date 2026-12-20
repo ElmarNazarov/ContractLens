@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: minor-units
+source: src#Row
+target: tgt#T
+mode: preserve_selected
+preserve: [amount]
+mapping:
+  cents: {op: exact_minor_units, value: {op: field, path: amount}, scale: 2}

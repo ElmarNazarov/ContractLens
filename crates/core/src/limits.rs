@@ -16,8 +16,6 @@ pub struct Limits {
     /// CL-NFR-02). Raw documents have their own, larger `max_nodes` budget because they carry
     /// descriptions and examples that never become types.
     pub max_type_nodes: usize,
-    /// Maximum JSON payload size accepted by the runtime.
-    pub max_payload_bytes: usize,
 }
 
 /// CL-NFR-02 default budget for typed nodes (mapping AST and resolved types).
@@ -31,7 +29,6 @@ impl Default for Limits {
             max_depth: 32,
             max_expr_nodes: DEFAULT_TYPED_NODES,
             max_type_nodes: DEFAULT_TYPED_NODES,
-            max_payload_bytes: 4 * 1024 * 1024,
         }
     }
 }

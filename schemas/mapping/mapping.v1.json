@@ -1158,6 +1158,30 @@
       ],
       "type": "object"
     },
+    "InvariantSpec": {
+      "additionalProperties": false,
+      "description": "A declared semantic invariant R(x, f(x)) (CL-FR-10, spec §8.1): a boolean expression over\n`src.<path>` (the source value) and `out.<path>` (the mapping output). It holds for an input\nwhen it evaluates, without error, to `true`.",
+      "properties": {
+        "expr": {
+          "$ref": "#/$defs/Expr"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why the invariant is the intended business relation (provenance of the approval).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "expr"
+      ],
+      "type": "object"
+    },
     "LossPolicy": {
       "additionalProperties": false,
       "properties": {
@@ -1275,6 +1299,24 @@
             "null"
           ]
         },
+        "relation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Relation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How `to` relates to `path` (default `exact` when `to` is given)."
+        },
+        "to": {
+          "description": "Target path that must stay related to `path` (spec §8.1 \"preserved field/semantic\nrelation R(x, f(x))\"). Without it only injectivity (collision) is checked.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "tolerance": {
           "description": "Approved absolute numeric tolerance (exact decimal text).",
           "type": [
@@ -1287,6 +1329,52 @@
         "path"
       ],
       "type": "object"
+    },
+    "Relation": {
+      "description": "A preserved relation between a source path and a target path (CL-FR-10, CL-FR-21).",
+      "oneOf": [
+        {
+          "const": "exact",
+          "description": "The target value equals the source value (missing is not null).",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The target integer is the source decimal in exact minor units at this scale.",
+          "properties": {
+            "minorUnits": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "minorUnits"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The target enum value is the image of the source value under this total case map.",
+          "properties": {
+            "enumMap": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "enumMap"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "equiv",
+          "description": "Source and target values are in the same approved equivalence class (`equiv`).",
+          "type": "string"
+        }
+      ]
     },
     "Rounding": {
       "oneOf": [
@@ -1720,6 +1808,13 @@
       },
       "default": {},
       "type": "object"
+    },
+    "invariants": {
+      "description": "Declared semantic invariants R(x, f(x)), each a verifier obligation.",
+      "items": {
+        "$ref": "#/$defs/InvariantSpec"
+      },
+      "type": "array"
     },
     "inverse": {
       "additionalProperties": {

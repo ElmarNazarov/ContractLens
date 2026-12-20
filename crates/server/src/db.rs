@@ -1,7 +1,13 @@
 //! Durable metadata store. Documents are typed JSON objects keyed by (kind, id) and scoped by
 //! project. Two backends: a local file store (personal mode) and PostgreSQL (team mode).
-//! Job leases, ordered per-job events, idempotency records, webhook deliveries and the
-//! append-only audit log live here as well.
+//! Job leases, ordered per-job events, idempotency records, webhook deliveries, the
+//! transactional outbox, CAS pins and the audit log live here as well.
+//!
+//! The file store belongs to one process: it keeps everything in memory and takes an
+//! exclusive lock on its directory, so a second process (a separate worker, a second
+//! replica on the same volume) is refused instead of silently missing jobs. Several
+//! processes need PostgreSQL, whose schema is versioned in [`crate::migrate`].
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -37,6 +43,17 @@ pub enum Db {
 pub struct FileDb {
     root: PathBuf,
     state: Mutex<FileState>,
+    /// Exclusive lock on `<root>/.lock`, held while the store is open.
+    lock: std::fs::File,
+}
+
+impl Drop for FileDb {
+    /// Release the lock explicitly: a child process being spawned at this moment (a solver)
+    /// briefly shares the descriptor, and closing ours would leave the store locked until
+    /// the child has started.
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 #[derive(Default)]
@@ -46,6 +63,10 @@ struct FileState {
     /// scope -> (request hash, reserved object id, reserved at in ms).
     idem: BTreeMap<String, (String, String, u64)>,
     deliveries: BTreeMap<String, u64>,
+    outbox: Vec<OutboxEntry>,
+    /// CAS digest -> last write in ms (in memory: a write and the document that references
+    /// it cannot be separated by a restart of this single process).
+    pins: BTreeMap<String, u64>,
 }
 
 fn write_atomic(p: &Path, bytes: &[u8]) -> DbResult<()> {
@@ -53,8 +74,18 @@ fn write_atomic(p: &Path, bytes: &[u8]) -> DbResult<()> {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     let tmp = p.with_extension("tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, p).map_err(|e| e.to_string())
+    let res = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, p)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res.map_err(|e| e.to_string())
 }
 
 fn safe(s: &str) -> bool {
@@ -67,6 +98,18 @@ fn safe(s: &str) -> bool {
 impl FileDb {
     pub fn open(root: &Path) -> DbResult<FileDb> {
         std::fs::create_dir_all(root.join("objects")).map_err(|e| e.to_string())?;
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join(".lock"))
+            .map_err(|e| e.to_string())?;
+        if lock.try_lock().is_err() {
+            return Err(format!(
+                "the file metadata store {} is open in another process; run one process (role all) per data directory, or use PostgreSQL (databaseUrl) for several",
+                root.display()
+            ));
+        }
         let mut st = FileState::default();
         let od = root.join("objects");
         for k in std::fs::read_dir(&od).map_err(|e| e.to_string())?.flatten() {
@@ -120,9 +163,13 @@ impl FileDb {
         if let Ok(b) = std::fs::read(root.join("deliveries.json")) {
             st.deliveries = serde_json::from_slice(&b).unwrap_or_default();
         }
+        if let Ok(b) = std::fs::read(root.join("outbox.json")) {
+            st.outbox = serde_json::from_slice(&b).map_err(|e| format!("outbox.json: {e}"))?;
+        }
         Ok(FileDb {
             root: root.to_path_buf(),
             state: Mutex::new(st),
+            lock,
         })
     }
 }
@@ -132,22 +179,6 @@ impl FileDb {
 pub struct PgDb {
     pool: sqlx::PgPool,
 }
-
-#[cfg(feature = "postgres")]
-const MIGRATIONS: &[&str] = &[
-    "CREATE TABLE IF NOT EXISTS cl_schema_version (version INT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())",
-    "CREATE TABLE IF NOT EXISTS cl_objects (kind TEXT NOT NULL, id TEXT NOT NULL, project TEXT NOT NULL, body JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (kind, id))",
-    "CREATE INDEX IF NOT EXISTS cl_objects_project ON cl_objects (kind, project, id)",
-    "CREATE TABLE IF NOT EXISTS cl_events (job TEXT NOT NULL, seq BIGINT NOT NULL, body JSONB NOT NULL, PRIMARY KEY (job, seq))",
-    "CREATE TABLE IF NOT EXISTS cl_idempotency (scope TEXT PRIMARY KEY, hash TEXT NOT NULL, ref TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
-    "CREATE TABLE IF NOT EXISTS cl_deliveries (id TEXT PRIMARY KEY, received_at BIGINT NOT NULL)",
-    "INSERT INTO cl_schema_version (version) VALUES (1) ON CONFLICT DO NOTHING",
-    // v2: the exact JSON text of every document. JSONB rewrites number spelling (`5.0E-1`
-    // becomes `0.50`) and rejects NUL, which would break digests computed over that text;
-    // `body` stays as a query copy, `doc` is authoritative.
-    "ALTER TABLE cl_objects ADD COLUMN IF NOT EXISTS doc TEXT",
-    "INSERT INTO cl_schema_version (version) VALUES (2) ON CONFLICT DO NOTHING",
-];
 
 /// The JSONB query copy of a document: NUL (rejected by JSONB) becomes U+FFFD. Only `doc`
 /// is ever read back.
@@ -191,34 +222,6 @@ async fn pg_put(
     Ok(())
 }
 
-/// Indexes on hot paths. Not part of the versioned schema (creating one changes no
-/// document format), so they need no `cl_schema_version` row.
-#[cfg(feature = "postgres")]
-const INDEXES: &[&str] = &[
-    // Claiming and admission filter active jobs by state: a partial index keeps that set
-    // small however many finished jobs accumulate.
-    "CREATE INDEX IF NOT EXISTS cl_objects_active_jobs ON cl_objects ((body->>'state'), project, id) WHERE kind = 'job' AND body->>'state' IN ('queued', 'running')",
-];
-
-/// The highest metadata schema version this binary knows (the largest version its
-/// migrations record).
-#[cfg(feature = "postgres")]
-pub fn known_schema_version() -> i32 {
-    MIGRATIONS
-        .iter()
-        .filter_map(|m| {
-            m.strip_prefix("INSERT INTO cl_schema_version (version) VALUES (")
-                .and_then(|r| r.split(')').next())
-                .and_then(|v| v.parse().ok())
-        })
-        .max()
-        .unwrap_or(0)
-}
-
-/// Lock id serializing migrations across processes (`pg_advisory_xact_lock`).
-#[cfg(feature = "postgres")]
-const MIGRATION_LOCK: i64 = 0x434c_4d49_4752; // "CLMIGR"
-
 /// Lock id serializing job claims, so the per-project running cap holds across workers.
 #[cfg(feature = "postgres")]
 const CLAIM_LOCK: i64 = 0x434c_434c_4149; // "CLCLAI"
@@ -228,6 +231,17 @@ impl PgDb {
     /// Connect and migrate. `password` (from a secret file) overrides any password in the
     /// URL, so the URL itself can stay free of credentials.
     pub async fn connect(url: &str, password: Option<&str>) -> DbResult<PgDb> {
+        let pool = Self::open(url, password, 10).await?;
+        crate::migrate::migrate(&pool).await?;
+        Ok(PgDb { pool })
+    }
+
+    /// A pool without migrating (`contractlens-server migrate`).
+    pub async fn pool_only(url: &str, password: Option<&str>) -> DbResult<sqlx::PgPool> {
+        Self::open(url, password, 2).await
+    }
+
+    async fn open(url: &str, password: Option<&str>, max: u32) -> DbResult<sqlx::PgPool> {
         let mut opts: sqlx::postgres::PgConnectOptions =
             url.parse().map_err(|e: sqlx::Error| {
                 format!(
@@ -238,56 +252,16 @@ impl PgDb {
         if let Some(pw) = password {
             opts = opts.password(pw);
         }
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(10)
+        sqlx::postgres::PgPoolOptions::new()
+            .max_connections(max)
             .connect_with(opts)
             .await
-            .map_err(|e| format!("postgres: {}", crate::telemetry::redact(&e.to_string())))?;
-        migrate(&pool).await?;
-        Ok(PgDb { pool })
+            .map_err(|e| format!("postgres: {}", crate::telemetry::redact(&e.to_string())))
     }
-}
 
-/// Apply the migrations in one transaction under an advisory lock, so API and worker
-/// processes starting together never race on DDL. Refuses a database whose schema is newer
-/// than this binary (a rollback after a forward migration needs the matching backup).
-#[cfg(feature = "postgres")]
-pub async fn migrate(pool: &sqlx::PgPool) -> DbResult<()> {
-    let err = |e: sqlx::Error| {
-        format!(
-            "migration failed: {}",
-            crate::telemetry::redact(&e.to_string())
-        )
-    };
-    let mut tx = pool.begin().await.map_err(err)?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(MIGRATION_LOCK)
-        .execute(&mut *tx)
-        .await
-        .map_err(err)?;
-    let (exists,): (bool,) = sqlx::query_as("SELECT to_regclass('cl_schema_version') IS NOT NULL")
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(err)?;
-    if exists {
-        let (current,): (Option<i32>,) =
-            sqlx::query_as("SELECT MAX(version) FROM cl_schema_version")
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(err)?;
-        let known = known_schema_version();
-        if let Some(v) = current
-            && v > known
-        {
-            return Err(format!(
-                "the metadata schema is at version {v}, newer than this server supports ({known}): run a server release that knows it, or restore the backup taken before the upgrade"
-            ));
-        }
+    pub fn pool(&self) -> &sqlx::PgPool {
+        &self.pool
     }
-    for m in MIGRATIONS.iter().chain(INDEXES) {
-        sqlx::query(*m).execute(&mut *tx).await.map_err(err)?;
-    }
-    tx.commit().await.map_err(err)
 }
 
 fn kind_of(id: &str) -> &str {
@@ -794,7 +768,13 @@ impl Db {
 
     /// Store a new queued job only if its project has fewer than `max_active` queued or
     /// running jobs, atomically (concurrent admissions cannot exceed the limit).
-    pub async fn insert_job_if_below(&self, doc: &Value, max_active: usize) -> DbResult<bool> {
+    /// The job's first events and their outbox entries are part of the same write.
+    pub async fn insert_job_if_below(
+        &self,
+        doc: &Value,
+        max_active: usize,
+        events: Vec<Value>,
+    ) -> DbResult<bool> {
         let id = doc["id"].as_str().unwrap_or("");
         let project = doc["projectId"].as_str().unwrap_or("");
         if !safe(id) {
@@ -814,15 +794,18 @@ impl Db {
                 if active >= max_active {
                     return Ok(false);
                 }
+                let path = f.object_path("job", id);
+                let key = ("job".to_string(), id.to_string());
                 write_atomic(
-                    &f.root
-                        .join("objects")
-                        .join("job")
-                        .join(format!("{id}.json")),
+                    &path,
                     &serde_json::to_vec_pretty(doc).map_err(|e| e.to_string())?,
                 )?;
                 st.objects
-                    .insert(("job".into(), id.into()), (project.into(), doc.clone()));
+                    .insert(key.clone(), (project.into(), doc.clone()));
+                f.append_locked(&mut st, doc, events).inspect_err(|_| {
+                    // The events could not be stored: undo the document write.
+                    f.restore(&mut st, &path, key, None);
+                })?;
                 Ok(true)
             }
             #[cfg(feature = "postgres")]
@@ -844,6 +827,7 @@ impl Db {
                     return Ok(false);
                 }
                 pg_put(&mut tx, "job", id, project, doc).await?;
+                pg_append_events(&mut tx, doc, events).await?;
                 tx.commit().await.map_err(|e| e.to_string())?;
                 Ok(true)
             }
@@ -1006,5 +990,899 @@ pub fn kind_prefix(kind: &str) -> &str {
         "service_principal" => "svp",
         "suggestion" => "sug",
         other => other,
+    }
+}
+
+// ------------------------------------------------------------------ storage lifecycle
+// Atomic state + event writes with the outbox (CL-NFR-16), deletion for retention and
+// delete/revoke (CL-FR-37), housekeeping and CAS pins for the collector (CL-FR-38).
+
+/// One outbound notification recorded in the same transaction as the state change it
+/// announces. Delivered at least once; `dedup_key` lets a sink drop redeliveries.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutboxEntry {
+    pub id: u64,
+    pub dedup_key: String,
+    pub topic: String,
+    pub body: Value,
+    pub created_at: u64,
+    #[serde(default)]
+    pub delivered_at: Option<u64>,
+    #[serde(default)]
+    pub claimed_by: Option<String>,
+    #[serde(default)]
+    pub claim_until: Option<u64>,
+    #[serde(default)]
+    pub attempts: u32,
+}
+
+/// The outbox record of a job event: identifiers and state only, never inputs or results.
+fn job_outbox(job: &Value, seq: u64, ev: &Value) -> (String, Value) {
+    let id = job["id"].as_str().unwrap_or("");
+    (
+        format!("job:{id}:{seq}"),
+        serde_json::json!({"jobId": id, "projectId": job["projectId"], "kind": job["kind"], "state": job["state"],
+                           "event": ev["type"], "seq": seq, "at": ev["at"]}),
+    )
+}
+
+/// A held maintenance lock: one retention/reaper run at a time across processes.
+pub enum MaintenanceLock {
+    File,
+    /// A detached connection holding a session advisory lock; dropping it closes the
+    /// connection, which releases the lock even if the run panics.
+    #[cfg(feature = "postgres")]
+    Pg(sqlx::PgConnection),
+}
+
+/// A CAS object locked for collection: its pin is verified old and locked, so a concurrent
+/// write of the same digest waits until [`CasReap::commit`] (or a rollback on drop).
+pub enum CasReap {
+    File(String),
+    #[cfg(feature = "postgres")]
+    Pg(sqlx::Transaction<'static, sqlx::Postgres>, String),
+}
+
+impl CasReap {
+    /// Forget the pin after the object was deleted from the store.
+    pub async fn commit(self, db: &Db) -> DbResult<()> {
+        match (self, db) {
+            (CasReap::File(d), Db::File(f)) => {
+                f.state.lock().await.pins.remove(&d);
+                Ok(())
+            }
+            #[cfg(feature = "postgres")]
+            (CasReap::Pg(mut tx, d), _) => {
+                sqlx::query("DELETE FROM cl_cas WHERE digest = $1")
+                    .bind(&d)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                tx.commit().await.map_err(|e| e.to_string())
+            }
+            #[allow(unreachable_patterns)]
+            _ => Err("backend mismatch".into()),
+        }
+    }
+}
+
+impl FileDb {
+    fn persist_outbox(&self, st: &FileState) -> DbResult<()> {
+        write_atomic(
+            &self.root.join("outbox.json"),
+            &serde_json::to_vec(&st.outbox).map_err(|e| e.to_string())?,
+        )
+    }
+
+    fn persist_idem(&self, st: &FileState) -> DbResult<()> {
+        write_atomic(
+            &self.root.join("idempotency.json"),
+            &serde_json::to_vec(&st.idem).map_err(|e| e.to_string())?,
+        )
+    }
+
+    fn persist_deliveries(&self, st: &FileState) -> DbResult<()> {
+        write_atomic(
+            &self.root.join("deliveries.json"),
+            &serde_json::to_vec(&st.deliveries).map_err(|e| e.to_string())?,
+        )
+    }
+
+    fn object_path(&self, kind: &str, id: &str) -> PathBuf {
+        self.root
+            .join("objects")
+            .join(kind)
+            .join(format!("{id}.json"))
+    }
+
+    /// Put a document back as it was before a write whose events failed (best effort).
+    fn restore(
+        &self,
+        st: &mut FileState,
+        path: &Path,
+        key: (String, String),
+        before: Option<(String, Value)>,
+    ) {
+        match before {
+            Some((project, v)) => {
+                if let Ok(bytes) = serde_json::to_vec_pretty(&v) {
+                    let _ = write_atomic(path, &bytes);
+                }
+                st.objects.insert(key, (project, v));
+            }
+            None => {
+                let _ = std::fs::remove_file(path);
+                st.objects.remove(&key);
+            }
+        }
+    }
+
+    /// Append events to a job's log and the outbox (caller holds the state lock).
+    fn append_locked(
+        &self,
+        st: &mut FileState,
+        doc: &Value,
+        evs: Vec<Value>,
+    ) -> DbResult<Vec<u64>> {
+        use std::io::Write;
+        let job = doc["id"].as_str().unwrap_or("").to_string();
+        let p = self.root.join("events").join(format!("{job}.jsonl"));
+        std::fs::create_dir_all(p.parent().expect("dir")).map_err(|e| e.to_string())?;
+        let mut fh = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&p)
+            .map_err(|e| e.to_string())?;
+        let mut seqs = vec![];
+        let mut next_out = st.outbox.iter().map(|e| e.id).max().unwrap_or(0);
+        for mut ev in evs {
+            let log = st.events.entry(job.clone()).or_default();
+            let seq = log.len() as u64 + 1;
+            ev["seq"] = seq.into();
+            writeln!(
+                fh,
+                "{}",
+                serde_json::to_string(&ev).map_err(|e| e.to_string())?
+            )
+            .map_err(|e| e.to_string())?;
+            let (key, body) = job_outbox(doc, seq, &ev);
+            log.push(ev);
+            if !st.outbox.iter().any(|e| e.dedup_key == key) {
+                next_out += 1;
+                st.outbox.push(OutboxEntry {
+                    id: next_out,
+                    dedup_key: key,
+                    topic: "job.event".into(),
+                    body,
+                    created_at: now_ms(),
+                    delivered_at: None,
+                    claimed_by: None,
+                    claim_until: None,
+                    attempts: 0,
+                });
+            }
+            seqs.push(seq);
+        }
+        fh.sync_all().map_err(|e| e.to_string())?;
+        self.persist_outbox(st)?;
+        Ok(seqs)
+    }
+}
+
+#[cfg(feature = "postgres")]
+async fn pg_append_events(
+    tx: &mut sqlx::PgConnection,
+    doc: &Value,
+    evs: Vec<Value>,
+) -> DbResult<Vec<u64>> {
+    let job = doc["id"].as_str().unwrap_or("");
+    let (mut seq,): (i64,) =
+        sqlx::query_as("SELECT COALESCE(MAX(seq), 0) FROM cl_events WHERE job = $1")
+            .bind(job)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    let mut seqs = vec![];
+    for mut ev in evs {
+        seq += 1;
+        ev["seq"] = seq.into();
+        sqlx::query("INSERT INTO cl_events (job, seq, body) VALUES ($1, $2, $3)")
+            .bind(job)
+            .bind(seq)
+            .bind(sqlx::types::Json(&ev))
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        let (key, body) = job_outbox(doc, seq as u64, &ev);
+        sqlx::query("INSERT INTO cl_outbox (dedup_key, topic, body, created_at) VALUES ($1, 'job.event', $2, $3) ON CONFLICT (dedup_key) DO NOTHING")
+            .bind(key)
+            .bind(sqlx::types::Json(body))
+            .bind(now_ms() as i64)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        seqs.push(seq as u64);
+    }
+    Ok(seqs)
+}
+
+#[cfg(feature = "postgres")]
+#[allow(clippy::type_complexity)]
+type OutboxRow = (
+    i64,
+    String,
+    String,
+    sqlx::types::Json<Value>,
+    i64,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    i32,
+);
+
+#[cfg(feature = "postgres")]
+fn outbox_row(r: OutboxRow) -> OutboxEntry {
+    let (id, k, t, b, c, d, cb, cu, a) = r;
+    OutboxEntry {
+        id: id as u64,
+        dedup_key: k,
+        topic: t,
+        body: b.0,
+        created_at: c as u64,
+        delivered_at: d.map(|x| x as u64),
+        claimed_by: cb,
+        claim_until: cu.map(|x| x as u64),
+        attempts: a as u32,
+    }
+}
+
+impl Db {
+    /// Store a new job document together with its first events and their outbox entries in
+    /// one transaction (no job without its `queued` event, no event without its job).
+    pub async fn put_with_events(
+        &self,
+        kind: &str,
+        id: &str,
+        project: &str,
+        body: &Value,
+        events: Vec<Value>,
+    ) -> DbResult<Vec<u64>> {
+        if !safe(kind) || !safe(id) {
+            return Err("unsafe identifier".into());
+        }
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let path = f.object_path(kind, id);
+                let key = (kind.to_string(), id.to_string());
+                let before = st.objects.get(&key).cloned();
+                write_atomic(
+                    &path,
+                    &serde_json::to_vec_pretty(body).map_err(|e| e.to_string())?,
+                )?;
+                st.objects
+                    .insert(key.clone(), (project.into(), body.clone()));
+                f.append_locked(&mut st, body, events).inspect_err(|_| {
+                    // The events could not be stored: undo the document write.
+                    f.restore(&mut st, &path, key, before);
+                })
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let mut tx = p.pool.begin().await.map_err(|e| e.to_string())?;
+                sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                pg_put(&mut tx, kind, id, project, body).await?;
+                let seqs = pg_append_events(&mut tx, body, events).await?;
+                tx.commit().await.map_err(|e| e.to_string())?;
+                Ok(seqs)
+            }
+        }
+    }
+
+    /// [`Db::update`] that also appends the events `ev` derives from the stored document,
+    /// with their outbox entries, in the same transaction: a state change is never stored
+    /// without its event or the other way round. Returns the document and the event
+    /// sequence numbers, or None when the object is missing or `f` declined.
+    pub async fn update_with_events(
+        &self,
+        kind: &str,
+        id: &str,
+        f: impl FnOnce(&mut Value) -> bool + Send,
+        ev: impl FnOnce(&Value) -> Vec<Value> + Send,
+    ) -> DbResult<Option<(Value, Vec<u64>)>> {
+        if !safe(kind) || !safe(id) {
+            return Err("unsafe identifier".into());
+        }
+        match self {
+            Db::File(fdb) => {
+                let mut st = fdb.state.lock().await;
+                let key = (kind.to_string(), id.to_string());
+                let Some((project, mut v)) = st.objects.get(&key).cloned() else {
+                    return Ok(None);
+                };
+                if !f(&mut v) {
+                    return Ok(None);
+                }
+                let before = st.objects.get(&key).cloned();
+                let path = fdb.object_path(kind, id);
+                write_atomic(
+                    &path,
+                    &serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?,
+                )?;
+                st.objects.insert(key.clone(), (project, v.clone()));
+                let evs = ev(&v);
+                let seqs = fdb.append_locked(&mut st, &v, evs).inspect_err(|_| {
+                    fdb.restore(&mut st, &path, key, before);
+                })?;
+                Ok(Some((v, seqs)))
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let mut tx = p.pool.begin().await.map_err(|e| e.to_string())?;
+                // The per-job lock of append_event first, then the row: one order everywhere.
+                sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let row: Option<(String, String)> = sqlx::query_as(
+                    "SELECT project, COALESCE(doc, body::text) FROM cl_objects WHERE kind = $1 AND id = $2 FOR UPDATE",
+                )
+                .bind(kind)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+                let Some((project, text)) = row else {
+                    return Ok(None);
+                };
+                let mut v = parse_doc(&text)?;
+                if !f(&mut v) {
+                    return Ok(None);
+                }
+                pg_put(&mut tx, kind, id, &project, &v).await?;
+                let evs = ev(&v);
+                let seqs = pg_append_events(&mut tx, &v, evs).await?;
+                tx.commit().await.map_err(|e| e.to_string())?;
+                Ok(Some((v, seqs)))
+            }
+        }
+    }
+
+    /// Claim up to `limit` undelivered outbox entries for `owner` for `lease_ms` (entries
+    /// claimed by a dispatcher that stopped become claimable again when the lease ends).
+    pub async fn outbox_claim(
+        &self,
+        owner: &str,
+        limit: usize,
+        lease_ms: u64,
+    ) -> DbResult<Vec<OutboxEntry>> {
+        let now = now_ms();
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let mut out = vec![];
+                for e in st.outbox.iter_mut() {
+                    if out.len() == limit {
+                        break;
+                    }
+                    if e.delivered_at.is_none() && e.claim_until.is_none_or(|u| u < now) {
+                        e.claimed_by = Some(owner.into());
+                        e.claim_until = Some(now + lease_ms);
+                        e.attempts += 1;
+                        out.push(e.clone());
+                    }
+                }
+                if !out.is_empty() {
+                    f.persist_outbox(&st)?;
+                }
+                Ok(out)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let rows: Vec<OutboxRow> = sqlx::query_as(
+                    "UPDATE cl_outbox SET claimed_by = $1, claim_until = $2, attempts = attempts + 1 WHERE id IN (SELECT id FROM cl_outbox WHERE delivered_at IS NULL AND (claim_until IS NULL OR claim_until < $3) ORDER BY id LIMIT $4 FOR UPDATE SKIP LOCKED) RETURNING id, dedup_key, topic, body, created_at, delivered_at, claimed_by, claim_until, attempts",
+                )
+                .bind(owner)
+                .bind((now + lease_ms) as i64)
+                .bind(now as i64)
+                .bind(limit as i64)
+                .fetch_all(&p.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                let mut out: Vec<OutboxEntry> = rows.into_iter().map(outbox_row).collect();
+                out.sort_by_key(|e| e.id);
+                Ok(out)
+            }
+        }
+    }
+
+    /// Mark an entry delivered (only by the dispatcher that holds its claim).
+    pub async fn outbox_ack(&self, id: u64, owner: &str) -> DbResult<bool> {
+        let now = now_ms();
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let Some(e) = st.outbox.iter_mut().find(|e| e.id == id) else {
+                    return Ok(false);
+                };
+                if e.delivered_at.is_some() || e.claimed_by.as_deref() != Some(owner) {
+                    return Ok(false);
+                }
+                e.delivered_at = Some(now);
+                f.persist_outbox(&st)?;
+                Ok(true)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let r = sqlx::query("UPDATE cl_outbox SET delivered_at = $3 WHERE id = $1 AND claimed_by = $2 AND delivered_at IS NULL")
+                    .bind(id as i64)
+                    .bind(owner)
+                    .bind(now as i64)
+                    .execute(&p.pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(r.rows_affected() == 1)
+            }
+        }
+    }
+
+    /// Every outbox entry, oldest first (inspection and tests).
+    pub async fn outbox(&self) -> DbResult<Vec<OutboxEntry>> {
+        match self {
+            Db::File(f) => Ok(f.state.lock().await.outbox.clone()),
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let rows: Vec<OutboxRow> = sqlx::query_as(
+                    "SELECT id, dedup_key, topic, body, created_at, delivered_at, claimed_by, claim_until, attempts FROM cl_outbox ORDER BY id",
+                )
+                .fetch_all(&p.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(outbox_row).collect())
+            }
+        }
+    }
+
+    /// Delete one document; true if it existed.
+    pub async fn delete(&self, kind: &str, id: &str) -> DbResult<bool> {
+        if !safe(kind) || !safe(id) {
+            return Err("unsafe identifier".into());
+        }
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let had = st.objects.remove(&(kind.into(), id.into())).is_some();
+                match std::fs::remove_file(f.object_path(kind, id)) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.to_string()),
+                }
+                Ok(had)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let r = sqlx::query("DELETE FROM cl_objects WHERE kind = $1 AND id = $2")
+                    .bind(kind)
+                    .bind(id)
+                    .execute(&p.pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(r.rows_affected() == 1)
+            }
+        }
+    }
+
+    /// Delete a job's event log and its outbox entries.
+    pub async fn delete_events(&self, job: &str) -> DbResult<()> {
+        if !safe(job) {
+            return Err("unsafe identifier".into());
+        }
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                st.events.remove(job);
+                let prefix = format!("job:{job}:");
+                let before = st.outbox.len();
+                st.outbox.retain(|e| !e.dedup_key.starts_with(&prefix));
+                if st.outbox.len() != before {
+                    f.persist_outbox(&st)?;
+                }
+                match std::fs::remove_file(f.root.join("events").join(format!("{job}.jsonl"))) {
+                    Ok(()) => Ok(()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(e) => Err(e.to_string()),
+                }
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let mut tx = p.pool.begin().await.map_err(|e| e.to_string())?;
+                sqlx::query("DELETE FROM cl_events WHERE job = $1")
+                    .bind(job)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                sqlx::query("DELETE FROM cl_outbox WHERE dedup_key LIKE $1")
+                    .bind(format!("job:{job}:%"))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                tx.commit().await.map_err(|e| e.to_string())
+            }
+        }
+    }
+
+    /// Delete idempotency records that point at any of `refs` (objects that were deleted).
+    pub async fn delete_idempotency_refs(&self, refs: &[String]) -> DbResult<usize> {
+        if refs.is_empty() {
+            return Ok(0);
+        }
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let set: std::collections::BTreeSet<&String> = refs.iter().collect();
+                let before = st.idem.len();
+                st.idem.retain(|_, (_, r, _)| !set.contains(r));
+                let n = before - st.idem.len();
+                if n > 0 {
+                    f.persist_idem(&st)?;
+                }
+                Ok(n)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let r = sqlx::query("DELETE FROM cl_idempotency WHERE ref = ANY($1)")
+                    .bind(refs)
+                    .execute(&p.pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(r.rows_affected() as usize)
+            }
+        }
+    }
+
+    /// Idempotency records reserved before `cutoff_ms` are forgotten (far past any client
+    /// retry window); returns how many.
+    pub async fn expire_idempotency(&self, cutoff_ms: u64) -> DbResult<usize> {
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let before = st.idem.len();
+                st.idem.retain(|_, (_, _, at)| *at >= cutoff_ms);
+                let n = before - st.idem.len();
+                if n > 0 {
+                    f.persist_idem(&st)?;
+                }
+                Ok(n)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let r = sqlx::query(
+                    "DELETE FROM cl_idempotency WHERE created_at < to_timestamp($1::double precision / 1000)",
+                )
+                .bind(cutoff_ms as i64)
+                .execute(&p.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(r.rows_affected() as usize)
+            }
+        }
+    }
+
+    /// Webhook delivery and signature records received before `cutoff_ms` are forgotten.
+    pub async fn expire_deliveries(&self, cutoff_ms: u64) -> DbResult<usize> {
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let before = st.deliveries.len();
+                st.deliveries.retain(|_, at| *at >= cutoff_ms);
+                let n = before - st.deliveries.len();
+                if n > 0 {
+                    f.persist_deliveries(&st)?;
+                }
+                Ok(n)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let r = sqlx::query("DELETE FROM cl_deliveries WHERE received_at < $1")
+                    .bind(cutoff_ms as i64)
+                    .execute(&p.pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(r.rows_affected() as usize)
+            }
+        }
+    }
+
+    /// Drop delivered outbox entries older than `delivered_cutoff_ms` and undelivered ones
+    /// older than `pending_cutoff_ms`; returns (delivered, undelivered) counts.
+    pub async fn expire_outbox(
+        &self,
+        delivered_cutoff_ms: u64,
+        pending_cutoff_ms: u64,
+    ) -> DbResult<(usize, usize)> {
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let (mut d, mut u) = (0, 0);
+                st.outbox.retain(|e| match e.delivered_at {
+                    Some(at) if at < delivered_cutoff_ms => {
+                        d += 1;
+                        false
+                    }
+                    None if e.created_at < pending_cutoff_ms => {
+                        u += 1;
+                        false
+                    }
+                    _ => true,
+                });
+                if d + u > 0 {
+                    f.persist_outbox(&st)?;
+                }
+                Ok((d, u))
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let d = sqlx::query(
+                    "DELETE FROM cl_outbox WHERE delivered_at IS NOT NULL AND delivered_at < $1",
+                )
+                .bind(delivered_cutoff_ms as i64)
+                .execute(&p.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                let u = sqlx::query(
+                    "DELETE FROM cl_outbox WHERE delivered_at IS NULL AND created_at < $1",
+                )
+                .bind(pending_cutoff_ms as i64)
+                .execute(&p.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok((d.rows_affected() as usize, u.rows_affected() as usize))
+            }
+        }
+    }
+
+    /// Delete the event logs of jobs that no longer exist, once their last event is older
+    /// than `cutoff_ms`.
+    pub async fn delete_orphan_events(&self, cutoff_ms: u64) -> DbResult<usize> {
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let orphans: Vec<String> = st
+                    .events
+                    .iter()
+                    .filter(|(job, evs)| {
+                        !st.objects
+                            .contains_key(&("job".to_string(), (*job).clone()))
+                            && evs
+                                .last()
+                                .and_then(|e| e["at"].as_u64())
+                                .is_some_and(|at| at < cutoff_ms)
+                    })
+                    .map(|(j, _)| j.clone())
+                    .collect();
+                for j in &orphans {
+                    st.events.remove(j);
+                    let _ = std::fs::remove_file(f.root.join("events").join(format!("{j}.jsonl")));
+                }
+                Ok(orphans.len())
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let r = sqlx::query(
+                    "DELETE FROM cl_events e WHERE NOT EXISTS (SELECT 1 FROM cl_objects o WHERE o.kind = 'job' AND o.id = e.job) AND NOT EXISTS (SELECT 1 FROM cl_events n WHERE n.job = e.job AND NOT (CASE WHEN n.body->>'at' ~ '^[0-9]{1,18}$' THEN (n.body->>'at')::bigint < $1 ELSE false END))",
+                )
+                .bind(cutoff_ms as i64)
+                .execute(&p.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(r.rows_affected() as usize)
+            }
+        }
+    }
+
+    /// The directory of the file store (None for PostgreSQL).
+    pub fn file_root(&self) -> Option<PathBuf> {
+        match self {
+            Db::File(f) => Some(f.root.clone()),
+            #[cfg(feature = "postgres")]
+            Db::Pg(_) => None,
+        }
+    }
+
+    /// Every document kind present.
+    pub async fn kinds(&self) -> DbResult<Vec<String>> {
+        match self {
+            Db::File(f) => {
+                let st = f.state.lock().await;
+                let mut ks: Vec<String> = st.objects.keys().map(|(k, _)| k.clone()).collect();
+                ks.dedup();
+                Ok(ks)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let rows: Vec<(String,)> =
+                    sqlx::query_as("SELECT DISTINCT kind FROM cl_objects ORDER BY kind")
+                        .fetch_all(&p.pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(|r| r.0).collect())
+            }
+        }
+    }
+
+    /// Every CAS digest referenced by a live document. Audit records name digests but do not
+    /// hold them. See [`crate::cas::refs_in`] for what counts as a reference.
+    pub async fn live_cas_refs(&self) -> DbResult<std::collections::BTreeSet<String>> {
+        let mut out = std::collections::BTreeSet::new();
+        for kind in self.kinds().await? {
+            if kind == "audit" {
+                continue;
+            }
+            let mut after: Option<String> = None;
+            loop {
+                let page = self.list(&kind, None, after.as_deref(), 500).await?;
+                for v in &page {
+                    crate::cas::refs_in(v, &mut out);
+                }
+                match page.last().and_then(|v| v["id"].as_str()) {
+                    Some(id) if page.len() == 500 => after = Some(id.to_string()),
+                    _ => break,
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Record that `digest` is being written now. Called before the object is written; a
+    /// collector holding this digest makes the call wait until it is done.
+    pub async fn cas_pin(&self, digest: &str, size: u64, now: u64) -> DbResult<()> {
+        match self {
+            Db::File(f) => {
+                f.state.lock().await.pins.insert(digest.to_string(), now);
+                Ok(())
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                sqlx::query("INSERT INTO cl_cas (digest, size, touched_at) VALUES ($1, $2, $3) ON CONFLICT (digest) DO UPDATE SET touched_at = GREATEST(cl_cas.touched_at, EXCLUDED.touched_at), size = EXCLUDED.size")
+                    .bind(digest)
+                    .bind(size as i64)
+                    .bind(now as i64)
+                    .execute(&p.pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Pinned digests with their last write.
+    pub async fn cas_pins(&self) -> DbResult<Vec<(String, u64)>> {
+        match self {
+            Db::File(f) => Ok(f
+                .state
+                .lock()
+                .await
+                .pins
+                .iter()
+                .map(|(d, t)| (d.clone(), *t))
+                .collect()),
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let rows: Vec<(String, i64)> =
+                    sqlx::query_as("SELECT digest, touched_at FROM cl_cas ORDER BY digest")
+                        .fetch_all(&p.pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(|(d, t)| (d, t as u64)).collect())
+            }
+        }
+    }
+
+    /// Lock `digest` for collection if it was last written before `cutoff_ms` (an object
+    /// without a pin counts from `stored_at_ms`, its time in the store). None: written
+    /// recently, keep it. The caller deletes the object, then commits the returned lock.
+    pub async fn cas_reap_begin(
+        &self,
+        digest: &str,
+        cutoff_ms: u64,
+        stored_at_ms: u64,
+    ) -> DbResult<Option<CasReap>> {
+        match self {
+            Db::File(f) => {
+                let st = f.state.lock().await;
+                let touched = st.pins.get(digest).copied().unwrap_or(stored_at_ms);
+                Ok((touched < cutoff_ms).then(|| CasReap::File(digest.to_string())))
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let mut tx = p.pool.begin().await.map_err(|e| e.to_string())?;
+                sqlx::query("INSERT INTO cl_cas (digest, size, touched_at) VALUES ($1, 0, $2) ON CONFLICT (digest) DO NOTHING")
+                    .bind(digest)
+                    .bind(stored_at_ms as i64)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let (touched,): (i64,) =
+                    sqlx::query_as("SELECT touched_at FROM cl_cas WHERE digest = $1 FOR UPDATE")
+                        .bind(digest)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                if touched as u64 >= cutoff_ms {
+                    return Ok(None);
+                }
+                Ok(Some(CasReap::Pg(tx, digest.to_string())))
+            }
+        }
+    }
+
+    /// Forget pins of digests the store does not hold that were last written before
+    /// `cutoff_ms` (writes that failed after pinning).
+    pub async fn cas_unpin_stale(&self, digests: &[String], cutoff_ms: u64) -> DbResult<usize> {
+        if digests.is_empty() {
+            return Ok(0);
+        }
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let mut n = 0;
+                for d in digests {
+                    if st.pins.get(d).is_some_and(|t| *t < cutoff_ms) {
+                        st.pins.remove(d);
+                        n += 1;
+                    }
+                }
+                Ok(n)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let r =
+                    sqlx::query("DELETE FROM cl_cas WHERE digest = ANY($1) AND touched_at < $2")
+                        .bind(digests)
+                        .bind(cutoff_ms as i64)
+                        .execute(&p.pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                Ok(r.rows_affected() as usize)
+            }
+        }
+    }
+
+    /// Take the maintenance lock if no other process holds it (one retention and reaper
+    /// run at a time per metadata store).
+    pub async fn try_maintenance_lock(&self) -> DbResult<Option<MaintenanceLock>> {
+        match self {
+            Db::File(_) => Ok(Some(MaintenanceLock::File)),
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let mut c = p.pool.acquire().await.map_err(|e| e.to_string())?.detach();
+                let (ok,): (bool,) =
+                    sqlx::query_as("SELECT pg_try_advisory_lock(hashtext(current_schema() || '.contractlens.maintenance'))")
+                        .fetch_one(&mut c)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                Ok(ok.then_some(MaintenanceLock::Pg(c)))
+            }
+        }
+    }
+}
+
+impl MaintenanceLock {
+    /// Release explicitly (dropping the lock closes its connection, which releases it too).
+    pub async fn release(self) {
+        #[cfg(feature = "postgres")]
+        if let MaintenanceLock::Pg(mut c) = self {
+            let _ = sqlx::query("SELECT pg_advisory_unlock(hashtext(current_schema() || '.contractlens.maintenance'))")
+                .execute(&mut c)
+                .await;
+            use sqlx::Connection;
+            let _ = c.close().await;
+        }
     }
 }

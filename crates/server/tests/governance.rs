@@ -770,10 +770,11 @@ async fn changing_mode_requires_reverification() {
     let v1 = v1["id"].as_str().unwrap().to_string();
     let j1 = verify_as(&t, None, &v1).await;
     assert_eq!(j1["result"]["verdict"], "verified", "{j1}");
-    // The same mapping as a bijection: a new contract (mode changed), approved explicitly.
+    // The same mapping as a bijection: a new contract (mode changed), approved explicitly. A
+    // bijection needs closed records, so the open ones are closed by reviewed domain rules.
     let bij = ID_ONLY.replace(
         "mode: preserve_selected\npreserve: [id]\n",
-        "mode: bijective\n",
+        "mode: bijective\ndomain:\n  $: {closed: true}\ntargetDomain:\n  $: {closed: true}\nlossPolicy: {reviewer: domain-owner}\n",
     );
     let r2 = t
         .ok(

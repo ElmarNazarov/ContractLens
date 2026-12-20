@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: number-to-text
+source: src#Row
+target: tgt#T
+mode: preserve_selected
+preserve: [n]
+mapping:
+  text: {op: to_string, value: {op: field, path: n}}
