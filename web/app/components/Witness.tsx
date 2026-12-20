@@ -94,7 +94,7 @@ export function Repairs({ repairs }: { repairs: Json[] }) {
               {r.requiresReview && <span className="chip">{t("repair.review")}</span>}
               {r.requiresRerun && <span className="chip">{t("repair.rerun")}</span>}
             </div>
-            <pre className="witness">{r.patch}</pre>
+            <pre className="witness" tabIndex={0} aria-label={r.summary}>{r.patch}</pre>
             <CopyButton text={String(r.patch ?? "")} label={t("repair.copyLabel")} />
           </li>
         ))}
