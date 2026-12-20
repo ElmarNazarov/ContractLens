@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Order",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "status", "warehouse"],
+  "properties": {
+    "id": {"type": "string", "maxLength": 20},
+    "status": {"type": "string", "enum": ["open", "shipped", "cancelled"]},
+    "warehouse": {"type": "string", "maxLength": 8},
+    "internal_note": {"type": ["string", "null"], "maxLength": 200}
+  }
+}

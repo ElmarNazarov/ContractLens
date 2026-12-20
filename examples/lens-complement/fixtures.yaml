@@ -1,0 +1,10 @@
+fixtures:
+  - name: open order view
+    input: {id: O-1, status: open, warehouse: W1}
+    expect: {id: O-1, status: open}
+  - name: put(get(order)) restores the warehouse and the note
+    kind: lens_put_get
+    input: {id: O-2, status: shipped, warehouse: W7, internal_note: fragile}
+  - name: a null note survives the lens
+    kind: lens_put_get
+    input: {id: O-3, status: cancelled, warehouse: W2, internal_note: null}

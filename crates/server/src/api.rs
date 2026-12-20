@@ -1114,7 +1114,7 @@ pub(crate) async fn check_text(
     text: &str,
     pins: &BTreeMap<String, String>,
 ) -> ApiResult<Value> {
-    let (spec, _) = parse_mapping(text, &Limits::for_mappings()).map_err(|d| {
+    let (spec, parsed) = parse_mapping(text, &Limits::for_mappings()).map_err(|d| {
         Problem::invalid("invalid mapping").with_fields(
             d.iter()
                 .map(|x| serde_json::to_value(x).expect("diag"))
@@ -1149,11 +1149,12 @@ pub(crate) async fn check_text(
     };
     let (srid, src, ssets) = resolve(spec.source.schema()).await?;
     let (trid, tgt, tsets) = resolve(spec.target.schema()).await?;
-    let (ir, diags) = compile(&CompileInput {
+    let (ir, mut diags) = compile(&CompileInput {
         spec: &spec,
         source: &src,
         target: &tgt,
     });
+    contractlens_core::dsl::attach_spans(&parsed, &mut diags);
     Ok(json!({
         "spec": spec, "sourceSchemaRevisionId": srid, "targetSchemaRevisionId": trid,
         "annotationSets": {"source": ssets, "target": tsets},

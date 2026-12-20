@@ -608,12 +608,13 @@ impl Ty {
         }
     }
 
-    /// Look up a nested field type by path.
+    /// Look up a nested field type by path. An empty path names no field (`None`).
     pub fn field_at(&self, path: &[String]) -> Option<&Field> {
         let Ty::Record { fields, .. } = self else {
             return None;
         };
-        let f = fields.iter().find(|f| f.name == path[0])?;
+        let first = path.first()?;
+        let f = fields.iter().find(|f| &f.name == first)?;
         if path.len() == 1 {
             Some(f)
         } else {
@@ -625,7 +626,8 @@ impl Ty {
         let Ty::Record { fields, .. } = self else {
             return None;
         };
-        let f = fields.iter_mut().find(|f| f.name == path[0])?;
+        let first = path.first()?;
+        let f = fields.iter_mut().find(|f| &f.name == first)?;
         if path.len() == 1 {
             Some(f)
         } else {
@@ -700,6 +702,10 @@ fn ceil_rescale(u: i128, s: u32, to: u32) -> Option<i128> {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AnnotationSet {
+    /// Logical name of the schema the set was reviewed for (the project schema name). A set
+    /// that names a schema whose digest has changed is stale and blocks, instead of silently
+    /// disappearing.
+    pub schema: String,
     pub schema_digest: String,
     #[serde(default)]
     pub revision: u32,
@@ -711,42 +717,95 @@ pub struct AnnotationSet {
     pub fields: BTreeMap<String, Annotations>,
 }
 
+/// The only equality relation the proofs and the runtime implement. Any other declared relation
+/// (case-insensitive, trimmed, ...) needs a reviewed quotient that does not exist yet.
+pub const EXACT_EQUALITY: &str = "exact";
+
 impl AnnotationSet {
-    /// Apply approved annotations to a schema; returns diagnostics for unknown paths.
+    /// Whether this set was written for the schema with the given logical name.
+    pub fn names(&self, schema_name: &str) -> bool {
+        self.schema == schema_name
+    }
+
+    /// Apply approved annotations to a schema. Nothing is applied unless the whole set is
+    /// valid: approved, with a reviewer, for this schema revision, with known fields and
+    /// supported equality relations. Errors (`ANNOTATIONS_*`, `ANNOTATION_*`) make the
+    /// compiler refuse mappings over the schema (`SCHEMA_ANNOTATIONS_INVALID`).
     pub fn apply(&self, schema: &mut SchemaIr) -> Vec<Diagnostic> {
         let mut d = vec![];
         if !self.approved {
             d.push(Diagnostic::warning(
                 "ANNOTATIONS_UNAPPROVED",
                 "",
-                "annotation set is not approved; not applied",
+                format!(
+                    "annotation set for '{}' is not approved; not applied",
+                    self.schema
+                ),
+            ));
+            return d;
+        }
+        if self.reviewer.as_deref().is_none_or(|r| r.trim().is_empty()) {
+            d.push(Diagnostic::error(
+                "ANNOTATIONS_REVIEWER_REQUIRED",
+                "/reviewer",
+                format!(
+                    "annotation set for '{}' is marked approved but names no reviewer",
+                    self.schema
+                ),
             ));
             return d;
         }
         if self.schema_digest != schema.source_digest {
             d.push(Diagnostic::error(
                 "ANNOTATIONS_STALE",
-                "",
-                "annotation set was reviewed for a different schema revision",
+                "/schemaDigest",
+                format!(
+                    "annotation set for '{}' was reviewed for schema digest {}, but the schema is now {}; re-review the annotations",
+                    self.schema, self.schema_digest, schema.source_digest
+                ),
             ));
             return d;
         }
+        let esc = |k: &str| k.replace('~', "~0").replace('/', "~1");
+        let mut targets = vec![];
         for (k, a) in &self.fields {
+            let at = format!("/fields/{}", esc(k));
+            if let Some(e) = &a.equality
+                && e != EXACT_EQUALITY
+            {
+                d.push(Diagnostic::error(
+                    "ANNOTATION_EQUALITY_UNSUPPORTED",
+                    &at,
+                    format!("equality relation '{e}' is not supported; only '{EXACT_EQUALITY}' is certified"),
+                ));
+            }
             let parts: Vec<String> = k.split('.').map(String::from).collect();
-            let ok = schema.entities.get_mut(&parts[0]).and_then(|t| {
-                if parts.len() > 1 {
-                    t.field_at_mut(&parts[1..])
-                } else {
-                    None
-                }
-            });
-            match ok {
-                Some(f) => f.annotations = a.clone(),
-                None => d.push(Diagnostic::error(
+            let known = parts.len() > 1
+                && schema
+                    .entities
+                    .get(&parts[0])
+                    .and_then(|t| t.field_at(&parts[1..]))
+                    .is_some();
+            if known {
+                targets.push((parts, a));
+            } else {
+                d.push(Diagnostic::error(
                     "ANNOTATION_UNKNOWN_FIELD",
-                    k.clone(),
-                    "annotated field does not exist",
-                )),
+                    &at,
+                    format!("annotated field '{k}' does not exist"),
+                ));
+            }
+        }
+        if crate::diag::has_errors(&d) {
+            return d;
+        }
+        for (parts, a) in targets {
+            if let Some(f) = schema
+                .entities
+                .get_mut(&parts[0])
+                .and_then(|t| t.field_at_mut(&parts[1..]))
+            {
+                f.annotations = a.clone();
             }
         }
         d

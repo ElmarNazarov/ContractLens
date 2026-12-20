@@ -1,5 +1,5 @@
 {
-  "note": "Metric contract shared by the server (exporter) and the dashboards/alerts in this folder (spec \u00a711, \u00a717.3). Labels are bounded enums only: never project, mapping, field, job or user identifiers, schema text, sample values or tokens.",
+  "note": "Metric contract shared by the server exporter (crates/server/src/metrics.rs, documented in docs/operations/metrics.md) and the dashboards and alerts in this folder (spec §11, §17.3). check_contract.py keeps the three in step. Labels are bounded enums only: never project, mapping, field, job or user identifiers, schema text, sample values or tokens.",
   "metrics": {
     "contractlens_http_requests_total": {
       "type": "counter",
@@ -23,7 +23,7 @@
         "kind",
         "state"
       ],
-      "help": "Jobs by kind (verify, compile, drift, compose, bundle) and state (queued, running, succeeded, failed, cancelled)."
+      "help": "Jobs in the metadata store by kind (verification, compile, drift, bundle_replay) and state (queued, running, succeeded, failed, cancelled), read from the store at scrape time."
     },
     "contractlens_job_duration_seconds": {
       "type": "histogram",
@@ -31,7 +31,7 @@
         "kind",
         "outcome"
       ],
-      "help": "Job wall time by kind and outcome."
+      "help": "Job run wall time by kind and outcome (succeeded, failed, cancelled, released by a draining worker, lost when another worker took the lease)."
     },
     "contractlens_obligations_total": {
       "type": "counter",
@@ -43,12 +43,12 @@
     "contractlens_solver_duration_seconds": {
       "type": "histogram",
       "labels": [],
-      "help": "Solver wall time per obligation."
+      "help": "Time per proof obligation (solver and witness replay)."
     },
     "contractlens_solver_timeouts_total": {
       "type": "counter",
       "labels": [],
-      "help": "Solver runs that hit the time or memory cap."
+      "help": "Obligations left UNKNOWN because the solver hit its time limit."
     },
     "contractlens_witnesses_total": {
       "type": "counter",
@@ -67,41 +67,80 @@
       "labels": [],
       "help": "Job leases that expired before the worker finished (crash or stall)."
     },
+    "contractlens_jobs_released_total": {
+      "type": "counter",
+      "labels": [],
+      "help": "Running jobs handed back to the queue by a draining worker."
+    },
     "contractlens_stale_results_total": {
       "type": "counter",
       "labels": [],
-      "help": "Results and artifacts marked stale by drift or a semantics change."
+      "help": "Verification results invalidated by drift checks."
     },
     "contractlens_artifact_bytes_total": {
       "type": "counter",
       "labels": [
         "target"
       ],
-      "help": "Compiled artifact bytes by target (wasm, python, typescript, bundle)."
+      "help": "Compiled artifact bytes stored, by target (wasm, python, typescript)."
     },
     "contractlens_provider_calls_total": {
       "type": "counter",
       "labels": [
         "outcome"
       ],
-      "help": "AI provider calls by outcome (ok, denied, error, timeout, budget)."
+      "help": "Model-provider calls through the AI worker by outcome (ok, error, denied for missing consent, budget for a spent daily quota)."
+    },
+    "contractlens_quota_rejections_total": {
+      "type": "counter",
+      "labels": [
+        "quota"
+      ],
+      "help": "Requests refused by a quota (queued_jobs, storage_bytes, model_calls, profile)."
+    },
+    "contractlens_webhook_rejections_total": {
+      "type": "counter",
+      "labels": [
+        "reason"
+      ],
+      "help": "Webhook deliveries refused (signature, stale, replay, unbound, format)."
     },
     "contractlens_cas_bytes": {
       "type": "gauge",
       "labels": [],
-      "help": "Bytes held in the content-addressed store."
+      "help": "Bytes in the local content-addressed store (measured at most once a minute)."
     },
     "contractlens_retention_purged_total": {
       "type": "counter",
       "labels": [
         "class"
       ],
-      "help": "Objects purged by retention class (evidence, raw, audit)."
+      "help": "Objects removed by retention, by retention class."
+    },
+    "contractlens_draining": {
+      "type": "gauge",
+      "labels": [],
+      "help": "1 while this process drains after SIGTERM."
     },
     "contractlens_backup_last_success_timestamp_seconds": {
       "type": "gauge",
       "labels": [],
-      "help": "Unix time of the last successful backup, written by the backup script as a node_exporter textfile."
+      "help": "Unix time of the last successful backup, from a *.prom file in telemetry.metricsTextfileDir (or a node_exporter textfile collector)."
+    },
+    "contractlens_backup_duration_seconds": {
+      "type": "gauge",
+      "labels": [],
+      "help": "Duration of the last backup, from the backup textfile."
+    },
+    "contractlens_backup_bytes": {
+      "type": "gauge",
+      "labels": [],
+      "help": "Size of the last backup, from the backup textfile."
+    },
+    "contractlens_restore_drill_last_success_timestamp_seconds": {
+      "type": "gauge",
+      "labels": [],
+      "help": "Unix time of the last successful restore check, from the restore-drill textfile."
     }
   },
   "forbiddenLabels": [
@@ -121,17 +160,18 @@
     "tenant"
   ],
   "alertTopics": {
-    "backlog": "\u00a717.3 backlog: queue depth above the admission budget",
-    "lease-expiry": "\u00a717.3 lease expiry: crashed or stalled workers",
-    "worker-leak": "\u00a713 worker leaks: running jobs without completions",
-    "resource-limits": "\u00a717.3 resource limits: job failures, API errors and latency",
-    "proof-integrity": "\u00a78.2 a witness that fails interpreter replay (P0)",
-    "solver-timeouts": "\u00a713 solver timeouts and slow solver runs",
-    "stale-artifacts": "\u00a713 stale artifacts and results",
-    "provider-failures": "\u00a717.3 provider failures (AI providers)",
-    "cleanup": "\u00a717.3 cleanup: CAS growth without retention",
-    "backup": "\u00a717.3 backup: stale or missing backups",
-    "data-gap": "\u00a717.3 data gap/coverage: scrape targets or metrics missing"
+    "backlog": "§17.3 backlog: queue depth above the admission budget",
+    "lease-expiry": "§17.3 lease expiry: crashed or stalled workers",
+    "worker-leak": "§13 worker leaks: running jobs without completions",
+    "resource-limits": "§17.3 resource limits: job failures, API errors and latency",
+    "proof-integrity": "§8.2 a witness that fails interpreter replay (P0)",
+    "solver-timeouts": "§13 solver timeouts and slow solver runs",
+    "stale-artifacts": "§13 stale artifacts and results",
+    "provider-failures": "§17.3 provider failures (AI providers)",
+    "cleanup": "§17.3 cleanup: CAS growth without retention",
+    "backup": "§17.3 backup: stale or missing backups and restore checks",
+    "data-gap": "§17.3 data gap/coverage: scrape targets or metrics missing",
+    "webhook-abuse": "§17.3 replay/forgery: webhook deliveries refused for bad signatures or replays"
   },
   "severities": [
     "critical",

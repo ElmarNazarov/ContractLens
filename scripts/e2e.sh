@@ -36,7 +36,7 @@ REJ=$("$CL" --json results | python3 -c 'import json,sys; print(next(r["id"] for
 expect 2 "witness fixtures refuse to pin a rejected mapping" "$CL" fixtures export "$REJ" --out witness-fixtures.yaml
 grep_last "APPROVAL_REQUIRED"
 expect 0 "witness -> versioned regression fixtures" "$CL" fixtures export "$REJ" --mapping mappings/order-to-invoice.explicit-loss.yaml --out witness-fixtures.yaml
-grep -q "contractlens.io/v1 WitnessFixtures" witness-fixtures.yaml || { echo "FAIL witness fixtures lack the format version"; FAIL=1; }
+grep -q 'format: "contractlens.io/v1 Fixtures"' witness-fixtures.yaml || { echo "FAIL witness fixtures lack the format version"; FAIL=1; }
 expect 0 "witness regression fixtures run" "$CL" test mappings/order-to-invoice.explicit-loss.yaml --fixtures witness-fixtures.yaml
 grep_last "0 failed"
 expect 0 "keygen" "$CL" bundle keygen keys/team
@@ -179,6 +179,155 @@ expect 2 "init twice conflicts" "$CL" init .
 expect 0 "suggest draft" "$CL" mapping suggest --source "$WORK/examples/status-collision/schemas/erp-openapi.yaml#Order" --target "$WORK/examples/status-collision/schemas/accounting.schema.json#Invoice"
 grep_last "review before approval"
 expect 2 "model suggestions are opt-in" "$CL" mapping suggest --source a --target b --model
+
+
+# ---------------------------------------------------------------- artifacts (W3: CL-FR-28/29/31)
+# offline <cmd...>: run without network. A user + network namespace when the kernel allows it;
+# otherwise (default Docker seccomp) every socket connect and DNS lookup of Python and Node
+# processes raises, so any network use by the generated packages fails the step.
+mkdir -p "$WORK/nonet"
+cat > "$WORK/nonet/sitecustomize.py" <<'PY'
+import socket
+def _deny(*a, **k):
+    raise OSError("network disabled for this offline step")
+socket.socket.connect = socket.socket.connect_ex = _deny
+socket.create_connection = socket.getaddrinfo = socket.gethostbyname = _deny
+PY
+cat > "$WORK/nonet/deny.mjs" <<'JS'
+import net from 'node:net'; import dns from 'node:dns'; import tls from 'node:tls';
+const deny = () => { throw new Error('network disabled for this offline step'); };
+net.connect = net.createConnection = tls.connect = deny;
+net.Socket.prototype.connect = deny;
+dns.lookup = dns.resolve = deny; dns.promises.lookup = dns.promises.resolve = deny;
+globalThis.fetch = deny;
+JS
+offline() {
+  if unshare -rn true 2>/dev/null; then unshare -rn "$@"; else
+    env PYTHONPATH="$WORK/nonet${PYTHONPATH:+:$PYTHONPATH}" NODE_OPTIONS="--import=$WORK/nonet/deny.mjs" "$@"
+  fi
+}
+if unshare -rn true 2>/dev/null; then echo "offline steps: network namespace"; else echo "offline steps: socket/DNS denial in Python and Node (no user namespaces here)"; fi
+expect 1 "offline guard denies network" offline python3 -c "import socket; socket.create_connection(('192.0.2.1', 80), timeout=1)"
+HAVE_WASMTIME=0; python3 -c "import wasmtime" 2>/dev/null && HAVE_WASMTIME=1
+
+cd "$WORK/examples/status-collision"
+# Earlier steps edited this mapping to show staleness; start again from the reviewed version.
+cp "$ROOT/examples/status-collision/mappings/order-to-invoice.explicit-loss.yaml" mappings/
+expect 0 "explicit-loss mapping verifies again" "$CL" verify mappings/order-to-invoice.explicit-loss.yaml
+expect 0 "differential self-test runs wasm+interpreter" "$CL" test mappings/order-to-invoice.explicit-loss.yaml --fixtures fixtures.yaml
+grep_last "differential (wasm+interpreter) cases: [1-9]"
+grep_last "mismatches: 0"
+expect 4 "test without the WASM backend is INCONCLUSIVE" env CONTRACTLENS_RUNTIME_WASM=off "$CL" test mappings/order-to-invoice.explicit-loss.yaml --fixtures fixtures.yaml
+expect 0 "--interpreter-only accepts an interpreter-only run" env CONTRACTLENS_RUNTIME_WASM=off "$CL" test mappings/order-to-invoice.explicit-loss.yaml --fixtures fixtures.yaml --interpreter-only
+expect 0 "edge fixtures from schema rules" "$CL" fixtures generate mappings/order-to-invoice.explicit-loss.yaml --out edge-fixtures.yaml
+expect 0 "edge fixtures run on interpreter and WASM" "$CL" test mappings/order-to-invoice.explicit-loss.yaml --fixtures edge-fixtures.yaml
+grep_last "0 failed"
+# Demo A: the explicit-loss status mapping as an adapter for every target, self-tested.
+expect 0 "Demo A: compile --target all (self-test before writing)" "$CL" --json compile mappings/order-to-invoice.explicit-loss.yaml --target all --out outA
+grep_last '"backend": "wasm+interpreter"'
+grep_last '"mismatches": 0'
+expect 0 "doctor reports the runtime pin status" "$CL" doctor
+grep_last "wasm-runtime-pin"
+expect 5 "a runtime that does not match the pin is refused" env CONTRACTLENS_RUNTIME_SHA256=sha256:0000 "$CL" compile mappings/order-to-invoice.explicit-loss.yaml --target wasm --out outPin
+grep_last "does not match the pinned runtime digest"
+PKG=contractlens_order_to_invoice_explicit_loss
+if [ $HAVE_WASMTIME = 1 ]; then
+  expect 0 "Demo A: python wrapper runs offline" offline python3 -c "
+import sys; sys.path.insert(0, 'outA/python')
+from decimal import Decimal
+import $PKG as m
+assert m.PROOF_STATUS == 'verified' and m.ABI_VERSION == 1, (m.PROOF_STATUS, m.ABI_VERSION)
+r = m.forward({'order_id': 'A-1', 'currency': 'EUR', 'amount': Decimal('12.30'), 'status': 'reserved'})
+assert r == {'order_ref': 'A-1', 'currency': 'EUR', 'total_cents': 1230, 'state': 'open'}, r
+req = m.build_request(r)
+assert req.method == 'POST' and dict(req.headers)['Idempotency-Key'] == __import__('hashlib').sha256(req.body).hexdigest()
+print('demo A python ok')"
+  # Package tests replay the compile-time corpus (interpreter envelopes) through the package.
+  expect 0 "generated python package tests (corpus parity)" sh -c "cd outA/python && python3 -m unittest discover -s tests"
+  grep_last "python parity: [1-9][0-9]* cases, 0 mismatches"
+  # Fresh venv, offline install with the declared build system (setuptools from the local wheel
+  # cache) and wasmtime from a wheel re-packed from the installed distribution.
+  CACHE="${CONTRACTLENS_WHEEL_CACHE:-$WORK/wheels}"
+  if [ -z "${CONTRACTLENS_WHEEL_CACHE:-}" ]; then
+    mkdir -p "$CACHE" && cp /usr/share/python-wheels/setuptools-*.whl "$CACHE/" 2>/dev/null
+    python3 - "$CACHE" <<'PY'
+import base64, csv, hashlib, io, sys, zipfile
+from importlib import metadata
+d = metadata.distribution("wasmtime")
+tag = next(l.split(": ", 1)[1] for l in d.read_text("WHEEL").splitlines() if l.startswith("Tag: "))
+name = f"{sys.argv[1]}/wasmtime-{d.version}-{tag}.whl"
+rows, buf = [], io.BytesIO()
+with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+    for f in d.files:
+        p = str(f)
+        if p.endswith("RECORD") or p.startswith("..") or "__pycache__" in p or p.endswith("INSTALLER"):
+            continue
+        b = f.locate().read_bytes()
+        z.writestr(p, b)
+        rows.append((p, "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(b).digest()).rstrip(b"=").decode(), str(len(b))))
+    rec = f"wasmtime-{d.version}.dist-info/RECORD"
+    out = io.StringIO(); csv.writer(out).writerows(rows + [(rec, "", "")])
+    z.writestr(rec, out.getvalue())
+open(name, "wb").write(buf.getvalue())
+PY
+  fi
+  python3 -m venv --without-pip "$WORK/venv"
+  expect 0 "wrapper: offline install into a fresh venv (no index, no build isolation)" offline python3 -m pip --python "$WORK/venv/bin/python" install -q --no-index --find-links "$CACHE" setuptools wasmtime
+  expect 0 "wrapper: pip install of the generated package (declared build-system)" offline python3 -m pip --python "$WORK/venv/bin/python" install -q --no-index --find-links "$CACHE" --no-build-isolation ./outA/python
+  expect 0 "wrapper: installed package runs offline" offline sh -c "cd / && '$WORK/venv/bin/python' -c 'import $PKG as m; print(m.PACKAGE_VERSION, m.info()[\"irDigest\"] == m.IR_DIGEST)'"
+  grep_last "+ir\..* True"
+  if command -v mypy >/dev/null; then
+    printf 'from %s import forward, Source\nx: Source = {"order_id": "A", "currency": "EUR", "amount": __import__("decimal").Decimal("1"), "status": "shipped"}\nprint(forward(x)["state"])\n' "$PKG" > "$WORK/usage.py"
+    expect 0 "wrapper: mypy --strict on a usage file" sh -c "cd outA/python && mypy --strict '$WORK/usage.py'"
+  else
+    echo "skip mypy --strict (mypy is not installed in this image)"
+  fi
+else
+  echo "skip python wrapper checks (pip install wasmtime)"
+fi
+if command -v node >/dev/null; then
+  expect 0 "generated ts package tests (corpus parity)" sh -c "cd outA/ts && node --test test/"
+  grep_last "ts parity: [1-9][0-9]* cases, 0 mismatches"
+  expect 0 "npm pack of the generated package" sh -c "cd outA/ts && npm pack --silent --pack-destination '$WORK' >/dev/null"
+  mkdir -p "$WORK/npm-app" && (cd "$WORK/npm-app" && npm init -y >/dev/null 2>&1)
+  expect 0 "npm offline install of the packed package" offline sh -c "cd '$WORK/npm-app' && npm install --offline --no-audit --no-fund '$WORK'/contractlens-order-to-invoice-explicit-loss-*.tgz"
+  expect 0 "installed js package runs offline" offline sh -c "cd '$WORK/npm-app' && node --input-type=module -e \"import * as m from 'contractlens-order-to-invoice-explicit-loss'; const r = m.forward({order_id: 'A-1', currency: 'EUR', amount: '12.30', status: 'pending'}); if (r.state !== 'open' || r.total_cents !== 1230) throw new Error(JSON.stringify(r)); console.log('js package ok', m.PACKAGE_VERSION);\""
+  if command -v tsc >/dev/null; then
+    printf 'import { forward, type Source } from "contractlens-order-to-invoice-explicit-loss";\nconst x: Source = { order_id: "A", currency: "EUR", amount: "1.00", status: "shipped" };\nconsole.log(forward(x).state);\n' > "$WORK/npm-app/usage.ts"
+    expect 0 "wrapper: tsc --noEmit --strict on a usage file" sh -c "cd '$WORK/npm-app' && tsc --noEmit --strict --module nodenext --moduleResolution nodenext usage.ts"
+  else
+    echo "skip tsc --noEmit --strict (typescript is not installed in this image)"
+  fi
+fi
+# core#23: changing the mode of a verified mapping makes its stored result stale.
+expect 0 "verified result before the mode change" "$CL" verify mappings/order-to-invoice.explicit-loss.yaml
+sed -i 's/^mode: preserve_selected$/mode: explicit_loss/; s/^lossPolicy: {reviewer: finance-integration-owner}$/lossPolicy: {allow: [status], reviewer: finance-integration-owner}/' mappings/order-to-invoice.explicit-loss.yaml
+expect 4 "gate --strict: mode changed to explicit_loss, result is stale" "$CL" gate latest --strict
+grep_last "STALE\|stale"
+
+# Demo C: an enum value added to the hub schema affects the second hop and the composition.
+cd "$WORK/examples/multi-hop"
+cp schemas/hub.csv "$WORK/hub-old.csv"
+sed -i '1s/enum(WEB|APP|STORE)/enum(WEB|APP|STORE|KIOSK)/' schemas/hub.csv
+expect 3 "Demo C: drift of the hub enum affects hub-to-bi" "$CL" drift "$WORK/hub-old.csv" schemas/hub.csv --mapping mappings/hub-to-bi.yaml
+grep_last "mapping affected by"
+expect 3 "Demo C: re-composed chain is re-verified and still loses channel" "$CL" compose chain.yaml
+grep_last "COUNTEREXAMPLE   collision:channel"
+
+# Demo D: lens with a caller-owned, encrypted complement store.
+cd "$WORK/examples/lens-complement"
+expect 0 "Demo D: lens verifies" "$CL" verify mappings/order-view.yaml
+expect 0 "Demo D: lens fixtures (lens_put_get) on interpreter and WASM" "$CL" test mappings/order-view.yaml --fixtures fixtures.yaml
+grep_last "0 failed"
+expect 0 "Demo D: compile lens adapters" "$CL" compile mappings/order-view.yaml --target all --out out
+if [ $HAVE_WASMTIME = 1 ]; then
+  expect 0 "Demo D: python store-backed lens offline" offline python3 demo.py out/python
+  grep_last "demo D (encrypted file store"
+fi
+if command -v node >/dev/null; then
+  expect 0 "Demo D: node store-backed lens offline" offline node demo.mjs out/ts
+  grep_last "demo D (AES-256-GCM file store)"
+fi
 
 rm -rf "$WORK"
 if [ $FAIL = 0 ]; then echo "E2E PASSED"; else echo "E2E FAILED"; fi

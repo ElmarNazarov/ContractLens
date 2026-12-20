@@ -37,3 +37,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [[bin]]
 name = "contractlens-bench"
 path = "src/bin/bench.rs"
+
+[dev-dependencies]
+wat = "1"
