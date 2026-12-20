@@ -1,0 +1,79 @@
+# OpenAPI 3.1 payload fixture (CL-FR-03): `$ref` request bodies, responses and path items,
+# JSON media types with parameters and `+json` suffixes, a non-JSON media type, readOnly and
+# writeOnly properties, `type: [T, "null"]`, a 3.0-style `nullable` and an unknown keyword.
+openapi: 3.1.0
+info: {title: Orders, version: '1'}
+paths:
+  /orders:
+    post:
+      operationId: createOrder
+      requestBody:
+        $ref: '#/components/requestBodies/NewOrder'
+      responses:
+        '201':
+          description: created
+          content:
+            'application/json; charset=utf-8':
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: {type: string}
+        '400':
+          description: problem
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                properties:
+                  title: {type: string}
+                  detail: {type: [string, 'null']}
+        '406':
+          description: export
+          content:
+            text/csv:
+              schema: {type: string}
+  /orders/{id}:
+    $ref: '#/components/pathItems/OrderById'
+  /legacy:
+    get:
+      operationId: legacy
+      responses:
+        '200':
+          $ref: '#/components/responses/Missing'
+components:
+  requestBodies:
+    NewOrder:
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id, cents, secret]
+            properties:
+              id: {type: string, readOnly: true}
+              cents: {type: integer, format: int64, minimum: 0}
+              secret: {type: string, writeOnly: true}
+              note: {type: string, nullable: true}
+              old: {type: string, deprecated: true}
+  pathItems:
+    OrderById:
+      get:
+        operationId: getOrder
+        responses:
+          '200':
+            $ref: '#/components/responses/OrderResponse'
+  responses:
+    OrderResponse:
+      description: ok
+      content:
+        application/vnd.orders+json:
+          schema:
+            type: object
+            properties:
+              order: {$ref: '#/components/schemas/Order'}
+  schemas:
+    Order:
+      type: object
+      properties:
+        id: {type: string}
+        tags: {type: array, items: {type: string}, contains: {const: x}}

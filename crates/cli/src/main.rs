@@ -770,6 +770,7 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
             let mut r = contractlens_engine::drift_check(&a, &b, ir);
             if let Some(e) = entity {
                 r.diff.changes.retain(|c| &c.entity == e);
+                r.impacted.retain(|i| &i.entity == e);
             }
             out.emit(serde_json::to_value(&r).expect("json"), || {
                 let mut t = vec![];
@@ -794,6 +795,15 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
                             r.affected.len()
                         )
                     });
+                    for i in &r.impacted {
+                        t.push(format!(
+                            "  {}:{} as {}: {}",
+                            i.entity,
+                            if i.path.is_empty() { "/" } else { &i.path },
+                            i.role,
+                            i.obligations.join(", ")
+                        ));
+                    }
                 }
                 t.join("\n")
             });

@@ -1,14 +1,20 @@
 //! OData v3/v4 CSDL `$metadata` subset (CL-FR-06). The document is supplied by the caller
 //! (never fetched). DTDs/entities are rejected. Entity, complex and enum types are modeled;
-//! navigation properties, unknown EDM types, v4 collections with nullable items and every
-//! annotation term other than documentation-only Core terms are retained as unsupported. Term
-//! aliases declared by `edmx:Include` or `Schema` are resolved to their vocabulary namespace.
+//! navigation properties, unknown EDM types, v4 collections with nullable items, value
+//! restricting facets that are not modeled (`Unicode="false"`, `FixedLength="true"`, temporal
+//! `Precision`) and every annotation term other than documentation-only Core terms are retained
+//! as unsupported. `Core.Revisions` marks deprecated properties and enum members. Term aliases
+//! declared by `edmx:Include` or `Schema` are resolved to their vocabulary namespace.
+//!
+//! Types are identified by namespace: a type keeps its short name as entity name when no other
+//! namespace declares the same name, otherwise it is named `Namespace_Name` (dots replaced by
+//! `_`), and type references resolve through the namespace or its alias.
 use crate::ImportOptions;
-use contractlens_core::diag::Diagnostic;
+use contractlens_core::diag::{Diagnostic, Span};
 use contractlens_core::schema::{Field, OpaqueConstraint, SchemaIr, SourceLoc, Ty};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Terms that only document or present a model element and never constrain its values.
 const DOCUMENTATION_TERMS: &[&str] = &[
@@ -19,6 +25,9 @@ const DOCUMENTATION_TERMS: &[&str] = &[
     "com.sap.vocabularies.Common.v1.QuickInfo",
 ];
 
+/// Revision history of a model element; modeled as deprecation, never a value constraint.
+const REVISIONS_TERM: &str = "Org.OData.Core.V1.Revisions";
+
 /// Vocabularies about presentation or service capabilities (what a client may display, or
 /// which query options a service supports): their terms do not restrict values.
 const NON_CONSTRAINING_VOCABULARIES: &[&str] =
@@ -26,13 +35,14 @@ const NON_CONSTRAINING_VOCABULARIES: &[&str] =
 
 fn constrains_values(term: &str) -> bool {
     !DOCUMENTATION_TERMS.contains(&term)
+        && term != REVISIONS_TERM
         && !NON_CONSTRAINING_VOCABULARIES
             .iter()
             .any(|ns| term.starts_with(ns))
 }
 
-/// Resolve the alias of a qualified term name (`Alias.Term`) to its namespace.
-fn resolve_term(term: &str, aliases: &BTreeMap<String, String>) -> String {
+/// Resolve the alias of a qualified name (`Alias.Name`) to its namespace.
+fn resolve_alias(term: &str, aliases: &BTreeMap<String, String>) -> String {
     match term.rsplit_once('.') {
         Some((prefix, local)) => match aliases.get(prefix) {
             Some(ns) => format!("{ns}.{local}"),
@@ -42,10 +52,12 @@ fn resolve_term(term: &str, aliases: &BTreeMap<String, String>) -> String {
     }
 }
 
+/// Attributes by qualified name: EDM attributes are unprefixed, so a vendor attribute such as
+/// `sap:label` can never be mistaken for an EDM facet.
 fn attrs(e: &BytesStart) -> BTreeMap<String, String> {
     let mut m = BTreeMap::new();
     for a in e.attributes().flatten() {
-        let k = a.key.local_name().as_ref().to_string();
+        let k = a.key.as_ref().to_string();
         let v = a
             .value
             .to_string()
@@ -59,19 +71,60 @@ fn attrs(e: &BytesStart) -> BTreeMap<String, String> {
     m
 }
 
-fn edm_type(t: &str, a: &BTreeMap<String, String>, enums: &[String], complex: &[String]) -> Ty {
-    if let Some(inner) = t
+/// Modeled types by qualified name (`Namespace.Name`), with their entity names.
+struct Types {
+    entity_names: BTreeMap<String, String>,
+    aliases: BTreeMap<String, String>,
+}
+
+impl Types {
+    /// Entity name of a qualified type reference (namespace or alias qualified).
+    fn entity(&self, qualified: &str) -> Option<&String> {
+        self.entity_names.get(qualified).or_else(|| {
+            self.entity_names
+                .get(&resolve_alias(qualified, &self.aliases))
+        })
+    }
+}
+
+/// The canonical type of an EDM type string. `Collection(...)` nesting is unwrapped iteratively
+/// and bounded by the depth limit (CL-NFR-02).
+fn edm_type(
+    t: &str,
+    a: &BTreeMap<String, String>,
+    types: &Types,
+    max_depth: usize,
+) -> Result<Ty, Diagnostic> {
+    let mut inner = t;
+    let mut levels = 0usize;
+    while let Some(x) = inner
         .strip_prefix("Collection(")
         .and_then(|x| x.strip_suffix(')'))
     {
-        // Facets (MaxLength, Precision, Scale) on a collection property apply to its items.
-        return Ty::Vector {
-            item: Box::new(edm_type(inner, a, enums, complex)),
+        inner = x;
+        levels += 1;
+        if levels > max_depth {
+            return Err(Diagnostic::error(
+                "LIMIT_DEPTH",
+                "",
+                format!("Collection nesting exceeds the depth limit {max_depth}"),
+            ));
+        }
+    }
+    // Facets (MaxLength, Precision, Scale) on a collection property apply to its items.
+    let mut ty = scalar_type(inner, a, types);
+    for _ in 0..levels {
+        ty = Ty::Vector {
+            item: Box::new(ty),
             min_len: 0,
             max_len: None,
             unique: false,
         };
     }
+    Ok(ty)
+}
+
+fn scalar_type(t: &str, a: &BTreeMap<String, String>, types: &Types) -> Ty {
     let num = |k: &str| a.get(k).and_then(|x| x.parse::<u32>().ok());
     match t {
         "Edm.String" => Ty::String {
@@ -132,19 +185,48 @@ fn edm_type(t: &str, a: &BTreeMap<String, String>, enums: &[String], complex: &[
             max_len: Some(36),
             pattern: None,
         },
-        other => {
-            let short = other.rsplit('.').next().unwrap_or(other);
-            if enums.iter().any(|e| e == short) || complex.iter().any(|e| e == short) {
-                Ty::Ref {
-                    name: short.to_string(),
-                }
-            } else {
-                Ty::Opaque {
-                    reason: format!("EDM type {other} not modeled"),
-                }
-            }
+        other => match types.entity(other) {
+            Some(n) => Ty::Ref { name: n.clone() },
+            None => Ty::Opaque {
+                reason: format!("EDM type {other} not modeled"),
+            },
+        },
+    }
+}
+
+/// Facets that restrict the values of a modeled property but are not part of its canonical
+/// type: (attribute, reason). `item` is the type string without `Collection(...)`.
+fn unmodeled_facets(item: &str, a: &BTreeMap<String, String>) -> Vec<(&'static str, &'static str)> {
+    let mut out = vec![];
+    if item == "Edm.String" {
+        if a.get("Unicode").is_some_and(|v| v == "false") {
+            out.push((
+                "Unicode",
+                "ASCII-only strings (Unicode=\"false\") are not modeled",
+            ));
+        }
+        if a.get("FixedLength").is_some_and(|v| v == "true") {
+            out.push(("FixedLength", "fixed-length strings are not modeled"));
         }
     }
+    if item == "Edm.DateTimeOffset" && a.contains_key("Precision") {
+        out.push((
+            "Precision",
+            "fractional-second precision of temporal values is not modeled",
+        ));
+    }
+    out
+}
+
+fn collection_item(t: &str) -> &str {
+    let mut inner = t;
+    while let Some(x) = inner
+        .strip_prefix("Collection(")
+        .and_then(|x| x.strip_suffix(')'))
+    {
+        inner = x;
+    }
+    inner
 }
 
 pub fn import(
@@ -153,15 +235,25 @@ pub fn import(
     digest: &str,
     opts: &ImportOptions,
 ) -> Result<SchemaIr, Vec<Diagnostic>> {
-    // Pass 1: collect type names so references resolve regardless of declaration order.
-    let mut enums: Vec<String> = vec![];
-    let mut complex: Vec<String> = vec![];
+    let starts = crate::line_starts(text);
+    let span_at = |pos: u64| Span {
+        line: crate::line_of(&starts, pos as usize),
+        col: 1,
+    };
+    let xml_err = |r: &Reader<&[u8]>, e: quick_xml::Error| {
+        let mut d = Diagnostic::error("XML_SYNTAX", "", e.to_string());
+        d.span = Some(span_at(r.error_position()));
+        vec![d]
+    };
+    // Pass 1: collect qualified type names so references resolve regardless of declaration
+    // order, and namespace aliases (for type references and annotation terms).
+    let mut declared: Vec<(String, String)> = vec![]; // (namespace, name)
     let mut version = String::new();
-    // Namespace aliases from edmx:Include and Schema, for resolving annotation terms.
     let mut aliases: BTreeMap<String, String> = BTreeMap::new();
     {
         let mut r = Reader::from_str(text);
         let mut nodes = 0usize;
+        let mut ns = String::new();
         loop {
             match r.read_event() {
                 Ok(Event::DocType(_)) => {
@@ -183,18 +275,28 @@ pub fn import(
                     let a = attrs(&e);
                     match e.local_name().as_ref() {
                         "Edmx" => version = a.get("Version").cloned().unwrap_or_default(),
-                        "EnumType" => enums.extend(a.get("Name").cloned()),
-                        "EntityType" | "ComplexType" => complex.extend(a.get("Name").cloned()),
-                        "Include" | "Schema" => {
-                            if let (Some(ns), Some(al)) = (a.get("Namespace"), a.get("Alias")) {
-                                aliases.insert(al.clone(), ns.clone());
+                        "EnumType" | "EntityType" | "ComplexType" => {
+                            if let Some(n) = a.get("Name") {
+                                declared.push((ns.clone(), n.clone()));
+                            }
+                        }
+                        "Schema" => {
+                            ns = a.get("Namespace").cloned().unwrap_or_default();
+                            if let (Some(n), Some(al)) = (a.get("Namespace"), a.get("Alias")) {
+                                aliases.insert(al.clone(), n.clone());
+                            }
+                        }
+                        "Include" => {
+                            if let (Some(n), Some(al)) = (a.get("Namespace"), a.get("Alias")) {
+                                aliases.insert(al.clone(), n.clone());
                             }
                         }
                         _ => {}
                     }
                 }
+                Ok(Event::End(e)) if e.local_name().as_ref() == "Schema" => ns.clear(),
                 Ok(Event::Eof) => break,
-                Err(e) => return Err(vec![Diagnostic::error("XML_SYNTAX", "", e.to_string())]),
+                Err(e) => return Err(xml_err(&r, e)),
                 _ => {}
             }
         }
@@ -207,16 +309,78 @@ pub fn import(
         )]);
     }
     let mut s = SchemaIr::new(name, "odata", &version, digest.to_string());
+    // Entity names: the short name when unique across namespaces, else `Namespace_Name`.
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, n) in &declared {
+        *count.entry(n.as_str()).or_default() += 1;
+    }
+    let mut entity_names: BTreeMap<String, String> = BTreeMap::new();
+    let mut taken: BTreeSet<String> = BTreeSet::new();
+    for (_, n) in &declared {
+        if count[n.as_str()] == 1 {
+            taken.insert(n.clone());
+        }
+    }
+    for (ns, n) in &declared {
+        let full = format!("{ns}.{n}");
+        if entity_names.contains_key(&full) {
+            return Err(vec![Diagnostic::error(
+                "ODATA_DUPLICATE_TYPE",
+                full.clone(),
+                format!("type '{full}' is declared more than once"),
+            )]);
+        }
+        let ename = if count[n.as_str()] == 1 {
+            n.clone()
+        } else {
+            let base = format!("{}_{n}", ns.replace('.', "_"));
+            let e = crate::fresh_name(&base, &|x: &str| taken.contains(x));
+            taken.insert(e.clone());
+            s.diagnostics.push(Diagnostic::warning(
+                "SCHEMA_NAME_COLLISION",
+                full.clone(),
+                format!(
+                    "type name '{n}' is declared in several namespaces; '{full}' is entity '{e}'"
+                ),
+            ));
+            e
+        };
+        entity_names.insert(full, ename);
+    }
+    let types = Types {
+        entity_names,
+        aliases,
+    };
+    let entity_of = |ns: &str, n: &str| {
+        types
+            .entity_names
+            .get(&format!("{ns}.{n}"))
+            .cloned()
+            .unwrap_or_else(|| n.to_string())
+    };
+    // Resolve an annotation target `Namespace.Type/Member` to (entity, member).
+    let target_member = |t: &str| -> Option<(String, String)> {
+        let (ty, member) = t.split_once('/')?;
+        Some((types.entity(ty)?.clone(), member.to_string()))
+    };
+
     let mut r = Reader::from_str(text);
-    let mut cur: Option<(String, Vec<Field>, bool)> = None; // (name, fields, is_entity)
+    let mut ns = String::new();
+    let mut cur: Option<(String, Vec<Field>, bool)> = None; // (entity name, fields, is_entity)
     let mut cur_enum: Option<(String, Vec<String>)> = None;
+    let mut cur_member: Option<(String, String)> = None; // (enum entity, member)
     let mut keys: Vec<String> = vec![];
     let mut in_key = false;
     let v4 = version.starts_with('4');
     // Annotation context: the property being read, or the target of an <Annotations> block.
-    let mut cur_prop: Option<String> = None;
+    let mut cur_prop: Option<(String, String)> = None; // (entity, property)
     let mut cur_target: Option<String> = None;
+    // Inside a Core.Revisions annotation: the (entity, member) it is about.
+    let mut revisions: Option<Option<(String, String)>> = None;
+    // (entity, field or enum member) declared deprecated.
+    let mut deprecated: BTreeSet<(String, String)> = BTreeSet::new();
     loop {
+        let pos = r.buffer_position();
         let ev = r.read_event();
         let (e, empty) = match ev {
             Ok(Event::Start(e)) => (Some(e), false),
@@ -247,31 +411,37 @@ pub fn import(
                             s.entities.insert(n, Ty::Enum { values: v });
                         }
                     }
+                    "Schema" => ns.clear(),
                     "Key" => in_key = false,
                     "Property" => cur_prop = None,
+                    "Member" => cur_member = None,
                     "Annotations" => cur_target = None,
+                    "Annotation" => revisions = None,
                     _ => {}
                 }
                 continue;
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(vec![Diagnostic::error("XML_SYNTAX", "", e.to_string())]),
+            Err(e) => return Err(xml_err(&r, e)),
             _ => continue,
         };
         let Some(e) = e else { continue };
         let a = attrs(&e);
+        let line = span_at(pos).line;
         match e.local_name().as_ref() {
+            "Schema" => ns = a.get("Namespace").cloned().unwrap_or_default(),
             "EntityType" | "ComplexType" => {
+                let tname = entity_of(&ns, a.get("Name").map(|x| x.as_str()).unwrap_or(""));
                 if !empty {
                     cur = Some((
-                        a.get("Name").cloned().unwrap_or_default(),
+                        tname.clone(),
                         vec![],
                         e.local_name().as_ref() == "EntityType",
                     ));
                 }
                 if a.contains_key("BaseType") {
                     s.unsupported.push(OpaqueConstraint {
-                        path: a.get("Name").cloned().unwrap_or_default(),
+                        path: tname,
                         keyword: "BaseType".into(),
                         value: serde_json::Value::String(a["BaseType"].clone()),
                         reason: "type inheritance not modeled".into(),
@@ -284,7 +454,20 @@ pub fn import(
                 if let Some((tn, fields, _)) = cur.as_mut() {
                     let pname = a.get("Name").cloned().unwrap_or_default();
                     let tstr = a.get("Type").map(|s| s.as_str()).unwrap_or("");
-                    let mut ty = edm_type(tstr, &a, &enums, &complex);
+                    let mut ty =
+                        edm_type(tstr, &a, &types, opts.limits.max_depth).map_err(|mut d| {
+                            d.path = format!("{tn}/{pname}");
+                            d.span = Some(Span { line, col: 1 });
+                            vec![d]
+                        })?;
+                    for (facet, reason) in unmodeled_facets(collection_item(tstr), &a) {
+                        s.unsupported.push(OpaqueConstraint {
+                            path: format!("{tn}/{pname}"),
+                            keyword: facet.into(),
+                            value: serde_json::Value::String(a[facet].clone()),
+                            reason: reason.into(),
+                        });
+                    }
                     let mut nullable = a.get("Nullable").map(|v| v != "false").unwrap_or(true);
                     let required = !nullable;
                     if v4 && tstr.starts_with("Collection(") {
@@ -303,12 +486,12 @@ pub fn import(
                         nullable = false;
                     }
                     if !empty {
-                        cur_prop = Some(format!("{tn}/{pname}"));
+                        cur_prop = Some((tn.clone(), pname.clone()));
                     }
                     let mut f = Field::new(&pname, ty, required, nullable);
                     f.source = Some(SourceLoc {
                         pointer: format!("{tn}/{pname}"),
-                        line: None,
+                        line: Some(line),
                     });
                     if a.contains_key("DefaultValue") {
                         f.default = a
@@ -334,10 +517,11 @@ pub fn import(
                 });
             }
             "EnumType" if !empty => {
-                cur_enum = Some((a.get("Name").cloned().unwrap_or_default(), vec![]));
+                let ename = entity_of(&ns, a.get("Name").map(|x| x.as_str()).unwrap_or(""));
+                cur_enum = Some((ename.clone(), vec![]));
                 if a.get("IsFlags").map(|v| v == "true").unwrap_or(false) {
                     s.unsupported.push(OpaqueConstraint {
-                        path: a.get("Name").cloned().unwrap_or_default(),
+                        path: ename,
                         keyword: "IsFlags".into(),
                         value: serde_json::Value::Bool(true),
                         reason: "flag enums are not modeled".into(),
@@ -348,13 +532,25 @@ pub fn import(
                 cur_target = a.get("Target").cloned();
             }
             "Annotation" => {
-                let term = resolve_term(a.get("Term").map(|t| t.as_str()).unwrap_or(""), &aliases);
-                // No annotation term is modeled: Validation terms constrain values, and terms
-                // of other or unknown vocabularies may too. Only documentation, presentation
-                // and capability terms are ignored.
-                if constrains_values(&term) {
+                let term = resolve_alias(
+                    a.get("Term").map(|t| t.as_str()).unwrap_or(""),
+                    &types.aliases,
+                );
+                if term == REVISIONS_TERM {
+                    if !empty {
+                        let about = cur_prop
+                            .clone()
+                            .or_else(|| cur_member.clone())
+                            .or_else(|| cur_target.as_deref().and_then(target_member));
+                        revisions = Some(about);
+                    }
+                } else if constrains_values(&term) {
+                    // No other annotation term is modeled: Validation terms constrain values,
+                    // and terms of other or unknown vocabularies may too. Only documentation,
+                    // presentation and capability terms are ignored.
                     let path = cur_prop
-                        .clone()
+                        .as_ref()
+                        .map(|(t, p)| format!("{t}/{p}"))
                         .or_else(|| cur_target.clone())
                         .or_else(|| cur.as_ref().map(|c| c.0.clone()))
                         .unwrap_or_default();
@@ -376,10 +572,42 @@ pub fn import(
                     });
                 }
             }
-            "Member" => {
-                if let Some((_, v)) = cur_enum.as_mut() {
-                    v.extend(a.get("Name").cloned());
+            "PropertyValue" | "EnumMember" => {
+                // Core.Revisions: a revision of kind Deprecated or Retired.
+                if let Some(Some(about)) = &revisions {
+                    let kind_deprecated = a.get("Property").is_some_and(|p| p == "Kind")
+                        && a.get("EnumMember")
+                            .is_some_and(|m| m.ends_with("/Deprecated") || m.ends_with("/Retired"));
+                    if kind_deprecated {
+                        deprecated.insert(about.clone());
+                    }
                 }
+            }
+            "Member" => {
+                if let Some((en, v)) = cur_enum.as_mut()
+                    && let Some(m) = a.get("Name")
+                {
+                    v.push(m.clone());
+                    if !empty {
+                        cur_member = Some((en.clone(), m.clone()));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for (ent, member) in deprecated {
+        match s.entities.get_mut(&ent) {
+            Some(Ty::Record { fields, .. }) => {
+                if let Some(f) = fields.iter_mut().find(|f| f.name == member) {
+                    f.deprecated = true;
+                }
+            }
+            Some(Ty::Enum { values }) if values.contains(&member) => {
+                let d = s.deprecated_values.entry(ent).or_default();
+                d.push(member);
+                d.sort();
+                d.dedup();
             }
             _ => {}
         }
@@ -391,5 +619,5 @@ pub fn import(
             "no EntityType/ComplexType/EnumType found",
         )]);
     }
-    Ok(crate::finish(s))
+    Ok(s)
 }
