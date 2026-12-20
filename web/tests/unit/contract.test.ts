@@ -82,9 +82,28 @@ describe("weakenings (crates/core/src/weakening.rs)", () => {
     expect(contractDiff(b, a).map((c) => c.effect)).toEqual(["weakens"]);
   });
 
+  test("every domain rule key is compared, minor units as exact amounts", () => {
+    const d = (rule: object) => spec({ domain: { amount: rule } });
+    const base = d({ decimalScale: 2, minMinor: 0, maxMinor: 10000 });
+    expect(kinds(d({ required: true }), d({ required: true, closed: true }))).toEqual(["domain_narrowed"]);
+    expect(kinds(base, d({ decimalScale: 2, minMinor: -5, maxMinor: 10001 }))).toEqual([]);
+    expect(kinds(base, d({ decimalScale: 3, minMinor: 0, maxMinor: 100000 }))).toEqual([]);
+    for (const r of [{ decimalScale: 1, minMinor: 0, maxMinor: 1000 }, { decimalScale: 2, minMinor: 1, maxMinor: 10000 }, { decimalScale: 2, minMinor: 0, maxMinor: 9999 }, { decimalScale: 3, minMinor: 0, maxMinor: 10000 }]) {
+      expect(kinds(base, d(r)), JSON.stringify(r)).toEqual(["domain_narrowed"]);
+    }
+  });
+
+  test("a new or looser join is a declared loss", () => {
+    const j = (extra: object) => spec({ mapping: { x: { op: "join", left: { op: "field", path: "a" }, right: { op: "field", path: "b" }, on: { left: "id", right: "id" }, max_matches: 2, keep_unmatched: true, loss: "unmatched b", ...extra } } });
+    expect(kinds(spec(), j({}))).toEqual(["join_loss_declared"]);
+    expect(kinds(j({}), j({ max_matches: 5 }))).toEqual([]);
+    for (const e of [{ loss: "other" }, { keep_unmatched: false }, { max_matches: 1 }]) expect(kinds(j({}), j(e)), JSON.stringify(e)).toEqual(["join_loss_declared"]);
+  });
+
   test("a domain rule the server does not compare is left to a person, never hidden", () => {
-    const d = contractDiff(spec(), spec({ domain: { $: { closed: true }, amount: { decimalScale: 2, minMinor: 100 } } }));
-    expect(d.map((c) => [c.effect, c.kind, c.at])).toEqual([["check", "rule", "/domain/$"], ["check", "rule", "/domain/amount"]]);
+    // Every key of today is compared; one added later must still be shown to a person.
+    const d = contractDiff(spec(), spec({ domain: { amount: { keyOfALaterVersion: "x" } } }));
+    expect(d.map((c) => [c.effect, c.kind, c.at])).toEqual([["check", "rule", "/domain/amount"]]);
   });
 
   test("decimals are compared exactly", () => {

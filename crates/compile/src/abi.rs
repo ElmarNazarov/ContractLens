@@ -60,6 +60,10 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
         "E_SPLIT",
         "a split does not produce the declared number of parts",
     ),
+    (
+        "E_JOIN_BOUND",
+        "a join or lookup found more matches than its declared bound",
+    ),
     ("E_ENUM_UNCOVERED", "an enum value has no case in map_enum"),
     ("E_TYPE", "an operation received a value of the wrong kind"),
     (
