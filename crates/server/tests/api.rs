@@ -1,4 +1,9 @@
 //! REST API acceptance tests: full mapping lifecycle, policies, auth and webhooks.
+//!
+//! The suite runs on the file store, or on PostgreSQL (a fresh schema per app) with
+//! `CONTRACTLENS_TEST_BACKEND=postgres` and `CONTRACTLENS_TEST_DATABASE_URL` (CL-T-32).
+mod common;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use contractlens_server::{api, auth, state};
@@ -38,6 +43,9 @@ async fn app_idle(name: &str, extra: Value) -> T {
 /// An idle app over an existing data directory.
 async fn app_idle_in(d: std::path::PathBuf, extra: Value) -> T {
     let mut cfg = json!({"dataDir": d.to_string_lossy(), "workers": 2});
+    if let Some(u) = common::pg_dir_url(&d).await {
+        cfg["databaseUrl"] = json!(u);
+    }
     for (k, v) in extra.as_object().unwrap() {
         cfg[k] = v.clone();
     }
@@ -1626,11 +1634,22 @@ async fn stale_idempotency_reservations_are_taken_over() {
         - 120_000;
     let scope = format!("local|verify:{vid}|k");
     let hash = contractlens_core::digest::sha256(b"");
-    std::fs::write(
-        d.join("meta/idempotency.json"),
-        json!({scope: [hash, "job_000000000000dangling", at]}).to_string(),
-    )
-    .unwrap();
+    #[cfg(feature = "postgres")]
+    if let contractlens_server::db::Db::Pg(p) = &t.st.db {
+        sqlx::query("INSERT INTO cl_idempotency (scope, hash, ref, created_at) VALUES ($1, $2, 'job_000000000000dangling', now() - interval '2 minutes')")
+            .bind(&scope)
+            .bind(&hash)
+            .execute(p.pool())
+            .await
+            .unwrap();
+    }
+    if !common::pg_suite() {
+        std::fs::write(
+            d.join("meta/idempotency.json"),
+            json!({scope: [hash, "job_000000000000dangling", at]}).to_string(),
+        )
+        .unwrap();
+    }
     drop(t);
     let t = app_idle_in(d, json!({})).await;
     let k = [("idempotency-key", "k")];

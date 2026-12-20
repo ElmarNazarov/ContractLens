@@ -178,7 +178,7 @@ These are known gaps, open to contributions. There are no promised dates.
 
 - [ ] **Richer types:** proofs over tagged unions, which are opaque today
 - [ ] **More plugins:** runtime adapters alongside schema importers
-- [ ] **Storage:** S3-compatible artifact storage and scheduled evidence retention
+- [ ] **Storage:** continuous tests of the S3 artifact store and published restore times
 - [ ] **Performance:** published latency and throughput on reference hardware
 - [ ] **Accessibility:** automated keyboard and axe checks for the web UI
 - [ ] **Supply chain:** SBOM, dependency audit and signed releases

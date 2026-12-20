@@ -20,7 +20,7 @@ configuration structs and every variable the server reads must appear here.
 | `contractlens-server hash-token TOKEN` | Print the SHA-256 of a bearer token for the token list |
 | `contractlens-server probe [--ready] [--max-age SECONDS] [FILE]` | Exit 0 when the heartbeat file (default `CONTRACTLENS_HEARTBEAT_FILE`) is younger than `--max-age` (default 30 s); with `--ready`, also when the process is not draining and its database answers |
 | `contractlens-server probe --http HOST:PORT/PATH` | Exit 0 when a plain HTTP GET returns 2xx (container health checks without curl) |
-| `contractlens-server migrate [--config FILE]` | Apply PostgreSQL metadata migrations and exit (Helm pre-upgrade hook); exit 5 on failure |
+| `contractlens-server migrate [--check] [--config FILE]` | Apply PostgreSQL metadata migrations, print a JSON report and exit (Helm pre-upgrade hook); exit 5 on failure. With `--check`, only report: exit 1 when migrations are pending |
 
 Exit codes: 2 for usage or configuration errors, 5 when startup fails (store, TLS, bind,
 transport policy), 130 when a second SIGTERM/SIGINT interrupts a drain.
@@ -34,7 +34,7 @@ transport policy), 130 when a second SIGTERM/SIGINT interrupts a drain.
 | `mode` | `personal` | `personal`: loopback only, implicit local owner. `team`: bearer tokens or OIDC required |
 | `bind` | `127.0.0.1:8080` | Listen address of the API |
 | `role` | `all` | `api`, `worker` or `all` (both in one process) |
-| `dataDir` | `data` | Content-addressed store (shared by API and workers) and, without `databaseUrl`, the file metadata store |
+| `dataDir` | `data` | Data directory: the filesystem content-addressed store (shared by API and workers, see `cas.dir`) and, without `databaseUrl`, the file metadata store |
 | `workers` | `2` | Jobs one worker process runs at once |
 | `maxQueuedJobsPerProject` | `50` | Queued plus running jobs a project may have; more are refused with 429 `RESOURCE_LIMIT` (admission is atomic) |
 | `maxBodyBytes` | `8388608` | Largest request body |
@@ -46,13 +46,47 @@ transport policy), 130 when a second SIGTERM/SIGINT interrupts a drain.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `databaseUrl` | none | PostgreSQL URL; without it the server uses the file store under `dataDir` (single host only) |
+| `databaseUrl` | none | PostgreSQL URL; without it the server uses the file store under `dataDir`, which belongs to one process (locked; `role` must be `all`) |
 | `databasePasswordFile` | none | File with the PostgreSQL password, so the URL and the environment carry none |
 
 At startup the server applies migrations in one transaction under a PostgreSQL advisory lock
 (several replicas may start at once) and refuses to start when the database schema version is
 newer than the binary (a rollback after an upgrade that changed the schema; restore the backup
 taken before the upgrade instead).
+
+### Content-addressed store (`cas`)
+
+Schema texts, solver queries, compiled artifacts and bundles. Every read re-hashes the bytes.
+S3 and backup details: [backup.md](backup.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `cas.kind` | `fs` | `fs` (a directory) or `s3` (a private S3-compatible bucket) |
+| `cas.dir` | `<dataDir>/cas` | Directory of the filesystem store |
+| `cas.bucket` | none | Bucket name (`s3`) |
+| `cas.endpoint` | none | Endpoint URL; without it AWS S3 in `cas.region` |
+| `cas.region` | `us-east-1` | Region |
+| `cas.prefix` | none | Key prefix inside the bucket |
+| `cas.credentialsFile` | none | File with the S3 credentials: JSON `{"accessKeyId", "secretAccessKey"}` or two lines |
+| `cas.allowHttp` | `false` | Allow a plain-HTTP endpoint (private networks only) |
+
+### Retention and maintenance (`retention`)
+
+The periods of a project are part of its policy (`GET /v1/projects/{id}/policy`, also
+`/retention`); classes, deletion and legal hold are described in [backup.md](backup.md).
+Periods are objects with `evidenceDays`, `rawDays` and `auditDays`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `retention.defaults` | 30, 7, 90 days | Periods a new project starts with |
+| `retention.min` | 1, 0, 90 days | Shortest periods a project may choose (audit never below 90) |
+| `retention.max` | 3650, 30, 3650 days | Longest periods a project may choose |
+| `retention.intervalSecs` | `3600` | Seconds between maintenance runs of the worker role (0: only on demand, `POST /v1/maintenance/run`) |
+| `retention.casGraceSecs` | `3600` | Objects written within this time are never collected (at least 600) |
+| `retention.tmpGraceSecs` | `3600` | Age after which temporary files of interrupted writes are removed (at least 600) |
+| `retention.idempotencyDays` | `7` | Idempotency records |
+| `retention.deliveryDays` | `90` | Webhook delivery and signature records (replay protection) |
+| `retention.outboxDays` | `7` | Undelivered outbox entries (delivered ones are dropped after a day) |
 
 ### Authentication (`auth`)
 
@@ -139,6 +173,14 @@ otherwise).
 | `CONTRACTLENS_DATABASE_URL_FILE` | `databaseUrl`, read from this file (wins over `CONTRACTLENS_DATABASE_URL`) |
 | `CONTRACTLENS_DATABASE_URL` | `databaseUrl` (prefer the `_FILE` form or a password file: environment values show up in process listings and crash dumps) |
 | `CONTRACTLENS_DATABASE_PASSWORD_FILE` | `databasePasswordFile` |
+| `CONTRACTLENS_CAS_KIND` | `cas.kind` |
+| `CONTRACTLENS_CAS_DIR` | `cas.dir` |
+| `CONTRACTLENS_CAS_BUCKET` | `cas.bucket` |
+| `CONTRACTLENS_CAS_ENDPOINT` | `cas.endpoint` |
+| `CONTRACTLENS_CAS_REGION` | `cas.region` |
+| `CONTRACTLENS_CAS_PREFIX` | `cas.prefix` |
+| `CONTRACTLENS_CAS_CREDENTIALS_FILE` | `cas.credentialsFile` (the credentials themselves are never read from the environment) |
+| `CONTRACTLENS_CAS_ALLOW_HTTP` | `cas.allowHttp` (`true` to allow) |
 | `CONTRACTLENS_TOKENS_FILE` | `auth.tokensFile` |
 | `CONTRACTLENS_TOKENS` | appended to `auth.tokens`, in the token-file syntax (comma-separated); prefer `CONTRACTLENS_TOKENS_FILE` |
 | `CONTRACTLENS_SIGNING_KEY_FILE` | `signingKeyFile` |
@@ -178,7 +220,7 @@ Read by the verifier and compiler rather than the configuration:
 
 | Signal | Effect |
 |---|---|
-| SIGTERM, SIGINT | Drain: `/ready` returns 503, open event streams end with an `end` event, workers stop claiming, running jobs get `drainTimeoutMs` to finish and are then released to the queue; the process exits 0. A second signal exits at once (130) |
+| SIGTERM, SIGINT | Drain: `/ready` returns 503, open event streams end with an `end` event, workers stop claiming, running jobs (and a maintenance run in progress) get `drainTimeoutMs` to finish, and jobs are then released to the queue; the process exits 0. A second signal exits at once (130) |
 | SIGHUP | Reload `auth.tokensFile` and `auth.oidc.jwksFile` |
 
 The signing key and the AI worker token are read at startup: rotate them with a rolling

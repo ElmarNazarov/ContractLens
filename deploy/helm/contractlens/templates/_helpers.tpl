@@ -32,6 +32,17 @@ securityContext:
 {{- if and .Values.oidc.enabled (not (and .Values.oidc.issuer .Values.oidc.audience .Values.oidc.jwksSecret)) }}
 {{- fail "oidc.enabled requires oidc.issuer, oidc.audience and oidc.jwksSecret" }}
 {{- end }}
+{{- if not (has .Values.cas.kind (list "fs" "s3")) }}
+{{- fail "cas.kind must be fs or s3" }}
+{{- end }}
+{{- if eq .Values.cas.kind "s3" }}
+{{- if not (and .Values.cas.s3.bucket .Values.cas.s3.credentialsSecret) }}
+{{- fail "cas.kind s3 requires cas.s3.bucket and cas.s3.credentialsSecret" }}
+{{- end }}
+{{- if not .Values.cas.s3.egressTo }}
+{{- fail "cas.s3.egressTo must select the S3 endpoint (an empty list would not restrict the destination)" }}
+{{- end }}
+{{- end }}
 {{- if le (int .Values.worker.terminationGracePeriodSeconds) (int .Values.worker.drainTimeoutSeconds) }}
 {{- fail "worker.terminationGracePeriodSeconds must exceed worker.drainTimeoutSeconds" }}
 {{- end }}
@@ -99,6 +110,22 @@ securityContext:
   value: {{ $v.quotas.maxModelCallsPerDay | int | quote }}
 - name: CONTRACTLENS_MAX_SOLVER_MEMORY_MB
   value: {{ $v.quotas.maxSolverMemoryMb | int | quote }}
+{{- if eq $v.cas.kind "s3" }}
+- name: CONTRACTLENS_CAS_KIND
+  value: s3
+- name: CONTRACTLENS_CAS_BUCKET
+  value: {{ $v.cas.s3.bucket | quote }}
+- name: CONTRACTLENS_CAS_ENDPOINT
+  value: {{ $v.cas.s3.endpoint | quote }}
+- name: CONTRACTLENS_CAS_REGION
+  value: {{ $v.cas.s3.region | quote }}
+- name: CONTRACTLENS_CAS_PREFIX
+  value: {{ $v.cas.s3.prefix | quote }}
+- name: CONTRACTLENS_CAS_ALLOW_HTTP
+  value: {{ $v.cas.s3.allowHttp | quote }}
+- name: CONTRACTLENS_CAS_CREDENTIALS_FILE
+  value: /etc/contractlens/s3/credentials.json
+{{- end }}
 {{- if eq .role "worker" }}
 - name: CONTRACTLENS_WORKERS
   value: {{ $v.worker.threads | quote }}
@@ -144,6 +171,9 @@ securityContext:
 {{- if $v.oidc.enabled }}
 - {name: oidc, mountPath: /etc/contractlens/oidc, readOnly: true}
 {{- end }}
+{{- if eq $v.cas.kind "s3" }}
+- {name: s3-credentials, mountPath: /etc/contractlens/s3, readOnly: true}
+{{- end }}
 {{- if eq .role "api" }}
 {{- if $v.tls.certSecret }}
 - {name: tls, mountPath: /etc/contractlens/tls, readOnly: true}
@@ -185,6 +215,9 @@ securityContext:
 {{- if $v.oidc.enabled }}
 - {name: oidc, secret: {secretName: {{ $v.oidc.jwksSecret }}, items: [{key: jwks.json, path: jwks.json}]}}
 {{- end }}
+{{- if eq $v.cas.kind "s3" }}
+- {name: s3-credentials, secret: {secretName: {{ $v.cas.s3.credentialsSecret }}, defaultMode: 0440, items: [{key: credentials.json, path: credentials.json}]}}
+{{- end }}
 {{- if eq .role "api" }}
 {{- if $v.tls.certSecret }}
 - {name: tls, secret: {secretName: {{ $v.tls.certSecret }}, defaultMode: 0440}}
@@ -225,6 +258,12 @@ affinity: {{- toYaml . | nindent 2 }}
 {{- if .Values.logging.otlpEndpoint }}
 - to: {{- toYaml .Values.networkPolicy.otlp.to | nindent 4 }}
   ports: [{port: {{ .Values.networkPolicy.otlp.port }}, protocol: TCP}]
+{{- end }}
+{{- end }}
+{{- define "cl.egress.s3" -}}
+{{- if eq .Values.cas.kind "s3" }}
+- to: {{- toYaml .Values.cas.s3.egressTo | nindent 4 }}
+  ports: [{port: {{ .Values.cas.s3.port }}, protocol: TCP}]
 {{- end }}
 {{- end }}
 {{- define "cl.peer" -}}

@@ -1,0 +1,40 @@
+# S3-compatible content-addressed store for the team profile (CL-FR-38), as an override:
+#   ./deploy/compose/init-s3.sh
+#   docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.s3.yml --profile s3 up -d
+# SeaweedFS (Apache-2.0) runs on the internal backend network only; API and workers read the
+# credentials from a file (never from the environment). The image is pinned here and needs
+# the owner's approval (image and license) before it is used beyond evaluation; pin it by
+# digest then. MinIO (AGPL) is deliberately not the default. Any S3-compatible service can
+# be used instead: drop the seaweedfs services and set CONTRACTLENS_CAS_ENDPOINT.
+services:
+  seaweedfs:
+    profiles: [s3]
+    image: ${CONTRACTLENS_S3_IMAGE:-chrislusf/seaweedfs:3.80}
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/run/secrets/s3_config"]
+    secrets: [s3_config]
+    volumes: [s3:/data]
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+  seaweedfs-init:
+    profiles: [s3]
+    image: ${CONTRACTLENS_S3_IMAGE:-chrislusf/seaweedfs:3.80}
+    entrypoint: ["sh", "-c", "until echo 's3.bucket.create -name contractlens' | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888; do sleep 2; done"]
+    networks: [backend]
+    depends_on: [seaweedfs]
+    restart: "no"
+  api:
+    environment: &s3-env
+      CONTRACTLENS_CAS_KIND: s3
+      CONTRACTLENS_CAS_ENDPOINT: ${CONTRACTLENS_CAS_ENDPOINT:-http://seaweedfs:8333}
+      CONTRACTLENS_CAS_ALLOW_HTTP: "true"
+      CONTRACTLENS_CAS_BUCKET: ${CONTRACTLENS_CAS_BUCKET:-contractlens}
+      CONTRACTLENS_CAS_PREFIX: cas
+      CONTRACTLENS_CAS_CREDENTIALS_FILE: /run/secrets/s3_credentials
+    secrets: [s3_credentials]
+  worker:
+    environment: *s3-env
+    secrets: [s3_credentials]
+volumes: {s3: {}}
+secrets:
+  s3_config: {file: ./.s3_config}
+  s3_credentials: {file: ./.s3_credentials}

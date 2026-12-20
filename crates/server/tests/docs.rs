@@ -116,7 +116,14 @@ fn configuration_reference_covers_every_key_and_variable() {
         "",
         "crates/server/src/state.rs",
         "Config",
-        &["auth", "tls", "telemetry", "quotas"],
+        &["auth", "tls", "telemetry", "quotas", "cas", "retention"],
+    );
+    want("cas.", "crates/server/src/cas.rs", "CasConfig", &[]);
+    want(
+        "retention.",
+        "crates/server/src/retention.rs",
+        "RetentionConfig",
+        &[],
     );
     want(
         "auth.",

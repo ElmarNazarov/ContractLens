@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -18,7 +18,8 @@ pub struct Config {
     pub mode: String,
     #[serde(default = "bind")]
     pub bind: String,
-    /// `api`, `worker` or `all`.
+    /// `api`, `worker` or `all`. Separate `api` and `worker` processes share state through
+    /// PostgreSQL only (`databaseUrl`); the file store belongs to one `all` process.
     #[serde(default = "all")]
     pub role: String,
     #[serde(default = "data")]
@@ -54,6 +55,12 @@ pub struct Config {
     pub max_queued_jobs_per_project: usize,
     #[serde(default = "body")]
     pub max_body_bytes: usize,
+    /// Content-addressed store: a directory (default `<dataDir>/cas`) or an S3 bucket.
+    #[serde(default)]
+    pub cas: crate::cas::CasConfig,
+    /// Retention defaults and limits, maintenance schedule and housekeeping windows.
+    #[serde(default)]
+    pub retention: crate::retention::RetentionConfig,
     /// Job lease in milliseconds: a job whose worker stops renewing it is reclaimed after this.
     #[serde(default = "lease")]
     pub lease_ms: u64,
@@ -99,6 +106,20 @@ fn drain() -> u64 {
     60_000
 }
 
+impl Config {
+    /// The PostgreSQL password from `databasePasswordFile` (None: the URL carries it).
+    pub fn database_password(&self) -> Result<Option<String>, String> {
+        self.database_password_file
+            .as_ref()
+            .map(|f| {
+                std::fs::read_to_string(f)
+                    .map(|t| t.trim().to_string())
+                    .map_err(|e| format!("{f}: {e}"))
+            })
+            .transpose()
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         serde_json::from_value(json!({})).expect("defaults")
@@ -109,7 +130,10 @@ pub struct AppState {
     pub cfg: Config,
     pub db: Db,
     pub auth: Authenticator,
-    pub cas: PathBuf,
+    pub cas: crate::cas::Cas,
+    /// Writers hold the shared side while they pin and write a CAS object; the collector
+    /// holds the exclusive side while it re-checks and deletes one (same-process race).
+    pub cas_lock: RwLock<()>,
     pub cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub signing_key: Option<contractlens_compile::bundle::SigningKey>,
     pub webhook_secret: Option<Vec<u8>>,
@@ -126,18 +150,20 @@ pub type St = Arc<AppState>;
 impl AppState {
     pub async fn new(cfg: Config) -> Result<AppState, String> {
         let data = PathBuf::from(&cfg.data_dir);
+        if !["api", "worker", "all"].contains(&cfg.role.as_str()) {
+            return Err(format!("unknown role '{}' (api, worker or all)", cfg.role));
+        }
+        if cfg.role != "all" && cfg.database_url.is_none() {
+            return Err(format!(
+                "role '{}' needs PostgreSQL (databaseUrl): the file store is private to one process, so a separate API or worker process would never see the other's jobs; run role all, or configure databaseUrl",
+                cfg.role
+            ));
+        }
+        cfg.retention.validate()?;
         let db = match &cfg.database_url {
             #[cfg(feature = "postgres")]
             Some(u) => {
-                let pw = match &cfg.database_password_file {
-                    Some(f) => Some(
-                        std::fs::read_to_string(f)
-                            .map_err(|e| format!("{f}: {e}"))?
-                            .trim()
-                            .to_string(),
-                    ),
-                    None => None,
-                };
+                let pw = cfg.database_password()?;
                 Db::Pg(crate::db::PgDb::connect(u, pw.as_deref()).await?)
             }
             #[cfg(not(feature = "postgres"))]
@@ -187,12 +213,12 @@ impl AppState {
             .filter(|t| !t.is_empty()),
             None => None,
         };
-        let cas = data.join("cas");
-        std::fs::create_dir_all(&cas).map_err(|e| e.to_string())?;
+        let cas = crate::cas::Cas::open(&cfg.cas, &data).await?;
         Ok(AppState {
             db,
             auth,
             cas,
+            cas_lock: RwLock::new(()),
             cancels: Mutex::new(HashMap::new()),
             signing_key,
             webhook_secret,
@@ -208,28 +234,33 @@ impl AppState {
         })
     }
 
-    /// Content-addressed blob storage; returns the `sha256:` digest.
-    pub fn cas_put(&self, bytes: &[u8]) -> ApiResult<String> {
+    /// Store a blob in the CAS; returns its `sha256:` digest. The document that references
+    /// the digest (under a `*Ref`, `*Refs` or `sha256` key) must be stored within the CAS
+    /// grace period (`retention.casGraceSecs`), or the collector may take the object.
+    ///
+    /// The digest is pinned before the object is checked or written: a collector deleting
+    /// the same digest makes the pin wait, and the object is then written again.
+    pub async fn cas_put(&self, bytes: &[u8]) -> ApiResult<String> {
         let d = contractlens_core::digest::sha256(bytes);
-        let p = self.cas.join(&d[7..]);
-        if !p.exists() {
-            let tmp = p.with_extension("tmp");
-            std::fs::write(&tmp, bytes).map_err(Problem::internal)?;
-            std::fs::rename(&tmp, &p).map_err(Problem::internal)?;
-        }
+        let _shared = self.cas_lock.read().await;
+        self.db
+            .cas_pin(&d, bytes.len() as u64, now_ms())
+            .await
+            .map_err(Problem::internal)?;
+        self.cas.put(&d, bytes).await.map_err(Problem::internal)?;
         Ok(d)
     }
 
-    pub fn cas_get(&self, digest: &str) -> ApiResult<Vec<u8>> {
-        let hexpart = digest
-            .strip_prefix("sha256:")
-            .filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()))
-            .ok_or_else(Problem::not_found)?;
-        let b = std::fs::read(self.cas.join(hexpart)).map_err(|_| Problem::not_found())?;
-        if contractlens_core::digest::sha256(&b) != digest {
-            return Err(Problem::internal("CAS object corrupted"));
+    /// The verified bytes of a CAS object: 404 when absent, INTERNAL_ERROR (never the bytes)
+    /// when they do not match the digest.
+    pub async fn cas_get(&self, digest: &str) -> ApiResult<Vec<u8>> {
+        use crate::cas::CasError;
+        match self.cas.get(digest).await {
+            Ok(b) => Ok(b),
+            Err(CasError::NotFound) => Err(Problem::not_found()),
+            Err(e @ CasError::Corrupt) => Err(Problem::internal(format!("{e}: {digest}"))),
+            Err(e) => Err(Problem::internal(e)),
         }
-        Ok(b)
     }
 
     pub async fn audit(

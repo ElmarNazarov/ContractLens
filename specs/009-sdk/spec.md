@@ -20,4 +20,6 @@ The SDK evidence for CL-FR-31 (owned by `specs/005-cli`) and CL-T-30 (owned by `
 
 None recorded in the RTM.
 
+None recorded in the RTM.
+
 Non-goals and decisions are recorded in `decisions.md`.
