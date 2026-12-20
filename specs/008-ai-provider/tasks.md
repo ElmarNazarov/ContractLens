@@ -1,8 +1,11 @@
-# Tasks: AI mapping suggestions
+# Tasks: AI mapping suggestions and repair candidates
 
 | Task | Requirement | Verification |
 |---|---|---|
-| Implement and test CL-FR-09 | CL-FR-09 | `services/ai-worker/tests/test_worker.py::test_off_by_default`; `services/ai-worker/tests/test_worker.py::test_heuristic_draft_is_reviewable`; `services/ai-worker/tests/test_worker.py::test_draft_screening_rejects_foreign_ops` |
-| Implement and test CL-FR-34 | CL-FR-34 | `services/ai-worker/tests/test_worker.py::test_off_by_default`; `services/ai-worker/tests/test_worker.py::test_redaction_drops_pii_defaults_and_secrets` |
-| Implement and test CL-NFR-14 | CL-NFR-14 | `services/ai-worker/tests/test_worker.py::test_redaction_drops_pii_defaults_and_secrets`; `crates/core/tests/semantics.rs::complement_is_denied_by_default_and_pii_needs_approval` |
-| Implement and test CL-T-08 | CL-T-08 | `services/ai-worker/tests/test_worker.py::test_heuristic_draft_is_reviewable` |
+| Typed deterministic candidates and provider-off mode | CL-FR-09 | `crates/server/tests/ai.rs::deterministic_suggestions_are_typed_candidates_and_never_stored`; `crates/cli/src/suggest.rs` unit tests; `services/ai-worker/tests/test_worker.py::test_off_by_default` |
+| Model re-ranking and additions, evidence and type checks per candidate | CL-FR-09 | `crates/server/tests/ai.rs::model_evidence_must_come_from_the_request_and_exact_matches_stay_first`; `services/ai-worker/tests/test_worker.py::test_model_output_is_screened`; `services/ai-worker/tests/test_worker.py::test_heuristic_draft_is_reviewable`; `services/ai-worker/tests/test_worker.py::test_draft_screening_rejects_foreign_ops` |
+| Scope mismatch and contract weakening reported, never applied | CL-FR-09, CL-FR-34 | `crates/server/tests/ai.rs::a_draft_for_another_scope_is_reported_and_weakening_is_flagged` |
+| Consent tri-state, locality, external opt-in, budget, audit | CL-FR-34 | `crates/server/tests/ai.rs::consent_and_locality_gate_every_model_call`; `crates/server/tests/ai.rs::the_daily_budget_limits_model_calls`; `crates/server/tests/ai.rs::provider_failures_are_a_fixed_502_and_still_audited`; `services/ai-worker/tests/test_worker.py::test_an_external_provider_needs_the_operator_opt_in_and_project_consent`; `services/ai-worker/tests/test_worker.py::test_provider_failures_are_one_opaque_502` |
+| Privacy canaries in the API, the worker, the prompt and the logs | CL-NFR-14 | `crates/server/src/ai.rs::redaction_matches_the_shared_canary_fixture`; `services/ai-worker/tests/test_worker.py::test_redaction_matches_the_shared_canary_fixture`; `crates/server/tests/ai.rs::model_requests_carry_no_canaries_and_offer_the_deterministic_candidates`; `services/ai-worker/tests/test_worker.py::test_the_prompt_carries_no_canaries_and_the_key_comes_from_the_file` |
+| Wrong source path and wrong unit never approvable | CL-T-08 | `crates/server/tests/ai.rs::model_candidates_that_fail_the_type_check_are_rejected_and_never_approvable` |
+| Model repair candidates: witness shape only, weakening flagged, dry run, never stored | CL-FR-27 | `crates/server/tests/ai.rs::model_repairs_are_checked_dry_run_and_never_stored`; `services/ai-worker/tests/test_worker.py::test_repair_candidates_are_typed_and_weakening_is_flagged`; `services/ai-worker/tests/test_worker.py::test_repair_requests_never_carry_witness_values` |

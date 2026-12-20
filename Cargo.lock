@@ -344,6 +344,7 @@ dependencies = [
  "hmac",
  "http-body-util",
  "jsonwebtoken",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",

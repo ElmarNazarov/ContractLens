@@ -25,6 +25,8 @@ securityContext:
 {{- if .Values.aiWorker.enabled }}
 - name: CONTRACTLENS_AI_WORKER_URL
   value: http://{{ .Release.Name }}-ai-worker:8090
+- name: CONTRACTLENS_AI_CALLS_PER_DAY
+  value: {{ .Values.aiWorker.callsPerProjectPerDay | quote }}
 {{- end }}
 {{- end }}
 {{- define "cl.egress.postgres" -}}

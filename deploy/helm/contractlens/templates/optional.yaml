@@ -27,18 +27,44 @@ spec:
           args: ["contractlens-ai-worker", "--host", "0.0.0.0"]
           env:
             - {name: CONTRACTLENS_AI_PROVIDER, value: {{ $.Values.aiWorker.provider | quote }}}
+            {{- with $.Values.aiWorker.baseUrl }}
+            - {name: CONTRACTLENS_AI_BASE_URL, value: {{ . | quote }}}
+            {{- end }}
+            {{- with $.Values.aiWorker.model }}
+            - {name: CONTRACTLENS_AI_MODEL, value: {{ . | quote }}}
+            {{- end }}
+            {{- if $.Values.aiWorker.allowExternal }}
+            - {name: CONTRACTLENS_AI_ALLOW_EXTERNAL, value: "1"}
+            {{- end }}
+            {{- with $.Values.aiWorker.localHosts }}
+            - {name: CONTRACTLENS_AI_LOCAL_HOSTS, value: {{ join "," . | quote }}}
+            {{- end }}
             {{- if $.Values.aiWorker.tokenSecret }}
             - {name: CONTRACTLENS_AI_TOKEN_FILE, value: /secrets/ai/ai-token}
             {{- end }}
+            {{- if $.Values.aiWorker.keySecret }}
+            - {name: CONTRACTLENS_AI_KEY_FILE, value: /secrets/ai-key/ai-key}
+            {{- end }}
           ports: [{name: http, containerPort: 8090}]
-          {{- if $.Values.aiWorker.tokenSecret }}
-          volumeMounts: [{name: ai-token, mountPath: /secrets/ai, readOnly: true}]
+          {{- if or $.Values.aiWorker.tokenSecret $.Values.aiWorker.keySecret }}
+          volumeMounts:
+            {{- if $.Values.aiWorker.tokenSecret }}
+            - {name: ai-token, mountPath: /secrets/ai, readOnly: true}
+            {{- end }}
+            {{- if $.Values.aiWorker.keySecret }}
+            - {name: ai-key, mountPath: /secrets/ai-key, readOnly: true}
+            {{- end }}
           {{- end }}
           {{- end }}
           {{- include "cl.security" $ | nindent 10 }}
-      {{- if and (ne $name "mcp") $.Values.aiWorker.tokenSecret }}
+      {{- if and (ne $name "mcp") (or $.Values.aiWorker.tokenSecret $.Values.aiWorker.keySecret) }}
       volumes:
+        {{- if $.Values.aiWorker.tokenSecret }}
         - {name: ai-token, secret: {secretName: {{ $.Values.aiWorker.tokenSecret }}, items: [{key: ai-token, path: ai-token}]}}
+        {{- end }}
+        {{- if $.Values.aiWorker.keySecret }}
+        - {name: ai-key, secret: {secretName: {{ $.Values.aiWorker.keySecret }}, items: [{key: ai-key, path: ai-key}]}}
+        {{- end }}
       {{- end }}
 ---
 apiVersion: v1

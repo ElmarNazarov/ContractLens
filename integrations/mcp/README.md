@@ -6,7 +6,7 @@ Typed MCP tools over the ContractLens REST API, built on the official MCP Python
 |---|---|---|
 | `list_projects`, `list_project_contents` | read | projects, schemas and mappings the caller can read |
 | `inspect_schema` | read | latest revision, or a dry-run import of candidate text |
-| `suggest_mapping` | effect, open-world | deterministic draft; with `use_model` the redacted structure goes to the external model provider (server provider + project consent) and is audited |
+| `suggest_mapping` | effect, open-world | typed candidates, questions and a draft (never stored); with `use_model` the redacted structure goes to the AI worker (server provider + project consent covering its local/external locality + daily budget), every attempt audited |
 | `validate_mapping` | read | parse + type-check, nothing stored |
 | `generate_obligations` | read | obligations a verification will check |
 | `verify_mapping` | job | starts a verification job, returns a handle |

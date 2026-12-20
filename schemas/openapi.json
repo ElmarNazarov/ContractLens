@@ -840,6 +840,27 @@
         ],
         "additionalProperties": false
       },
+      "Evidence": {
+        "type": "object",
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "source_field",
+              "target_field",
+              "annotation",
+              "rule"
+            ]
+          },
+          "ref": {
+            "type": "string"
+          }
+        }
+      },
       "Fixture": {
         "type": "object",
         "properties": {
@@ -2054,6 +2075,143 @@
         },
         "additionalProperties": false
       },
+      "RepairCandidates": {
+        "type": "object",
+        "required": [
+          "jobId",
+          "origin"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "deterministic",
+              "model"
+            ]
+          },
+          "obligation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repairs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Deterministic repair templates"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "origin",
+                "summary"
+              ],
+              "properties": {
+                "origin": {
+                  "const": "model"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "patch": {
+                  "type": "object"
+                },
+                "weakensContract": {
+                  "type": "boolean"
+                },
+                "weakenings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "reviewerRole": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "domain_reviewer",
+                    "target_schema_owner"
+                  ]
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Evidence"
+                  }
+                },
+                "questions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SuggestionQuestion"
+                  }
+                },
+                "typeCheck": {
+                  "$ref": "#/components/schemas/TypeCheck"
+                },
+                "dryRun": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "Bounded re-verification; not stored, not a gate"
+                },
+                "requiresReview": {
+                  "const": true
+                },
+                "requiresRerun": {
+                  "const": true
+                }
+              }
+            }
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestionQuestion"
+            }
+          },
+          "rejected": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "reviewRequired": {
+            "const": true
+          },
+          "stored": {
+            "const": false
+          }
+        }
+      },
+      "RepairReq": {
+        "type": "object",
+        "properties": {
+          "obligation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Only repairs for this obligation id (required with `useModel`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "useModel": {
+            "type": "boolean",
+            "description": "Also ask the AI worker for repair candidates (consent and budget apply)."
+          }
+        },
+        "additionalProperties": false
+      },
       "RetentionReq": {
         "type": "object",
         "properties": {
@@ -2261,17 +2419,50 @@
           }
         }
       },
+      "SourceRef": {
+        "type": "object",
+        "required": [
+          "schema",
+          "schemaRevisionId",
+          "path"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string"
+          },
+          "schemaRevisionId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "exists": {
+            "type": "boolean",
+            "description": "Whether the source schema revision has this path"
+          },
+          "loc": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Importer source location (pointer, line)"
+          }
+        }
+      },
       "SuggestReq": {
         "type": "object",
         "properties": {
           "source": {
-            "type": "string"
+            "type": "string",
+            "description": "Source entity: `schema#Entity` (latest revision of the schema)."
           },
           "target": {
-            "type": "string"
+            "type": "string",
+            "description": "Target entity: `schema#Entity`."
           },
           "useModel": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Ask the AI worker to re-rank candidates and add its own (consent and budget apply)."
           }
         },
         "required": [
@@ -2279,6 +2470,189 @@
           "target"
         ],
         "additionalProperties": false
+      },
+      "Suggestion": {
+        "type": "object",
+        "required": [
+          "suggestionId",
+          "origin",
+          "draft"
+        ],
+        "properties": {
+          "suggestionId": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "deterministic",
+              "model"
+            ]
+          },
+          "draft": {
+            "type": "string",
+            "description": "YAML projection of the selected candidates; never stored"
+          },
+          "provider": {},
+          "locality": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "local",
+              "external",
+              null
+            ]
+          },
+          "redactions": {
+            "type": "integer"
+          },
+          "source": {
+            "type": "object",
+            "required": [
+              "ref",
+              "schemaRevisionId"
+            ],
+            "properties": {
+              "ref": {
+                "type": "string"
+              },
+              "schemaRevisionId": {
+                "type": "string"
+              }
+            }
+          },
+          "target": {
+            "type": "object",
+            "required": [
+              "ref",
+              "schemaRevisionId"
+            ],
+            "properties": {
+              "ref": {
+                "type": "string"
+              },
+              "schemaRevisionId": {
+                "type": "string"
+              }
+            }
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestionCandidate"
+            }
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestionQuestion"
+            }
+          },
+          "rejected": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "typeCheck": {
+            "$ref": "#/components/schemas/TypeCheck"
+          },
+          "weakensContract": {
+            "type": "boolean"
+          },
+          "weakenings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reviewRequired": {
+            "const": true
+          },
+          "stored": {
+            "const": false
+          }
+        }
+      },
+      "SuggestionCandidate": {
+        "type": "object",
+        "required": [
+          "target",
+          "origin"
+        ],
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "deterministic",
+              "model"
+            ]
+          },
+          "expr": {
+            "type": "object",
+            "description": "DSL expression AST"
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "score": {
+            "type": "integer"
+          },
+          "exact": {
+            "type": "boolean"
+          },
+          "selected": {
+            "type": "boolean",
+            "description": "Projected into the draft"
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            }
+          },
+          "sourceRefs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            }
+          },
+          "typeCheck": {
+            "$ref": "#/components/schemas/TypeCheck"
+          }
+        }
+      },
+      "SuggestionQuestion": {
+        "type": "object",
+        "required": [
+          "about",
+          "text"
+        ],
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
       },
       "TestReq": {
         "type": "object",
@@ -2302,6 +2676,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "TypeCheck": {
+        "type": "object",
+        "required": [
+          "ok",
+          "diagnostics"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
       },
       "Validation": {
         "type": "object",
@@ -4408,7 +4800,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/Suggestion"
                 }
               }
             }
@@ -5142,6 +5534,53 @@
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/verification-jobs/{id}/repairs": {
+      "post": {
+        "operationId": "job_repairs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepairCandidates"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepairReq"
               }
             }
           }
