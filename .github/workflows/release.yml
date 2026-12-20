@@ -65,10 +65,10 @@ jobs:
         with: {ref: "${{ needs.prepare.outputs.commit }}"}
       - run: rustup target add wasm32-unknown-unknown
       - run: |
-          cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro --profile wasm --target wasm32-unknown-unknown
+          cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro -p contractlens-plugin-gtin --profile wasm --target wasm32-unknown-unknown
           mkdir -p runtime dist
           cp target/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm runtime/contractlens_runtime.wasm
-          cp target/wasm32-unknown-unknown/wasm/contractlens_plugin_avro.wasm runtime/
+          cp target/wasm32-unknown-unknown/wasm/contractlens_plugin_avro.wasm target/wasm32-unknown-unknown/wasm/contractlens_plugin_gtin.wasm runtime/
           (cd runtime && sha256sum contractlens_runtime.wasm > RUNTIME_SHA256 && cat RUNTIME_SHA256)
           echo "CONTRACTLENS_RUNTIME_SHA256=$(cut -d' ' -f1 runtime/RUNTIME_SHA256)" >> "$GITHUB_ENV"
       - run: cargo build --locked --release -p contractlens-cli -p contractlens-server --features contractlens-compile/require-runtime-pin

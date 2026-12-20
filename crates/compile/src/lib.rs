@@ -1,9 +1,11 @@
 //! Artifact backends and signed bundles.
 pub mod abi;
+pub mod adapter;
 pub mod bundle;
 pub mod corpus;
 pub mod host;
 pub mod plugin;
+pub mod plugin_suite;
 pub mod runtime;
 pub mod wrappers;
 pub mod zipfile;

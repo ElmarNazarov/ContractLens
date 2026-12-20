@@ -31,4 +31,7 @@ First feature-complete build against the Master spec.
 - Docker images, Compose team stack, Helm chart, GitHub workflow and GitLab template, backup script.
 - ContractLensBench: 100 labelled cases with holdout and runner.
 - Sandboxed, digest-pinned schema-import plugins with an Avro reference plugin.
+- Runtime-adapter plugins: typed operations a mapping calls with `op: plugin`, never proved, with a
+  GTIN reference plugin; `contractlens plugin inspect` and a contract suite, `contractlens plugin test`.
+- Operator-installed, pinned plugins on the server (`plugins` in the server configuration).
 - Requirements extraction, traceability matrix and SDD gate (`scripts/spec`).

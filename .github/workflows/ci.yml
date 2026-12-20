@@ -45,7 +45,7 @@ jobs:
       - run: bash .github/scripts/check-solver.sh
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro --profile wasm --target wasm32-unknown-unknown
+      - run: cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro -p contractlens-plugin-gtin --profile wasm --target wasm32-unknown-unknown
       - run: cargo test --workspace --locked --release -- --nocapture 2>&1 | tee cargo-test.log
       - run: cargo test -p contractlens-server --locked --release --test api postgres_backend_lifecycle -- --nocapture 2>&1 | tee cargo-pg.log
       - run: python3 .github/scripts/no_skips.py --log cargo-test.log --log cargo-pg.log
@@ -53,7 +53,7 @@ jobs:
       - run: PATH=/opt/venv/bin:$PATH bash scripts/e2e.sh 2>&1 | tee e2e.log
       - run: python3 .github/scripts/no_skips.py --log e2e.log
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
-        with: {name: server-bin, path: "target/release/contractlens-server\ntarget/release/contractlens\ntarget/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm\ntarget/wasm32-unknown-unknown/wasm/contractlens_plugin_avro.wasm"}
+        with: {name: server-bin, path: "target/release/contractlens-server\ntarget/release/contractlens\ntarget/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm\ntarget/wasm32-unknown-unknown/wasm/contractlens_plugin_avro.wasm\ntarget/wasm32-unknown-unknown/wasm/contractlens_plugin_gtin.wasm"}
 
   # Bounded parser fuzzing (CL-NFR-18; spec §6 "proptest fuzz parser"): generated and mutated inputs for
   # the DSL, source maps and the schema importers must give a typed result or error, never a panic.

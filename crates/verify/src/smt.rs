@@ -75,6 +75,7 @@ pub const RUNTIME_ONLY_OPS: &[&str] = &[
     "fold",
     "acc",
     "mul (two variables)",
+    "plugin",
 ];
 
 /// Largest SMT-LIB text sent to the solver. A larger encoding is UNKNOWN ("encoding exceeds

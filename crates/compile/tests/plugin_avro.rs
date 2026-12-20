@@ -34,6 +34,10 @@ fn plugin_dir() -> Option<PathBuf> {
 #[test]
 fn annotations_apply_to_namespaced_avro_entities() {
     let Some(dir) = plugin_dir() else {
+        assert!(
+            std::env::var("CONTRACTLENS_REQUIRE_PLUGIN").is_err(),
+            "plugins/avro is not built"
+        );
         eprintln!("skipping: build plugins/avro for wasm32 first");
         return;
     };

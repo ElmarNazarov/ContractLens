@@ -56,11 +56,19 @@ pub fn check(project: &Project, path: &Path) -> Res<Checked> {
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let source = project.resolve_schema(spec.source.schema(), spec.source.format(), &dir)?;
     let target = project.resolve_schema(spec.target.schema(), spec.target.format(), &dir)?;
-    let (ir, mut diagnostics) = compile(&CompileInput {
+    let (mut ir, mut diagnostics) = compile(&CompileInput {
         spec: &spec,
         source: &source,
         target: &target,
     });
+    // A plugin operation needs the exact plugin the mapping pins, declared and granted here.
+    if let Some(i) = &ir {
+        let problems = crate::adapters::preflight(i, &project.adapters_for([i])?);
+        if !problems.is_empty() {
+            diagnostics.extend(problems);
+            ir = None;
+        }
+    }
     contractlens_core::dsl::attach_spans(&parsed, &mut diagnostics);
     diagnostics.extend(
         source
@@ -170,6 +178,7 @@ pub fn verify_and_store_cancellable(
         .iter()
         .map(|c| c.ir().cloned())
         .collect::<Res<_>>()?;
+    let _plugins = crate::adapters::serve(project.adapters_for(&irs)?, cancel.clone());
     let report = verify_irs_cancellable(solver, &irs, o, cancel.clone());
     let cancelled = || cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst));
     if cancelled() {
@@ -263,6 +272,9 @@ pub fn patch_failure(e: runtime::PatchError) -> Failure {
                 "{e}; the WASM backend cannot embed this mapping (UNSUPPORTED for this target)"
             ),
         ),
+        runtime::PatchError::PluginOperation(_) => {
+            Failure::new(exit::INCONCLUSIVE, "UNSUPPORTED", e.to_string())
+        }
         other => Failure::infra(other.to_string()),
     }
 }
@@ -632,7 +644,17 @@ pub fn run_tests(
         seed: DIFFERENTIAL_SEED,
         ..TestReport::default()
     };
+    let plugin = contractlens_core::plugin_op::uses(ir).into_iter().next();
     let art = match runtime::load() {
+        _ if plugin.is_some() => {
+            rep.backend = "interpreter".into();
+            let op = plugin.map(|u| format!("{}.{}", u.call.plugin, u.call.operation));
+            rep.warnings.push(format!(
+                "differential test not run: the plugin operation '{}' cannot be part of a WASM artifact",
+                op.unwrap_or_default()
+            ));
+            None
+        }
         Ok(rt) => {
             let wasm = runtime::patch(&rt, ir).map_err(patch_failure)?;
             rep.backend = "wasm+interpreter".into();

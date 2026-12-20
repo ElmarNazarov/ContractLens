@@ -15,26 +15,29 @@ Usage: contractlens [OPTIONS] <COMMAND>
 
 Commands:
   init            Create a project skeleton
-  doctor          Check toolchain, solver, runtime and project health
+  doctor          Check versions and platform, the pinned solver (with a smoke query), the WASM runtime and sandbox, memory, disk, the proof profile, capabilities and store permissions. Exits 5 when a required check fails
   schema          Schema operations
   mapping         Mapping drafting
   check           Parse and type-check a mapping
+  plan            List the obligations a verification will check, with the assumptions, legal domain and proof profile. Read-only: no solver is called and nothing is stored
   verify          Verify a mapping's obligations with the SMT solver and store the result
   counterexample  Show the validated counterexamples of a stored result
   results         List stored results
   compile         Compile an adapter (wasm, python, typescript or all)
   generate        Generate host wrappers (alias of compile for python/typescript)
-  test            Run fixtures and the WASM-vs-interpreter differential test
+  test            Run fixtures and the WASM-vs-interpreter differential test. Exits 4 (INCONCLUSIVE) when the differential could not run, unless --interpreter-only
   compose         Verify a multi-hop composition
   drift           Semantic diff of two schema revisions (optionally restricted to a mapping's paths)
   bundle          Signed contract bundles
   fixtures        Regression fixtures derived from validated witnesses
-  gate            CI gate on a stored result
+  plugin          Plugin authoring: inspect a plugin and run its contract suite
+  gate            CI gate on a stored result. Stale: the mapping, schemas, semantics, compiler or solver changed since the result was produced
   help            Print this message or the help of the given subcommand(s)
 
 Options:
       --json               Machine-readable JSON output
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
   -V, --version            Print version
 ```
@@ -53,19 +56,21 @@ Options:
       --json               Machine-readable JSON output
       --name <NAME>
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
 ## contractlens doctor
 
 ```text
-Check toolchain, solver, runtime and project health
+Check versions and platform, the pinned solver (with a smoke query), the WASM runtime and sandbox, memory, disk, the proof profile, capabilities and store permissions. Exits 5 when a required check fails
 
 Usage: contractlens doctor [OPTIONS]
 
 Options:
       --json               Machine-readable JSON output
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -83,6 +88,7 @@ Commands:
 Options:
       --json               Machine-readable JSON output
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -99,6 +105,7 @@ Options:
       --format <FORMAT>
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
       --infer              CSV: infer types from rows (a hypothesis, flagged in diagnostics)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -110,19 +117,20 @@ Mapping drafting
 Usage: contractlens mapping [OPTIONS] <COMMAND>
 
 Commands:
-  suggest  Draft a mapping from names and types (deterministic; no model unless --model)
+  suggest  Draft a mapping from names and types (deterministic). The offline CLI never calls a model: model-backed suggestions go through the API or MCP `suggest_mapping` with project consent
   help     Print this message or the help of the given subcommand(s)
 
 Options:
       --json               Machine-readable JSON output
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
 ## contractlens mapping suggest
 
 ```text
-Draft a mapping from names and types (deterministic; no model unless --model)
+Draft a mapping from names and types (deterministic). The offline CLI never calls a model: model-backed suggestions go through the API or MCP `suggest_mapping` with project consent
 
 Usage: contractlens mapping suggest [OPTIONS] --source <SOURCE> --target <TARGET>
 
@@ -132,7 +140,8 @@ Options:
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
       --target <TARGET>
       --out <OUT>
-      --model              Ask the configured AI worker instead (opt-in; never approves anything)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
+      --model              Refused here (POLICY_DENIED, exit 2): the local CLI is offline. Use the API or MCP `suggest_mapping` with project consent; suggestions never approve anything
   -h, --help               Print help
 ```
 
@@ -149,6 +158,25 @@ Arguments:
 Options:
       --json               Machine-readable JSON output
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
+  -h, --help               Print help
+```
+
+## contractlens plan
+
+```text
+List the obligations a verification will check, with the assumptions, legal domain and proof profile. Read-only: no solver is called and nothing is stored
+
+Usage: contractlens plan [OPTIONS] <MAPPING>
+
+Arguments:
+  <MAPPING>
+
+Options:
+      --domain <DOMAIN>    Proof profile file, as for `verify --domain`
+      --json               Machine-readable JSON output
+      --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -163,10 +191,12 @@ Arguments:
   <MAPPING>
 
 Options:
-      --domain <DOMAIN>    Proof profile (YAML/JSON: maxVectorItems, timeoutMs, memoryMb, maxObligations, totalBudgetMs)
+      --domain <DOMAIN>    Proof profile (YAML/JSON with any of maxVectorItems, timeoutMs, memoryMb, maxObligations, totalBudgetMs; missing keys keep the project profile, unknown keys are refused)
       --json               Machine-readable JSON output
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
       --samples <SAMPLES>  Empirical fallback samples for UNKNOWN obligations (0 disables) [default: 2000]
+      --allow-no-solver    Without a solver, store the UNKNOWN/empirical result and exit 4 instead of 5
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -183,6 +213,7 @@ Arguments:
 Options:
       --json               Machine-readable JSON output
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -196,6 +227,7 @@ Usage: contractlens results [OPTIONS]
 Options:
       --json               Machine-readable JSON output
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -210,12 +242,14 @@ Arguments:
   <MAPPING>
 
 Options:
-      --json               Machine-readable JSON output
-      --target <TARGET>    [default: wasm]
-      --out <OUT>          [default: out]
-      --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
-      --allow-unverified   Compile even without a `verified` result (recorded in the output)
-  -h, --help               Print help
+      --json                 Machine-readable JSON output
+      --target <TARGET>      [default: wasm]
+      --out <OUT>            [default: out]
+      --project <PROJECT>    Project directory or contractlens.yaml (default: discovered from the current directory)
+      --allow-unverified     Compile even without a `verified` result (recorded in the output)
+      --report <FILE>        Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
+      --endpoint <ENDPOINT>  Target endpoint descriptor (YAML/JSON: method, path, headers, idempotencyKey) for the generated pure request builder; default: POST "/" with the canonical body
+  -h, --help                 Print help
 ```
 
 ## contractlens generate
@@ -229,18 +263,20 @@ Arguments:
   <MAPPING>
 
 Options:
-      --json               Machine-readable JSON output
+      --json                 Machine-readable JSON output
       --target <TARGET>
-      --out <OUT>          [default: out]
-      --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --out <OUT>            [default: out]
+      --project <PROJECT>    Project directory or contractlens.yaml (default: discovered from the current directory)
       --allow-unverified
-  -h, --help               Print help
+      --report <FILE>        Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
+      --endpoint <ENDPOINT>
+  -h, --help                 Print help
 ```
 
 ## contractlens test
 
 ```text
-Run fixtures and the WASM-vs-interpreter differential test
+Run fixtures and the WASM-vs-interpreter differential test. Exits 4 (INCONCLUSIVE) when the differential could not run, unless --interpreter-only
 
 Usage: contractlens test [OPTIONS] <MAPPING>
 
@@ -252,6 +288,8 @@ Options:
       --json                 Machine-readable JSON output
       --project <PROJECT>    Project directory or contractlens.yaml (default: discovered from the current directory)
       --samples <SAMPLES>    [default: 500]
+      --interpreter-only     Accept a run without the WASM backend (fixtures on the interpreter only)
+      --report <FILE>        Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help                 Print help
 ```
 
@@ -268,7 +306,9 @@ Arguments:
 Options:
       --json               Machine-readable JSON output
       --samples <SAMPLES>  [default: 2000]
+      --allow-no-solver    Without a solver, store the UNKNOWN/empirical result and exit 4 instead of 5
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -288,6 +328,7 @@ Options:
       --mapping <MAPPING>
       --entity <ENTITY>
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -308,6 +349,7 @@ Commands:
 Options:
       --json               Machine-readable JSON output
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -322,12 +364,14 @@ Arguments:
   <RESULT>
 
 Options:
-      --json               Machine-readable JSON output
+      --json                 Machine-readable JSON output
       --key <KEY>
       --out <OUT>
-      --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --project <PROJECT>    Project directory or contractlens.yaml (default: discovered from the current directory)
       --allow-unverified
-  -h, --help               Print help
+      --report <FILE>        Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
+      --fixtures <FIXTURES>  User fixture file: only its digest and fixture count go into the manifest
+  -h, --help                 Print help
 ```
 
 ## contractlens bundle verify
@@ -345,6 +389,7 @@ Options:
       --trusted <TRUSTED>
       --allow-unsigned
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -363,6 +408,7 @@ Options:
       --trusted <TRUSTED>
       --allow-unsigned
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -379,6 +425,7 @@ Arguments:
 Options:
       --json               Machine-readable JSON output
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -390,12 +437,14 @@ Regression fixtures derived from validated witnesses
 Usage: contractlens fixtures [OPTIONS] <COMMAND>
 
 Commands:
-  export  Turn the validated, minimized witnesses of a stored result into a versioned fixture file for `contractlens test`. Expectations are recorded from a mapping with a `verified` result (by default the result's own mapping), never from a rejected one
-  help    Print this message or the help of the given subcommand(s)
+  export    Turn the validated, minimized witnesses of a stored result into a versioned fixture file for `contractlens test`. Expectations are recorded from a mapping with a `verified` result (by default the result's own mapping), never from a rejected one
+  generate  Rule-derived edge fixtures for a mapping (bounds ±1, enum cases, null/missing/empty, maximum lengths in characters, decimal scale limits) with the interpreter's expectations, plus roundtrip (bijective) or lens_put_get (lens) fixtures
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
       --json               Machine-readable JSON output
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
@@ -415,13 +464,87 @@ Options:
       --out <OUT>          [default: witness-fixtures.yaml]
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
       --allow-unverified   Pin the behaviour of a mapping without a `verified` result (recorded in the file)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
+  -h, --help               Print help
+```
+
+## contractlens fixtures generate
+
+```text
+Rule-derived edge fixtures for a mapping (bounds ±1, enum cases, null/missing/empty, maximum lengths in characters, decimal scale limits) with the interpreter's expectations, plus roundtrip (bijective) or lens_put_get (lens) fixtures
+
+Usage: contractlens fixtures generate [OPTIONS] <MAPPING>
+
+Arguments:
+  <MAPPING>
+
+Options:
+      --json               Machine-readable JSON output
+      --out <OUT>          [default: edge-fixtures.yaml]
+      --allow-unverified   Pin the behaviour of a mapping without a `verified` result (recorded in the file)
+      --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
+  -h, --help               Print help
+```
+
+## contractlens plugin
+
+```text
+Plugin authoring: inspect a plugin and run its contract suite
+
+Usage: contractlens plugin [OPTIONS] <COMMAND>
+
+Commands:
+  inspect  Show what a plugin is, what it asks for and the digest to pin. Nothing in the module is run and nothing is installed
+  test     Run the plugin contract suite: the plugin's own cases, refused capabilities, digest and version mismatch, timeout, cancellation, retry, malformed and oversized results, cleanup. Exits 3 when a check fails
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --json               Machine-readable JSON output
+      --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
+  -h, --help               Print help
+```
+
+## contractlens plugin inspect
+
+```text
+Show what a plugin is, what it asks for and the digest to pin. Nothing in the module is run and nothing is installed
+
+Usage: contractlens plugin inspect [OPTIONS] <DIR>
+
+Arguments:
+  <DIR>  Directory with plugin.json and the module
+
+Options:
+      --json               Machine-readable JSON output
+      --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
+  -h, --help               Print help
+```
+
+## contractlens plugin test
+
+```text
+Run the plugin contract suite: the plugin's own cases, refused capabilities, digest and version mismatch, timeout, cancellation, retry, malformed and oversized results, cleanup. Exits 3 when a check fails
+
+Usage: contractlens plugin test [OPTIONS] <DIR>
+
+Arguments:
+  <DIR>  Directory with plugin.json, the module and its conformance cases
+
+Options:
+      --digest <DIGEST>    Digest the operator will pin (default: the digest of the module found)
+      --json               Machine-readable JSON output
+      --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
 
 ## contractlens gate
 
 ```text
-CI gate on a stored result
+CI gate on a stored result. Stale: the mapping, schemas, semantics, compiler or solver changed since the result was produced
 
 Usage: contractlens gate [OPTIONS] <RESULT>
 
@@ -432,5 +555,6 @@ Options:
       --json               Machine-readable JSON output
       --strict             Fail on UNKNOWN and stale results too (default from project policy)
       --project <PROJECT>  Project directory or contractlens.yaml (default: discovered from the current directory)
+      --report <FILE>      Also write the machine-readable JSON document (the `--json` output, or the error) to this file, e.g. as a CI artifact; the terminal output is unchanged
   -h, --help               Print help
 ```
