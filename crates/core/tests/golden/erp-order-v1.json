@@ -1,0 +1,20 @@
+{
+  "kind": "contractlens.schema-ir/v1",
+  "name": "erp-order-v1",
+  "format": "jsonschema",
+  "formatVersion": "2020-12",
+  "sourceDigest": "sha256:golden-erp-order-v1",
+  "entities": {
+    "Order": {
+      "kind": "record",
+      "closed": true,
+      "fields": [
+        {"name": "order_id", "type": {"kind": "string", "maxLen": 32}, "required": true},
+        {"name": "currency", "type": {"kind": "string", "minLen": 3, "maxLen": 3}, "required": true},
+        {"name": "amount", "type": {"kind": "decimal", "precision": 18, "scale": 2}, "required": true,
+         "annotations": {"currencyField": "currency"}},
+        {"name": "status", "type": {"kind": "enum", "values": ["CANCELLED", "NEW", "PAID"]}, "required": true}
+      ]
+    }
+  }
+}

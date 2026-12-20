@@ -1,0 +1,20 @@
+{
+  "kind": "contractlens.schema-ir/v1",
+  "name": "customer-v2",
+  "format": "jsonschema",
+  "formatVersion": "2020-12",
+  "sourceDigest": "sha256:golden-customer-v2",
+  "entities": {
+    "Customer": {
+      "kind": "record",
+      "closed": true,
+      "fields": [
+        {"name": "customer_id", "type": {"kind": "string", "maxLen": 20}, "required": true},
+        {"name": "tier", "type": {"kind": "string"}, "required": true},
+        {"name": "credit_limit", "type": {"kind": "decimal", "precision": 12, "scale": 2}, "required": true},
+        {"name": "rate", "type": {"kind": "decimal", "precision": 8, "scale": 4}, "required": false, "nullable": true},
+        {"name": "customer_since", "type": {"kind": "string", "format": "date"}, "required": true}
+      ]
+    }
+  }
+}

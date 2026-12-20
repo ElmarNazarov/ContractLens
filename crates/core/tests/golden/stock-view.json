@@ -1,0 +1,27 @@
+{
+  "kind": "contractlens.schema-ir/v1",
+  "name": "stock-view",
+  "format": "jsonschema",
+  "formatVersion": "2020-12",
+  "sourceDigest": "sha256:golden-stock-view",
+  "entities": {
+    "Item": {
+      "kind": "record",
+      "closed": true,
+      "fields": [
+        {"name": "sku", "type": {"kind": "string", "maxLen": 16}, "required": true},
+        {"name": "active", "type": {"kind": "bool"}, "required": true},
+        {"name": "lines", "type": {"kind": "vector", "maxLen": 10, "item": {"kind": "decimal", "precision": 10, "scale": 2}}, "required": true}
+      ]
+    },
+    "Summary": {
+      "kind": "record",
+      "closed": true,
+      "fields": [
+        {"name": "sku", "type": {"kind": "string", "maxLen": 16}, "required": true},
+        {"name": "total", "type": {"kind": "decimal", "precision": 18, "scale": 2}, "required": true},
+        {"name": "big", "type": {"kind": "vector", "maxLen": 10, "item": {"kind": "decimal", "precision": 10, "scale": 2}}, "required": true}
+      ]
+    }
+  }
+}
