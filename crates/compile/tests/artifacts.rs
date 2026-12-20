@@ -247,7 +247,7 @@ mapping:
 #[test]
 fn wasm_matches_the_interpreter_on_unions_joins_and_offsets() {
     let ir = language_ir();
-    let mut a = host::Artifact::load(&artifact(&ir), &host::Limits::default()).unwrap();
+    let a = host::Artifact::load(&artifact(&ir), &host::Limits::default()).unwrap();
     let mut g = Gen {
         rng: Rng::new(23),
         literals: &[],
