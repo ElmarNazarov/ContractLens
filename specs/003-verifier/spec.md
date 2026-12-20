@@ -31,9 +31,6 @@ Each property is a separate obligation (domain_sat, totality, target_validity, c
 
 ## Known gaps
 
-- The operating-system limits of the solver process (CL-NFR-13) apply on Unix only.
-- Witness minimization covers numeric values and list lengths of solver models; string contents,
-  optional fields and witnesses found by random testing are not minimized.
-- A composition cannot declare a relation between its first input and its last output.
+None recorded in the RTM.
 
 Non-goals and decisions are recorded in `decisions.md`.

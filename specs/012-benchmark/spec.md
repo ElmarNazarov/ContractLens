@@ -19,8 +19,6 @@
 ## Known gaps
 
 - CL-FR-39: GA needs maintainer acceptance, release signing keys and an independent clean-install run.
-- The quality of AI suggestions is not measured: comparison (d) runs with a scripted provider only.
-- The human pilot of spec §12 (three independent integration cases) has not been run.
 
 ## Performance measurements
 
