@@ -955,7 +955,7 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
             let gate = rid
                 .as_ref()
                 .and_then(|r| store::load(&p.store_dir(), r).ok())
-                .map(|s| contractlens_engine::gate(&p, &s, false));
+                .map(|s| contractlens_engine::gate(&p, &s, false, current_solver().as_ref()));
             let prov = serde_json::json!({
                 "irDigest": ir.digest(), "runtimeDigest": compiled.runtime_digest, "verifiedResult": verified,
                 "verified": verified.is_some(), "unverified": verified.is_none(),

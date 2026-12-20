@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+name: into-numbers
+source: src#S
+target: tgt#Item
+mode: preserve_selected
+preserve: [price, qty]
+mapping:
+  amount: {op: field, path: price}
+  n: {op: field, path: qty}

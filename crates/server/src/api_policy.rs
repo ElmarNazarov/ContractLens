@@ -17,6 +17,7 @@ use crate::api::{
 use crate::auth::{Perm, Principal, Role, require};
 use crate::db::{new_id, now_ms};
 use crate::problem::{ApiResult, Problem};
+use crate::retention::RetentionPolicy;
 use crate::state::St;
 use axum::Json;
 use axum::body::Bytes;
@@ -79,11 +80,6 @@ pub fn project_view(project: &Value) -> Value {
     v
 }
 
-/// Retention defaults (§17.3): sanitized evidence 30 days, raw quarantined material 7 days,
-/// audit metadata 90 days.
-const RETENTION_DEFAULT: (u64, u64, u64) = (30, 7, 90);
-const RETENTION_MAX_DAYS: u64 = 3650;
-
 fn stored(project: &Value) -> &Value {
     &project["policy"]
 }
@@ -120,14 +116,21 @@ pub fn domain_reviewers(project: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn retention(project: &Value) -> Value {
+/// The retention periods of a project's policy (`policy.retention`), the only place they are
+/// stored; absent fields read as the built-in periods (§17.3: evidence 30 days, raw material
+/// 7 days, audit 90 days). Expiry applies them within the server's limits.
+pub fn retention_of(project: &Value) -> RetentionPolicy {
     let r = &stored(project)["retention"];
-    let (e, w, a) = RETENTION_DEFAULT;
-    json!({
-        "evidenceDays": r["evidenceDays"].as_u64().unwrap_or(e),
-        "rawDays": r["rawDays"].as_u64().unwrap_or(w),
-        "auditDays": r["auditDays"].as_u64().unwrap_or(a),
-    })
+    let d = RetentionPolicy::default();
+    let days = |k: &str, d: u32| {
+        r[k].as_u64()
+            .map_or(d, |v| u32::try_from(v).unwrap_or(u32::MAX))
+    };
+    RetentionPolicy {
+        evidence_days: days("evidenceDays", d.evidence_days),
+        raw_days: days("rawDays", d.raw_days),
+        audit_days: days("auditDays", d.audit_days),
+    }
 }
 
 /// The policy fields of a project (everything the hash covers).
@@ -138,7 +141,7 @@ fn policy_body(project: &Value) -> Value {
         "requireVerified": require_verified(project),
         "strictGate": strict_gate(project),
         "requireSignature": require_signature(project),
-        "retention": retention(project),
+        "retention": retention_of(project),
         "domainReviewers": domain_reviewers(project),
     })
 }
@@ -155,12 +158,12 @@ pub fn policy_of(project: &Value) -> Value {
     b
 }
 
-/// Store the default policy (version 1) on a new project document.
-pub fn init_policy(project: &mut Value) {
-    let (e, w, a) = RETENTION_DEFAULT;
+/// Store the default policy (version 1) on a new project document, with the retention
+/// periods this server gives new projects.
+pub fn init_policy(project: &mut Value, retention: &RetentionPolicy) {
     project["policy"] = json!({
         "requireVerified": true, "strictGate": false, "requireSignature": false,
-        "retention": {"evidenceDays": e, "rawDays": w, "auditDays": a}, "domainReviewers": [],
+        "retention": retention, "domainReviewers": [],
     });
     project["policyVersion"] = json!(1);
     project["policyHash"] = json!(contractlens_core::digest::digest_json(&policy_body(
@@ -182,43 +185,66 @@ pub fn is_domain_reviewer(project: &Value, p: &Principal) -> bool {
 }
 
 /// Apply a validated set of policy changes: bump the version, store the history document and
-/// audit the old and new values. Unchanged values are not a change (no new version).
-async fn change_policy(
+/// audit the old and new values as `action`. Unchanged values are not a change (no new
+/// version). Only the policy fields of the live document are written, so a legal hold or a
+/// membership change made meanwhile is kept; a concurrent policy change is a conflict.
+pub(crate) async fn change_policy(
     st: &St,
     p: &Principal,
-    mut project: Value,
+    project: Value,
     changes: Map<String, Value>,
+    action: &str,
 ) -> ApiResult<Value> {
-    let before = policy_body(&project);
     let pid = project["id"].as_str().unwrap_or("").to_string();
-    for (k, v) in &changes {
-        match k.as_str() {
-            "aiConsent" | "allowSelfApproval" => project[k] = v.clone(),
-            _ => {
-                if !project["policy"].is_object() {
-                    project["policy"] = json!({});
-                }
-                project["policy"][k] = v.clone();
-            }
-        }
-    }
-    let after = policy_body(&project);
+    let based_on = project["policyVersion"].as_u64().unwrap_or(1);
     let mut diff = Map::new();
-    for (k, v) in after.as_object().into_iter().flatten() {
-        if before[k] != *v {
-            diff.insert(k.clone(), json!({"from": before[k], "to": v}));
-        }
+    let mut stale = false;
+    let updated = st
+        .db
+        .update("project", &pid, |project| {
+            if project["policyVersion"].as_u64().unwrap_or(1) != based_on {
+                stale = true;
+                return false;
+            }
+            let before = policy_body(project);
+            for (k, v) in &changes {
+                match k.as_str() {
+                    "aiConsent" | "allowSelfApproval" => project[k] = v.clone(),
+                    _ => {
+                        if !project["policy"].is_object() {
+                            project["policy"] = json!({});
+                        }
+                        project["policy"][k] = v.clone();
+                    }
+                }
+            }
+            let after = policy_body(project);
+            for (k, v) in after.as_object().into_iter().flatten() {
+                if before[k] != *v {
+                    diff.insert(k.clone(), json!({"from": before[k], "to": v}));
+                }
+            }
+            if diff.is_empty() {
+                return false;
+            }
+            project["policyVersion"] = json!(based_on + 1);
+            project["policyHash"] = json!(contractlens_core::digest::digest_json(&after));
+            project["policyUpdatedAt"] = json!(now_ms());
+            project["policyUpdatedBy"] = json!(p.id);
+            true
+        })
+        .await
+        .map_err(Problem::internal)?;
+    if stale {
+        return Err(Problem::conflict(
+            "the policy changed meanwhile; reload and retry",
+        ));
     }
-    if diff.is_empty() {
-        return Ok(project);
-    }
-    let version = project["policyVersion"].as_u64().unwrap_or(1) + 1;
-    let hash = contractlens_core::digest::digest_json(&after);
-    project["policyVersion"] = json!(version);
-    project["policyHash"] = json!(hash);
-    project["policyUpdatedAt"] = json!(now_ms());
-    project["policyUpdatedBy"] = json!(p.id);
-    save(st, "project", &project).await?;
+    let Some(updated) = updated else {
+        return load(st, "project", &pid).await;
+    };
+    let after = policy_body(&updated);
+    let (version, hash) = (&updated["policyVersion"], &updated["policyHash"]);
     let hid = new_id("policy");
     let history = json!({"id": hid, "projectId": pid, "version": version, "hash": hash, "policy": after,
                          "changes": diff, "changedBy": p.id, "changedAt": now_ms()});
@@ -226,12 +252,12 @@ async fn change_policy(
     st.audit(
         &pid,
         p,
-        "project.policy",
+        action,
         &pid,
         json!({"version": version, "hash": hash, "changes": diff}),
     )
     .await?;
-    Ok(project)
+    Ok(updated)
 }
 
 /// Role checks for policy changes: Owner or Admin for everything; allowSelfApproval (it
@@ -287,7 +313,7 @@ pub(crate) async fn patch_project(
     }
     check_change_rights(role, &changes, &proj)?;
     Ok(Json(project_view(
-        &change_policy(&st, &p, proj, changes).await?,
+        &change_policy(&st, &p, proj, changes, "project.policy").await?,
     )))
 }
 
@@ -299,14 +325,6 @@ pub(crate) async fn get_policy(
     let p = who(&st, &h)?;
     let proj = project_with(&st, &p, &id, Perm::Read).await?;
     Ok(Json(policy_of(&proj)))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RetentionReq {
-    evidence_days: u64,
-    raw_days: u64,
-    audit_days: u64,
 }
 
 #[derive(Deserialize)]
@@ -327,7 +345,8 @@ struct PolicyUpdate {
     #[serde(default)]
     require_signature: Option<bool>,
     #[serde(default)]
-    retention: Option<RetentionReq>,
+    /// Retention periods in days, within the limits of this server.
+    retention: Option<RetentionPolicy>,
     /// Principals who review contract weakenings (Owner only; empty: every approver).
     #[serde(default)]
     domain_reviewers: Option<Vec<String>>,
@@ -369,21 +388,8 @@ pub(crate) async fn put_policy(
         }
     }
     if let Some(r) = &b.retention {
-        for (name, d) in [
-            ("evidenceDays", r.evidence_days),
-            ("rawDays", r.raw_days),
-            ("auditDays", r.audit_days),
-        ] {
-            if d == 0 || d > RETENTION_MAX_DAYS {
-                return Err(Problem::invalid(format!(
-                    "retention.{name} must be 1..{RETENTION_MAX_DAYS} days"
-                )));
-            }
-        }
-        changes.insert(
-            "retention".into(),
-            json!({"evidenceDays": r.evidence_days, "rawDays": r.raw_days, "auditDays": r.audit_days}),
-        );
+        st.cfg.retention.check(r).map_err(Problem::invalid)?;
+        changes.insert("retention".into(), json!(r));
     }
     if let Some(list) = &b.domain_reviewers {
         if list.len() > 100 {
@@ -404,7 +410,7 @@ pub(crate) async fn put_policy(
         changes.insert("domainReviewers".into(), json!(out));
     }
     check_change_rights(role, &changes, &proj)?;
-    let proj = change_policy(&st, &p, proj, changes).await?;
+    let proj = change_policy(&st, &p, proj, changes, "project.policy").await?;
     Ok(Json(policy_of(&proj)))
 }
 

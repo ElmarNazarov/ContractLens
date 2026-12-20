@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F3-openapi-approved-merge",
+ "schemas": {
+  "src": {
+   "file": "src.openapi.json"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

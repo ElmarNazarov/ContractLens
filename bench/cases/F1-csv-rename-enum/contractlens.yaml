@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F1-csv-rename-enum",
+ "schemas": {
+  "src": {
+   "file": "src.csv"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

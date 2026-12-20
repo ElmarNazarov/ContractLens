@@ -6,7 +6,8 @@
 {{- fail "networkPolicy.dns.to must select the cluster DNS peers" }}
 {{- end }}
 # Solver/runtime workers: no ingress (metrics port only when metrics.enabled); egress only to
-# PostgreSQL, cluster DNS and (when configured) the OTLP collector.
+# PostgreSQL, cluster DNS and, when configured, the S3 endpoint (cas.kind s3) and the OTLP
+# collector.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -25,9 +26,11 @@ spec:
   egress:
     {{- include "cl.egress.postgres" . | nindent 4 }}
     {{- include "cl.egress.dns" . | nindent 4 }}
+    {{- include "cl.egress.s3" . | nindent 4 }}
     {{- include "cl.egress.otlp" . | nindent 4 }}
 ---
-# API: HTTP ingress on 8080; egress to PostgreSQL, DNS and (if enabled) the AI worker.
+# API: HTTP ingress on 8080; egress to PostgreSQL, DNS, (cas.kind s3) the S3 endpoint and
+# (if enabled) the AI worker.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -45,6 +48,7 @@ spec:
   egress:
     {{- include "cl.egress.postgres" . | nindent 4 }}
     {{- include "cl.egress.dns" . | nindent 4 }}
+    {{- include "cl.egress.s3" . | nindent 4 }}
     {{- include "cl.egress.otlp" . | nindent 4 }}
     {{- if .Values.aiWorker.enabled }}
     - to: [{ {{- include "cl.peer" (dict "root" . "component" "ai-worker") }} }]

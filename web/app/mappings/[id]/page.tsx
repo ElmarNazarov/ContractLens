@@ -15,6 +15,7 @@ import { CodeEditor, type CodeEditorHandle } from "../../components/CodeEditor";
 import { CheckResult } from "../../components/Diagnostics";
 import { PlanPanel, VerifyForm } from "../../components/Obligations";
 import { CompileForm, SyntheticTest } from "../../components/Adapter";
+import { Refusal } from "../../components/gov/shared";
 
 type Json = Record<string, any>;
 
@@ -118,7 +119,9 @@ export default function Mapping() {
     <>
       <p><Link href={`/projects/${m.data.projectId}`}>{t("common.back")}</Link></p>
       <h1>{m.data.name}</h1>
-      <ErrorBox error={error ?? revs.error ?? versions.error ?? approve.error} />
+      <p><Link href={`/mappings/${id}/contract`}>{t("policy.editContract")}</Link></p>
+      <ErrorBox error={error ?? revs.error ?? versions.error} />
+      <Refusal error={approve.error}><p><Link href={`/mappings/${id}/contract`}>{t("approvals.openContract")}</Link></p></Refusal>
       <div className="split">
         <section aria-labelledby="editor-h">
           <h2 id="editor-h" className="first">{t("mapping.text")}</h2>

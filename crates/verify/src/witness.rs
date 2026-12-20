@@ -55,6 +55,12 @@ pub struct Model<'a> {
     pub strings: &'a StrTable,
 }
 
+/// Longest string or vector a decoded witness may have. A model that asks for more is treated
+/// as undecodable (CL-NFR-06) instead of allocating it: legal values of that size are far
+/// outside what the proof profile bounds, and a free string without `maxLength` is the only way
+/// to get there.
+pub const MAX_DECODED_LEN: i128 = 1 << 16;
+
 impl<'a> Model<'a> {
     pub fn new(terms: &[String], vals: Vec<Sexp>, strings: &'a StrTable) -> Self {
         Model {
@@ -62,48 +68,88 @@ impl<'a> Model<'a> {
             strings,
         }
     }
-    fn b(&self, t: &str) -> bool {
+
+    /// A boolean term: a constant or a model entry that is a boolean atom. Anything else (a
+    /// missing entry, a number, an expression) is undecodable, never `false` by default.
+    fn b(&self, t: &str) -> Result<bool, String> {
         match t {
-            "true" => true,
-            "false" => false,
-            _ => self.vals.get(t).and_then(Sexp::as_bool).unwrap_or(false),
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => match self.vals.get(t) {
+                Some(v) => v
+                    .as_bool()
+                    .ok_or_else(|| format!("'{t}' is not a boolean in the model")),
+                None => Err(format!("the model has no value for '{t}'")),
+            },
         }
-    }
-    fn i(&self, t: &str) -> i128 {
-        t.parse()
-            .ok()
-            .or_else(|| self.vals.get(t).and_then(Sexp::as_int))
-            .unwrap_or(0)
     }
 
-    pub fn decode(&self, s: &Slot, ty: &Ty) -> Value {
-        if !self.b(&s.pres) {
-            return Value::Missing;
+    /// An integer term: an integer constant or a model entry that is an integer atom (or its
+    /// negation) within i128. Rationals, other expressions and missing entries are undecodable.
+    fn i(&self, t: &str) -> Result<i128, String> {
+        if let Some(c) = crate::solver::parse_sexps(t)
+            .and_then(|v| v.into_iter().next())
+            .and_then(|s| s.as_int())
+        {
+            return Ok(c);
         }
-        if self.b(&s.null) {
-            return Value::Null;
+        match self.vals.get(t) {
+            Some(v) => v
+                .as_int()
+                .ok_or_else(|| format!("'{t}' is not an integer within range in the model")),
+            None => Err(format!("the model has no value for '{t}'")),
+        }
+    }
+
+    fn len(&self, t: &str, cap: i128) -> Result<usize, String> {
+        let n = self.i(t)?;
+        if !(0..=cap).contains(&n) {
+            return Err(format!("length {n} of '{t}' is outside 0..={cap}"));
+        }
+        Ok(n as usize)
+    }
+
+    /// Decode a declared slot into a concrete value. `Err` means the model cannot be turned into
+    /// a value faithfully (CL-NFR-06): the obligation is then UNKNOWN, never a counterexample
+    /// built from substituted defaults.
+    pub fn decode(&self, s: &Slot, ty: &Ty) -> Result<Value, String> {
+        if !self.b(&s.pres)? {
+            return Ok(Value::Missing);
+        }
+        if self.b(&s.null)? {
+            return Ok(Value::Null);
         }
         self.decode_v(&s.v, ty)
     }
 
-    fn decode_v(&self, v: &Sv, ty: &Ty) -> Value {
-        match (v, ty) {
-            (Sv::B(t), _) => Value::Bool(self.b(t)),
-            (Sv::N { t, .. }, Ty::Int { .. }) => Value::Int(self.i(t)),
-            (Sv::N { t, scale }, _) => Value::Dec {
-                units: self.i(t),
+    fn decode_v(&self, v: &Sv, ty: &Ty) -> Result<Value, String> {
+        Ok(match (v, ty) {
+            (Sv::B(t), Ty::Bool) => Value::Bool(self.b(t)?),
+            (Sv::N { t, .. }, Ty::Int { .. }) => Value::Int(self.i(t)?),
+            (Sv::N { t, scale }, Ty::Decimal { .. }) => Value::Dec {
+                units: self.i(t)?,
                 scale: *scale,
             },
-            (Sv::S { id, len }, _) => {
-                let id = self.i(id);
-                let len = self.i(len).max(0) as usize;
+            (
+                Sv::S { id, len },
+                Ty::Enum { .. }
+                | Ty::String { .. }
+                | Ty::Identifier { .. }
+                | Ty::Timestamp
+                | Ty::Date,
+            ) => {
+                let id = self.i(id)?;
+                if id < 0 {
+                    return Err(format!("string id {id} is negative"));
+                }
+                let len = self.len(len, MAX_DECODED_LEN)?;
                 Value::Str(self.string_for(id, len, ty))
             }
             (Sv::Rec(m), Ty::Record { fields, .. }) => {
                 let mut out = BTreeMap::new();
                 for f in fields {
                     if let Some(s) = m.get(&f.name) {
-                        let x = self.decode(s, &f.ty);
+                        let x = self.decode(s, &f.ty)?;
                         if x != Value::Missing {
                             out.insert(f.name.clone(), x);
                         }
@@ -112,16 +158,21 @@ impl<'a> Model<'a> {
                 Value::Rec(out)
             }
             (Sv::Vec { len, items }, Ty::Vector { item, .. }) => {
-                let n = (self.i(len).max(0) as usize).min(items.len());
+                let n = self.len(len, items.len() as i128)?;
                 Value::List(
                     items[..n]
                         .iter()
                         .map(|s| self.decode_v(&s.v, item))
-                        .collect(),
+                        .collect::<Result<_, _>>()?,
                 )
             }
-            _ => Value::Null,
-        }
+            (_, t) => {
+                return Err(format!(
+                    "the model value does not have the shape of a {}",
+                    t.kind_name()
+                ));
+            }
+        })
     }
 
     /// Concrete string for a string id: literal-table entries are themselves, free ids are
@@ -143,7 +194,7 @@ impl<'a> Model<'a> {
                 let mut cands = vec![];
                 for alphabet in [ALPHA_LOWER, DIGITS, ALPHA_UPPER, ALNUM] {
                     for salt in 0..4u128 {
-                        cands.push(encode(n * 4 + salt, len, alphabet));
+                        cands.push(encode(n.wrapping_mul(4).wrapping_add(salt), len, alphabet));
                     }
                 }
                 cands
@@ -229,6 +280,109 @@ pub fn ts_with_len(n: u128, len: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::solver::parse_sexps;
+
+    fn atom(s: &str) -> Sexp {
+        parse_sexps(s).unwrap().into_iter().next().unwrap()
+    }
+
+    fn slot(v: Sv) -> Slot {
+        Slot {
+            pres: "true".into(),
+            null: "false".into(),
+            v,
+        }
+    }
+
+    /// CL-NFR-06: a model value that is not what the term's sort requires (a rational for an
+    /// integer, a number for a boolean, a missing entry, an out-of-range length) is undecodable;
+    /// it is never replaced by a default.
+    #[test]
+    fn undecodable_models_are_errors_not_defaults() {
+        let strings = StrTable::new();
+        let int_ty = Ty::Int {
+            min: None,
+            max: None,
+        };
+        let n = |t: &str| {
+            slot(Sv::N {
+                t: t.into(),
+                scale: 0,
+            })
+        };
+        let m = Model::new(&["v0".into()], vec![atom("(/ 1 2)")], &strings);
+        assert!(m.decode(&n("v0"), &int_ty).is_err());
+        let m = Model::new(&["v0".into()], vec![atom("(- 7)")], &strings);
+        assert_eq!(m.decode(&n("v0"), &int_ty), Ok(Value::Int(-7)));
+        let m = Model::new(&[], vec![], &strings);
+        assert!(m.decode(&n("v0"), &int_ty).is_err(), "missing entry");
+        let big = format!("{}0", i128::MAX);
+        let m = Model::new(&["v0".into()], vec![atom(&big)], &strings);
+        assert!(m.decode(&n("v0"), &int_ty).is_err(), "beyond i128");
+        let m = Model::new(&["v0".into()], vec![atom("3")], &strings);
+        assert!(m.decode(&slot(Sv::B("v0".into())), &Ty::Bool).is_err());
+        let b = Slot {
+            pres: "v1".into(),
+            null: "false".into(),
+            v: Sv::B("v0".into()),
+        };
+        let m = Model::new(
+            &["v0".into(), "v1".into()],
+            vec![atom("true"), atom("1")],
+            &strings,
+        );
+        assert!(
+            m.decode(&b, &Ty::Bool).is_err(),
+            "presence flag not boolean"
+        );
+        // Shape mismatch: a number where the type is a string.
+        let m = Model::new(&["v0".into()], vec![atom("3")], &strings);
+        assert!(m.decode(&n("v0"), &Ty::Bool).is_err());
+        // A string longer than the sanity cap is not allocated.
+        let s = slot(Sv::S {
+            id: "v0".into(),
+            len: "(slen v0)".into(),
+        });
+        let st = Ty::String {
+            min_len: 0,
+            max_len: None,
+            pattern: None,
+            format: None,
+        };
+        let m = Model::new(
+            &["v0".into(), "(slen v0)".into()],
+            vec![atom("5"), atom(&(MAX_DECODED_LEN + 1).to_string())],
+            &strings,
+        );
+        assert!(m.decode(&s, &st).is_err());
+        let m = Model::new(
+            &["v0".into(), "(slen v0)".into()],
+            vec![atom("5"), atom("3")],
+            &strings,
+        );
+        assert_eq!(
+            m.decode(&s, &st)
+                .map(|v| matches!(v, Value::Str(ref x) if x.len() == 3)),
+            Ok(true)
+        );
+        // A vector length outside the unrolled items is undecodable.
+        let vt = Ty::Vector {
+            item: Box::new(Ty::Bool),
+            min_len: 0,
+            max_len: None,
+            unique: false,
+        };
+        let vs = slot(Sv::Vec {
+            len: "v1".into(),
+            items: vec![slot(Sv::B("v2".into()))],
+        });
+        let m = Model::new(
+            &["v1".into(), "v2".into()],
+            vec![atom("2"), atom("true")],
+            &strings,
+        );
+        assert!(m.decode(&vs, &vt).is_err());
+    }
 
     #[test]
     fn padded_timestamps_are_legal_and_of_the_requested_length() {

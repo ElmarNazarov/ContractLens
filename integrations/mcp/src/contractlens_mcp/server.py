@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import argparse
 import contextvars
+import hashlib
 import json
 import os
 import re
 from typing import Any, Literal, TypedDict
+from urllib.parse import quote
 
 import httpx
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -295,15 +297,22 @@ class Api:
             try:
                 p = r.json()
             except ValueError:
+                p = None
+            if not isinstance(p, dict):  # not a problem document, e.g. a proxy's own error page
                 p = {"code": "INTERNAL_ERROR", "detail": r.text[:500]}
             raise ToolError(f"{p.get('code', r.status_code)}: {p.get('detail', '')}" + (f" {p['errors'][:5]}" if p.get("errors") else ""))
         return r.json()
 
 
 def _id(v: str, what: str) -> str:
-    if not ID.match(v):
+    if not ID.fullmatch(v):
         raise ToolError(f"INVALID_INPUT: {what} must be an opaque ContractLens id")
     return v
+
+
+def _cursor(v: str | None) -> str:
+    """The cursor query parameter. It comes from the caller, so it is escaped: it cannot add parameters."""
+    return f"&cursor={quote(v, safe='')}" if v else ""
 
 
 def _text(v: str) -> str:
@@ -419,7 +428,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
     @mcp.tool(annotations=READ)
     async def list_projects(cursor: str | None = None) -> ProjectList:
         """List the projects the caller can read (paginated: pass nextCursor back as cursor)."""
-        q = f"?limit={MAX_ITEMS}" + (f"&cursor={cursor}" if cursor else "")
+        q = f"?limit={MAX_ITEMS}{_cursor(cursor)}"
         r = await api.call("GET", f"/v1/projects{q}")
         return ProjectList(items=[ProjectRef(id=p["id"], name=p["name"]) for p in r["items"]], nextCursor=r.get("nextCursor"))
 
@@ -434,10 +443,8 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         def ref(x: dict[str, Any]) -> ObjectRef:
             return ObjectRef(id=x["id"], name=x["name"], latestRevisionId=x.get("latestRevisionId"))
 
-        s = await api.call("GET", f"/v1/projects/{pid}/schemas?limit={MAX_ITEMS}" + (f"&cursor={schema_cursor}" if schema_cursor else ""))
-        m = await api.call(
-            "GET", f"/v1/projects/{pid}/mappings?limit={MAX_ITEMS}" + (f"&cursor={mapping_cursor}" if mapping_cursor else "")
-        )
+        s = await api.call("GET", f"/v1/projects/{pid}/schemas?limit={MAX_ITEMS}{_cursor(schema_cursor)}")
+        m = await api.call("GET", f"/v1/projects/{pid}/mappings?limit={MAX_ITEMS}{_cursor(mapping_cursor)}")
         return ProjectContents(
             schemas=[ref(x) for x in s["items"]],
             schemasNextCursor=s.get("nextCursor"),
@@ -699,7 +706,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         jobs: list[dict[str, Any]] = []
         cursor = None
         while True:
-            q = await api.call("GET", f"/v1/mapping-versions/{v['id']}/jobs" + (f"?cursor={cursor}" if cursor else ""))
+            q = await api.call("GET", f"/v1/mapping-versions/{v['id']}/jobs?limit={MAX_ITEMS}{_cursor(cursor)}")
             jobs.extend(q["items"])
             cursor = q.get("nextCursor")
             if not cursor:
@@ -748,17 +755,27 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
 
 
 class ApiTokenVerifier:
-    """Accepts a bearer token iff the ContractLens API accepts it; the token is then forwarded."""
+    """Accepts a bearer token iff the ContractLens API accepts it; the token is then forwarded.
+
+    An API that cannot be asked accepts nothing. The token's digest is the session principal, so an
+    MCP session can only be continued with the token that opened it.
+    """
 
     def __init__(self, api: Api) -> None:
         self.api = api
 
     async def verify_token(self, token: str) -> AccessToken | None:
-        async with httpx.AsyncClient(base_url=self.api.base_url, transport=self.api.transport, timeout=10) as c:
-            r = await c.get("/v1/capabilities", headers={"authorization": f"Bearer {token}"})
+        if not token.isascii() or not token.isprintable():
+            return None  # cannot be a header value, so the API never issued it
+        try:
+            async with httpx.AsyncClient(base_url=self.api.base_url, transport=self.api.transport, timeout=10) as c:
+                r = await c.get("/v1/capabilities", headers={"authorization": f"Bearer {token}"})
+        except httpx.HTTPError:
+            return None
         if r.status_code != 200:
             return None
-        return AccessToken(token=token, client_id="contractlens", scopes=["contractlens"])
+        subject = hashlib.sha256(token.encode()).hexdigest()
+        return AccessToken(token=token, client_id="contractlens", scopes=["contractlens"], subject=subject)
 
 
 def http_auth(api_url: str) -> AuthSettings:

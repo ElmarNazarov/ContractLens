@@ -27,8 +27,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
 /// wrapper generator must not emit a code that is not listed here (checked by a test that scans
 /// their sources).
 ///
-/// TODO: once `contractlens_core::ERROR_CODES` exists, derive the interpreter part of this
-/// list from it instead of keeping a local copy.
+/// The interpreter part repeats `contractlens_core::ERROR_CODES`; a test keeps the two in step.
 pub const ERROR_CODES: &[(&str, &str)] = &[
     // Input decoding and domain guard.
     (
@@ -102,6 +101,8 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
         "wrapper store: the compare-and-set precondition failed (concurrent update)",
     ),
     // Runtime module and host.
+    ("E_IR_INVALID", "the IR failed structural validation"),
+    ("E_CANCELLED", "the caller cancelled the call"),
     (
         "E_RUNTIME",
         "the runtime module has no (valid) transform IR patched in",

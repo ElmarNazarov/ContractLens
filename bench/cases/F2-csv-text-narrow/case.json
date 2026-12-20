@@ -1,0 +1,19 @@
+{
+ "id": "F2-csv-text-narrow",
+ "category": "formats_counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "target_validity": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the native text type allows values longer than 8 characters",
+ "formats": [
+  "csv"
+ ],
+ "holdout": false
+}

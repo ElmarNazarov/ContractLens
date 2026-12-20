@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+name: nullable-kept
+source: src#Row
+target: tgt#T
+mode: preserve_selected
+preserve: [id, memo]
+mapping:
+  id: {op: field, path: id}
+  text: {op: field, path: memo}

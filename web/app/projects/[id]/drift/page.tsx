@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Pager, usePage } from "@/app/components/Pager";
+import { ProjectNav } from "@/app/components/gov/shared";
 import { ErrorBox, Loading } from "@/app/ui";
 import "@/app/flow.css";
 import { api } from "@/lib/api";
@@ -74,8 +75,10 @@ export default function Drift() {
   };
   return (
     <>
-      <p><Link href={`/projects/${id}`}>{project.data?.name ?? t("common.back")}</Link></p>
-      <h1>{t("drift.title")}</h1>
+      <p><Link href="/">{t("nav.projects")}</Link></p>
+      <h1>{project.data?.name ?? t("drift.title")}</h1>
+      <ProjectNav projectId={id} />
+      <h2 className="first">{t("drift.title")}</h2>
       <p className="muted">{t("drift.help")}</p>
       <ErrorBox error={project.error ?? revs.error ?? checks.error} />
       <section aria-labelledby="drift-start">

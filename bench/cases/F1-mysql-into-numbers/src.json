@@ -1,0 +1,23 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "S",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "price",
+  "qty"
+ ],
+ "properties": {
+  "price": {
+   "type": "number",
+   "multipleOf": 0.01,
+   "minimum": 0,
+   "maximum": 1000
+  },
+  "qty": {
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 100
+  }
+ }
+}

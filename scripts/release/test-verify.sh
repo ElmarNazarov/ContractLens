@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for scripts/release/verify.sh with a locally generated cosign key (no network, no Sigstore):
 # a correctly signed sample release verifies; a tampered archive, a tampered checksum list, an unlisted
-# archive, a wrong key, a missing bundle and a runtime that does not match its digest are each rejected.
+# archive or package, a wrong key, a missing bundle and a runtime that does not match its digest are each
+# rejected.
 # Needs cosign v3 (supply-chain CI job, `just release-verify-test`).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -32,8 +33,8 @@ sample() { # sample DIR [runtime-content]
   sign "$1"
 }
 pass=0
-expect() { # expect <0|1> <label> <dir> <reason substring or -> [key]
-  if bash "$VERIFY" "$3" --key "${5:-$work/good.pub}" >"$work/out" 2>&1; then got=0; else got=$?; fi
+expect() { # expect <0|1> <label> <dir> <reason substring or -> [key] [verify option]
+  if bash "$VERIFY" "$3" --key "${5:-$work/good.pub}" ${6:+"$6"} >"$work/out" 2>&1; then got=0; else got=$?; fi
   if [ "$got" = "$1" ] && { [ "$4" = "-" ] || grep -qF -- "$4" "$work/out"; }; then
     echo "ok   $2"; pass=$((pass + 1))
   else
@@ -45,6 +46,8 @@ sample good;                                  expect 0 "signed sample release ve
 sample tar;  printf 'x' >> tar/sbom.tar.gz;   expect 1 "tampered archive is rejected" tar "does not match its SHA256SUMS entry"
 sample sums; sed -i 's/^./0/' sums/SHA256SUMS; expect 1 "tampered SHA256SUMS is rejected (signature)" sums "signature does not verify"
 sample extra; cp extra/sbom.tar.gz extra/unlisted.tar.gz; expect 1 "archive missing from SHA256SUMS is rejected" extra "is not covered by SHA256SUMS"
+sample wheel; printf 'x' > wheel/contractlens-0-py3-none-any.whl; expect 1 "package missing from SHA256SUMS is rejected" wheel "is not covered by SHA256SUMS"
+sample noimg; expect 1 "--images without images.txt is rejected" noimg "images.txt missing" "" --images
 sample key;                                   expect 1 "signature from another key is rejected" key "signature does not verify" "$work/other.pub"
 sample nob;  rm nob/SHA256SUMS.sigstore.json; expect 1 "missing signature bundle is rejected" nob "signature bundle) missing"
 sample rt other-runtime;                      expect 1 "runtime that does not match RUNTIME_SHA256 is rejected" rt "does not match RUNTIME_SHA256"

@@ -1,0 +1,20 @@
+{
+ "id": "F4-postgresql-chain-ok",
+ "category": "formats_drift_multihop",
+ "kind": "compose",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "collision:st": "PROVED"
+  }
+ },
+ "mappings": [
+  "hop1.yaml",
+  "hop2.yaml"
+ ],
+ "note": "both hops are injective",
+ "formats": [
+  "postgresql"
+ ],
+ "holdout": true
+}

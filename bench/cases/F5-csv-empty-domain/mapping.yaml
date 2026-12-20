@@ -1,0 +1,10 @@
+apiVersion: contractlens.io/v1
+name: empty-domain
+source: src#Row
+target: tgt#T
+mode: preserve_selected
+domain:
+  n: {min: '500', max: '10'}
+preserve: [n]
+mapping:
+  m: {op: field, path: n}

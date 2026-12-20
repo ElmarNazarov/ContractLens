@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { CompositionForm } from "@/app/components/Composition";
 import { Pager, usePage } from "@/app/components/Pager";
+import { ProjectNav } from "@/app/components/gov/shared";
 import { ErrorBox, Loading, VerdictBadge } from "@/app/ui";
 import "@/app/flow.css";
 import { api } from "@/lib/api";
@@ -28,8 +29,10 @@ export default function Compositions() {
   const open = (r: Json) => router.push(`/compositions/${r.composition.id}`);
   return (
     <>
-      <p><Link href={`/projects/${id}`}>{project.data?.name ?? t("common.back")}</Link></p>
-      <h1>{t("compose.title")}</h1>
+      <p><Link href="/">{t("nav.projects")}</Link></p>
+      <h1>{project.data?.name ?? t("compose.title")}</h1>
+      <ProjectNav projectId={id} />
+      <h2 className="first">{t("compose.title")}</h2>
       <p className="muted">{t("compose.help")}</p>
       <ErrorBox error={project.error ?? versions.error ?? compositions.error} />
       <section aria-labelledby="compose-new">

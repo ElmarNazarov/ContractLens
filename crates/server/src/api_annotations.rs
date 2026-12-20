@@ -49,8 +49,10 @@ struct NewAnnotationSet {
 }
 
 /// The annotation set as a core set, approved (only called for approved documents).
-fn core_set(doc: &Value, rev: &Value) -> ApiResult<AnnotationSet> {
+/// `schema` is the logical schema name the revision was imported under (its IR name).
+fn core_set(doc: &Value, rev: &Value, schema: &str) -> ApiResult<AnnotationSet> {
     Ok(AnnotationSet {
+        schema: schema.to_string(),
         schema_digest: doc["sourceDigest"].as_str().unwrap_or("").to_string(),
         revision: u32::try_from(rev["revision"].as_u64().unwrap_or(0)).unwrap_or(u32::MAX),
         reviewer: doc["approvedBy"].as_str().map(String::from),
@@ -85,7 +87,7 @@ pub(crate) async fn apply_approved(
     });
     let mut ids = vec![];
     for a in &sets {
-        let set = core_set(a, rev)?;
+        let set = core_set(a, rev, &ir.name)?;
         // Same rule as the CLI: a set applies only to the revision it was reviewed for.
         if set.schema_digest == ir.source_digest {
             let d = set.apply(ir);
@@ -134,9 +136,12 @@ pub(crate) async fn create_annotation_set(
     let mut probe: SchemaIr =
         serde_json::from_value(rev["ir"].clone()).map_err(Problem::internal)?;
     let check = AnnotationSet {
+        schema: probe.name.clone(),
         schema_digest: digest.clone(),
         revision: 0,
-        reviewer: None,
+        // Structural probe only: the submitter stands in for the reviewer, the stored set stays
+        // pending, and `core_set` later takes the reviewer from the real approval.
+        reviewer: Some(p.id.clone()),
         approved: true,
         fields: b.fields.clone(),
     };
@@ -432,7 +437,7 @@ pub(crate) async fn create_approved_ref(
     }
     let id = new_id("aref");
     let doc = json!({
-        "id": id, "projectId": pid, "uri": b.uri, "sha256": got, "textRef": st.cas_put(b.text.as_bytes())?,
+        "id": id, "projectId": pid, "uri": b.uri, "sha256": got, "textRef": st.cas_put(b.text.as_bytes()).await?,
         "size": b.text.len(), "note": b.note, "approvedBy": p.id, "approvedAt": now_ms(),
         "revokedBy": null, "revokedAt": null,
     });
@@ -523,6 +528,7 @@ pub(crate) async fn import_options(
     for r in &refs {
         let text = st
             .cas_get(r["textRef"].as_str().unwrap_or(""))
+            .await
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
             .unwrap_or_default();

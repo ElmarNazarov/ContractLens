@@ -181,7 +181,7 @@ grep_last "review before approval"
 expect 2 "model suggestions are opt-in" "$CL" mapping suggest --source a --target b --model
 
 
-# ---------------------------------------------------------------- artifacts (W3: CL-FR-28/29/31)
+# ---------------------------------------------------------------- artifacts (CL-FR-28/29/31)
 # offline <cmd...>: run without network. A user + network namespace when the kernel allows it;
 # otherwise (default Docker seccomp) every socket connect and DNS lookup of Python and Node
 # processes raises, so any network use by the generated packages fails the step.

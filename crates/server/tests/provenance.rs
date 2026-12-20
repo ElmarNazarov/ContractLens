@@ -108,7 +108,7 @@ async fn annotation_sets_apply_only_when_approved_and_match_the_cli() {
     std::fs::write(dir.join("map.yaml"), LOSSY).unwrap();
     std::fs::write(
         dir.join("erp.annotations.json"),
-        json!({"schemaDigest": digest, "revision": 1, "reviewer": "local", "approved": true, "fields": annotations()})
+        json!({"schema": "erp", "schemaDigest": digest, "revision": 1, "reviewer": "local", "approved": true, "fields": annotations()})
             .to_string(),
     )
     .unwrap();
@@ -420,7 +420,11 @@ async fn approved_refs_resolve_remote_refs_and_are_recorded_with_provenance() {
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Tampered stored text no longer matches its pinned digest.
-    let cas = t.st.cas.join(&aref["textRef"].as_str().unwrap()[7..]);
+    let cas =
+        t.st.cas
+            .dir()
+            .expect("filesystem CAS")
+            .join(&aref["textRef"].as_str().unwrap()[7..]);
     std::fs::write(&cas, COMMON.replace("40", "4000")).unwrap();
     let r3 = t
         .ok(

@@ -69,7 +69,7 @@ export function runtimeError(v: unknown): { code: string; at: string; message: s
 }
 
 /** Obligation kinds whose observed outcome may be an interpreter error (see crates/verify). */
-const MAY_FAIL = new Set(["totality", "roundtrip_left", "roundtrip_right", "inverse_totality", "lens_get_put", "lens_put_get"]);
+const MAY_FAIL = new Set(["totality", "invariant", "relation", "roundtrip_left", "roundtrip_right", "inverse_totality", "lens_get_put", "lens_put_get"]);
 
 /** i18n keys naming the inputs and the observed outcome of a witness of `kind`. */
 export function roles(kind: string, inputs: number): { inputs: string[]; observed: string; mayFail: boolean } {
@@ -77,6 +77,9 @@ export function roles(kind: string, inputs: number): { inputs: string[]; observe
   switch (kind) {
     case "collision":
       return { inputs: ["lab.input1", "lab.input2"], observed: "lab.observed.collision", mayFail };
+    case "invariant":
+    case "relation":
+      return { inputs: ["lab.source"], observed: "lab.observed.invariant", mayFail };
     case "target_validity":
       return { inputs: ["lab.source"], observed: "lab.observed.target_validity", mayFail };
     case "totality":

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Synthetic benchmark schema -->
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+ <edmx:DataServices>
+  <Schema Namespace="Bench" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+   <EnumType Name="StatusKind"><Member Name="new"/><Member Name="paid"/><Member Name="void"/></EnumType>
+   <EntityType Name="Item">
+    <Key><PropertyRef Name="id"/></Key>
+    <Property Name="id" Type="Edm.String" MaxLength="20" Nullable="false"/>
+    <Property Name="status" Type="Bench.StatusKind" Nullable="false"/>
+    <Property Name="memo" Type="Edm.String" MaxLength="30" Nullable="false"/>
+   </EntityType>
+  </Schema>
+ </edmx:DataServices>
+</edmx:Edmx>

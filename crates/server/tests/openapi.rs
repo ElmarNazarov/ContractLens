@@ -302,6 +302,50 @@ async fn live_responses_match_the_document() {
         None,
     )
     .await;
+    // Retention, legal hold and deletion (CL-FR-37).
+    let ret = format!("/v1/projects/{pid}/retention");
+    app.call("GET", &ret, "/v1/projects/{id}/retention", None)
+        .await;
+    app.call(
+        "PUT",
+        &ret,
+        "/v1/projects/{id}/retention",
+        Some(json!({"evidenceDays": 60, "rawDays": 7, "auditDays": 365})),
+    )
+    .await;
+    let hold = format!("/v1/projects/{pid}/legal-hold");
+    for on in [true, false] {
+        app.call(
+            "POST",
+            &hold,
+            "/v1/projects/{id}/legal-hold",
+            Some(json!({"hold": on, "reason": "contract test"})),
+        )
+        .await;
+    }
+    let schemas = app
+        .call(
+            "GET",
+            &format!("/v1/projects/{pid}/schemas"),
+            "/v1/projects/{id}/schemas",
+            None,
+        )
+        .await;
+    let sid = schemas["items"][0]["id"].as_str().unwrap();
+    app.call(
+        "DELETE",
+        &format!("/v1/schemas/{sid}?cascade=true"),
+        "/v1/schemas/{id}",
+        None,
+    )
+    .await;
+    app.call(
+        "DELETE",
+        &format!("/v1/projects/{pid}"),
+        "/v1/projects/{id}",
+        None,
+    )
+    .await;
 }
 
 #[test]

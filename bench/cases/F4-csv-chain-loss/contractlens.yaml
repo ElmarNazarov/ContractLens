@@ -1,0 +1,16 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F4-csv-chain-loss",
+ "schemas": {
+  "a": {
+   "file": "a.json"
+  },
+  "b": {
+   "file": "b.csv"
+  },
+  "c": {
+   "file": "c.json"
+  }
+ }
+}

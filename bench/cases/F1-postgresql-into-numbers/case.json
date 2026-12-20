@@ -1,0 +1,21 @@
+{
+ "id": "F1-postgresql-into-numbers",
+ "category": "formats_valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "target_validity": "PROVED",
+   "collision:price": "PROVED",
+   "collision:qty": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "prices up to 1000.00 and quantities up to 100 fit the native number types",
+ "formats": [
+  "postgresql"
+ ],
+ "holdout": false
+}

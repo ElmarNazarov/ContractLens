@@ -2,7 +2,8 @@
 
 A result is only as strong as its scope. This page states the scope exactly; the same facts are
 recorded inside every verification report (`profile`, `assumptions`, `narrowed`,
-`overApproximated`, solver name and version, IR digests).
+`overApproximated`, solver name and version, IR digests). The operations themselves are described in
+the [mapping DSL reference](dsl-reference.md).
 
 ## Statuses
 
@@ -36,6 +37,12 @@ lists the narrowings under `narrowedScope` and its verdict is `inconclusive`, ne
 - `collision@stage<k>:<path>`: in a composition, the same for a path that hop `k` (counted from
   0) declares preserved, over that hop's input, checked end to end. A counterexample names the
   first hop after which the two inputs can no longer be told apart (the loss path).
+- `invariant:<name>` and `relation:<path>`: a declared relation R(x, f(x)) between a source value and
+  the output produced for it holds for every legal input the mapping is defined on. `collision` only
+  says that a value can be recovered from the output; two swapped fields of the same type, or
+  `amount * 2`, pass it. See "Declared invariants and relations" below. In a composition the ones of
+  hop `k` are `invariant@stage<k>:<name>` and `relation@stage<k>:<path>`: they relate that hop's input
+  to that hop's output, for the inputs that reach the hop and that the whole chain maps.
 - `roundtrip_left`, `roundtrip_right`: inverse laws for `bijective` mode. `roundtrip_right`
   (`f(g(y)) = y`) speaks only about the target values the inverse accepts.
 - `lens_get_put`, `lens_put_get`: lens laws for `lens` mode with an approved complement.
@@ -54,6 +61,33 @@ lists the narrowings under `narrowedScope` and its verdict is `inconclusive`, ne
   forward obligations an unmodeled source constraint only over-approximates the domain, which is
   sound. Retained relationship structure (OData navigation properties) is not a value constraint.
 
+## Declared invariants and relations
+
+```yaml
+preserve:
+  - {path: order_id, to: orderNumber}                              # exact (the default)
+  - {path: amount, to: totalCents, relation: {minorUnits: 2}}
+  - {path: status, to: state, relation: {enumMap: {new: open, held: open, done: closed}}, equiv: [[new, held]]}
+  - {path: kind, to: type, relation: equiv, equiv: [[a, b]]}       # same approved class on both sides
+invariants:
+  - name: same_line_count
+    expr: {op: eq, a: {op: len, value: {op: field, path: out.items}}, b: {op: len, value: {op: field, path: src.lines}}}
+    rationale: no line is dropped
+```
+
+- An invariant is a boolean expression of the mapping language over `src.<path>` and `out.<path>`. It
+  holds for an input only when it evaluates, without error, to `true`: an evaluation error, missing
+  and null are violations. Write `is_present` guards where a field is optional.
+- `exact` distinguishes missing from null. Relations compare scalar fields; use an invariant (for
+  example over `len` or `index`) for lists and records.
+- An input on which the mapping itself fails is reported by `totality`, not by an invariant.
+- An invariant that uses an operation outside the certified fragment, or reads an opaque part of a
+  schema, is UNKNOWN. It stays listed, with tested evidence where the interpreter can run it.
+- An invariant states what the author wrote, not that it is the right business rule. Nothing warns
+  about a preserved path without a declared relation: only its injectivity is then proved.
+- A composition has no place to declare a relation between the first input and the last output; each
+  hop's declarations are checked, and their combination is for the reader to judge.
+
 ## Encoding
 
 - Values are slots `{pres, null, v}`: a missing field and an explicit `null` are different.
@@ -71,6 +105,8 @@ lists the narrowings under `narrowedScope` and its verdict is `inconclusive`, ne
   target records unless the schema or an approved `closed: true` domain rule closes them (the
   runtime guard then rejects undeclared keys); `explicit_loss` lists the dropped undeclared
   properties as an assumption.
+- The runtime guard skips opaque fields of a target, and so does the encoding: `target_validity` is
+  then UNKNOWN (naming the skipped part), while the other obligations remain decidable.
 - Timestamps are opaque strings of any length a legal RFC 3339 form can have (20 to 35
   characters); only equality and length are observable. This is listed under `overApproximated`.
 - A chain hand-off into a closed record rejects undeclared keys, exactly like the runtime guard.
@@ -89,12 +125,22 @@ lists the narrowings under `narrowedScope` and its verdict is `inconclusive`, ne
 
 Larger limits are a project setting (`profile`) and appear in the report.
 
+The solver runs as a separate process for each query. On Unix the operating system also limits its
+address space (the memory cap plus 512 MiB, or 1 GiB for the Python runner) and its CPU time; on
+Windows only Z3's own limits and the wall-clock timeout apply. A query larger than 16 MiB is not
+sent. Cancelling a verification kills the running solver. UNKNOWN is the result of every timeout,
+limit, crash (even one after a complete-looking answer), truncated or oversized output, answer that
+does not name exactly the requested variables, and model value that does not decode.
+
 ## Outside the certified fragment (always UNKNOWN)
 
 `concat`, `parse_int`, `to_string`, `ts_date`, `split`, `filter`, `fold` and its accumulator
 `acc`, multiplication of two variables, regex `pattern` constraints on target strings, opaque or
 unsupported schema constructs (including those returned by plugins), and lists whose minimum length
-exceeds the profile bound.
+exceeds the profile bound. An operation the encoder does not know is treated the same way.
+
+The random inputs used to test these obligations prefer the mapping's own numeric constants and their
+neighbours, and include lists longer than the profile bound where the schema allows them.
 
 ## Assumptions you approve
 
@@ -103,23 +149,31 @@ Domain rules (`domain:`/`targetDomain:` in a mapping, including `closed: true` a
 tolerance, rationale}]`), allowed losses (`lossPolicy.allow`, with an optional `severity`) and a
 retained lens complement (its fields, key, TTL and any PII it keeps) weaken what is claimed. Each one
 is written to `assumptions` with the reviewer and rationale named in `lossPolicy` (or "no reviewer
-named"), and they are part of the IR digest, so changing them makes earlier results stale. Raised
-typed-node limits (`approved limits override: ...`) are listed the same way.
+named"), and they are part of the IR digest, so changing them makes earlier results stale. The
+reviewer in the mapping text is self-declared: the compiler warns (`POLICY_REVIEWER_MISSING`) when a
+weakening has none, and the binding approval is the server's approval of the revision by a domain
+reviewer who is not its author (below). Raised typed-node limits (`approved limits override: ...`) are listed the same
+way.
 
 The `lossPolicy.reviewer` field is a label written in the mapping text itself. It authorizes
-nothing: the author of a revision could name anyone. The compiler warns (`POLICY_REVIEWER_MISSING`)
-when a weakening has none. On the server, a revision that weakens the contract compared with the
-mapping's latest approved version (a new or wider equivalence or tolerance, a new or narrower domain
-rule, an allowed loss, a removed prohibition or preserved path, a changed mode, a complement that
-keeps more) is approved only by a domain reviewer of the project who is not its author, even when
-the project allows self-approval. Domain reviewers are the Owner-managed `domainReviewers` list of
-the project policy, or every Owner, Admin and Reviewer when the list is empty. A domain reviewer can
-also accept the weakening through a `loss-acceptance` approval request bound to the revision's
-digest. The weakenings are stored on the mapping version and listed in the `mapping.approve` audit
-record. The CLI has no reviewer identities: there, approving a revision is the act of committing it.
+nothing: the author of a revision could name anyone. On the server, a revision that weakens the
+contract compared with the mapping's latest approved version (a new or wider equivalence or
+tolerance, a new or narrower domain rule, an allowed loss, a removed prohibition or preserved
+path, a removed or changed invariant or relation, a changed mode, a complement that keeps more) is approved only by a domain reviewer of the
+project who is not its author, even when the project allows self-approval. Domain reviewers are the
+Owner-managed `domainReviewers` list of the project policy, or every Owner, Admin and Reviewer when
+the list is empty. A domain reviewer can also accept the weakening through a `loss-acceptance`
+approval request bound to the revision's digest. The weakenings are stored on the mapping version
+and listed in the `mapping.approve` audit record. The CLI has no reviewer identities: there,
+approving a revision is the act of committing it.
+
+Adding an invariant or relation strengthens the contract. Any change to the expression of an existing
+one is listed for review, because whether it got weaker is not decided automatically; renaming one
+without changing it is not.
 
 ## Staleness
 
 A result is tied to the source and target schema digests, the mapping spec digest and the IR digest.
 `contractlens drift` and the server drift check mark results stale or broken when a schema revision
-changes anything the mapping reads or writes.
+changes anything the mapping reads or writes, including the fields its invariants read. Declaring,
+changing or removing an invariant or relation changes the IR digest.

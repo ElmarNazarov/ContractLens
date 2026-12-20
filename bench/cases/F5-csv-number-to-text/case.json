@@ -1,0 +1,19 @@
+{
+ "id": "F5-csv-number-to-text",
+ "category": "formats_unsupported_empty",
+ "kind": "verify",
+ "expect": {
+  "verdict": "inconclusive",
+  "obligations": {
+   "collision:n": "UNKNOWN"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "injective, but rendering numbers as text is outside the proof fragment",
+ "formats": [
+  "csv"
+ ],
+ "holdout": false
+}

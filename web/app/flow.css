@@ -1,5 +1,4 @@
 /* Analysis screens: drift, compositions and the field graph. */
-.flow-links { list-style: none; padding: 0; margin: -8px 0 20px; display: flex; gap: 18px; flex-wrap: wrap; }
 .pager { margin: 10px 0; align-items: center; }
 button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
 .value { overflow-wrap: anywhere; white-space: pre-wrap; }

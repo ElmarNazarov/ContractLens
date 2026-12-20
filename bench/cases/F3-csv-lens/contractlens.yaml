@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F3-csv-lens",
+ "schemas": {
+  "src": {
+   "file": "src.csv"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

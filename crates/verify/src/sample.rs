@@ -44,7 +44,92 @@ pub struct Gen<'a> {
 }
 
 impl<'a> Gen<'a> {
-    fn int_in(&mut self, lo: i128, hi: i128) -> i128 {
+    fn core(&mut self) -> Core<'_> {
+        Core {
+            rng: &mut self.rng,
+            literals: self.literals,
+            numbers: &[],
+            beyond: None,
+        }
+    }
+
+    pub fn value(&mut self, ty: &Ty, depth: u32) -> Value {
+        self.core().value(ty, depth)
+    }
+
+    /// A legal input of `ty`, or None if none was found within the attempt budget.
+    pub fn sample(&mut self, ty: &Ty) -> Option<Value> {
+        self.core().sample(ty)
+    }
+}
+
+/// A generator guided by the mapping (CL-FR-23, spec §8.2 "branch/counterexample-guided
+/// seeds"): besides string literals it prefers the numeric constants of the mapping and their
+/// neighbours (`c - 1`, `c`, `c + 1` in units of the field's scale), so a branch such as
+/// `amount > 1000000` is reached. With `beyond` set, vectors are drawn longer than the proof
+/// profile bound where the schema allows it, to test the part a narrowed proof does not cover.
+pub struct SeededGen<'a> {
+    pub rng: Rng,
+    pub literals: &'a [String],
+    /// Exact numeric constants of the mapping as (units, scale).
+    pub numbers: &'a [(i128, u32)],
+    /// Draw vector lengths above this bound (when the schema allows longer vectors).
+    pub beyond: Option<u32>,
+}
+
+impl<'a> SeededGen<'a> {
+    fn core(&mut self) -> Core<'_> {
+        Core {
+            rng: &mut self.rng,
+            literals: self.literals,
+            numbers: self.numbers,
+            beyond: self.beyond,
+        }
+    }
+
+    pub fn value(&mut self, ty: &Ty) -> Value {
+        self.core().value(ty, 0)
+    }
+
+    /// A legal value of `ty`, or None if none was found within the attempt budget.
+    pub fn sample(&mut self, ty: &Ty) -> Option<Value> {
+        self.core().sample(ty)
+    }
+}
+
+struct Core<'g> {
+    rng: &'g mut Rng,
+    literals: &'g [String],
+    numbers: &'g [(i128, u32)],
+    beyond: Option<u32>,
+}
+
+impl Core<'_> {
+    /// Seeds for a numeric field at `scale`: every mapping constant that is exact at that scale,
+    /// and its neighbours one unit of the field's scale away.
+    fn seeds(&self, scale: u32) -> Vec<i128> {
+        let mut out = vec![];
+        for (u, s) in self.numbers {
+            let at = if *s <= scale {
+                pow10(scale - s).and_then(|k| u.checked_mul(k))
+            } else {
+                pow10(s - scale).and_then(|k| (u % k == 0).then(|| u / k))
+            };
+            if let Some(c) = at {
+                out.extend([c.saturating_sub(1), c, c.saturating_add(1)]);
+            }
+        }
+        out
+    }
+
+    fn int_in(&mut self, lo: i128, hi: i128, scale: u32) -> i128 {
+        let seeds = self.seeds(scale);
+        if !seeds.is_empty() && self.rng.chance(35) {
+            let c = seeds[self.rng.below(seeds.len() as u64) as usize];
+            if (lo..=hi).contains(&c) {
+                return c;
+            }
+        }
         let picks = [lo, hi, 0, 1, -1, lo.saturating_add(1), hi.saturating_sub(1)];
         if self.rng.chance(45) {
             let c = picks[self.rng.below(picks.len() as u64) as usize];
@@ -92,6 +177,7 @@ impl<'a> Gen<'a> {
             Ty::Int { min, max } => Value::Int(self.int_in(
                 min.map(|x| x as i128).unwrap_or(I64_MIN),
                 max.map(|x| x as i128).unwrap_or(I64_MAX),
+                0,
             )),
             t @ Ty::Decimal {
                 scale,
@@ -99,7 +185,7 @@ impl<'a> Gen<'a> {
                 ..
             } => {
                 let (lo, hi) = t.decimal_unit_bounds().unwrap_or((I64_MIN, I64_MAX));
-                let mut u = self.int_in(lo, hi);
+                let mut u = self.int_in(lo, hi, *scale);
                 if let Some(fd) = max_fraction_digits
                     && fd < scale
                 {
@@ -158,8 +244,16 @@ impl<'a> Gen<'a> {
                 max_len,
                 ..
             } => {
-                let hi = max_len.unwrap_or(min_len + 4).min(min_len + 6);
-                let n = self.rng.range(*min_len as i128, hi as i128) as usize;
+                let mut lo = *min_len;
+                let mut hi = max_len.unwrap_or(min_len + 4).min(min_len + 6);
+                if let Some(b) = self.beyond
+                    && max_len.is_none_or(|m| m > b)
+                    && self.rng.chance(60)
+                {
+                    lo = lo.max(b + 1);
+                    hi = max_len.unwrap_or(b + 4).min(b + 4).max(lo);
+                }
+                let n = self.rng.range(lo as i128, hi as i128) as usize;
                 Value::List((0..n).map(|_| self.value(item, depth + 1)).collect())
             }
             _ => Value::Null,

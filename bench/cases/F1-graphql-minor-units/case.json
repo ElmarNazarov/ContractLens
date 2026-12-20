@@ -1,0 +1,20 @@
+{
+ "id": "F1-graphql-minor-units",
+ "category": "formats_valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "totality": "PROVED",
+   "collision:cents": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "integer cents become a scale-2 decimal exactly; the target holds the whole Int range",
+ "formats": [
+  "graphql"
+ ],
+ "holdout": true
+}

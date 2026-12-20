@@ -1,0 +1,58 @@
+{{- if and .Values.backup.enabled .Values.backup.preUpgrade }}
+# Dump the metadata database before every upgrade (pre-upgrade hook, before migrations), so
+# an upgrade can be rolled back by restoring this dump with the previous release. Runs as a
+# pod of the `backup` component, covered by the backup NetworkPolicy.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-pre-upgrade-backup-{{ .Release.Revision }}
+  labels: {{- include "cl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels: {{- include "cl.labels" . | nindent 8 }}
+        app.kubernetes.io/component: backup
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      containers:
+        - name: dump
+          image: {{ .Values.backup.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              out="/backups/pre-upgrade-{{ .Release.Revision }}-$(date -u +%Y%m%dT%H%M%SZ)"
+              mkdir -p "$out"
+              if [ -n "${CONTRACTLENS_DATABASE_PASSWORD_FILE:-}" ]; then
+                PGPASSWORD=$(cat "$CONTRACTLENS_DATABASE_PASSWORD_FILE"); export PGPASSWORD
+              fi
+              pg_dump --dbname="$(cat "$CONTRACTLENS_DATABASE_URL_FILE")" -Fc > "$out/metadata.dump"
+              (cd "$out" && sha256sum metadata.dump > SHA256SUMS)
+              echo "pre-upgrade dump written to $out"
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: CONTRACTLENS_DATABASE_URL_FILE, value: /etc/contractlens/secrets/database-url}
+            {{- if .Values.secretKeys.databasePassword }}
+            - {name: CONTRACTLENS_DATABASE_PASSWORD_FILE, value: /etc/contractlens/secrets/database-password}
+            {{- end }}
+          {{- include "cl.security" . | nindent 10 }}
+          resources: {{- toYaml .Values.backup.resources | nindent 12 }}
+          volumeMounts:
+            - {name: backups, mountPath: /backups}
+            - {name: tmp, mountPath: /tmp}
+            - {name: credentials, mountPath: /etc/contractlens/secrets, readOnly: true}
+      volumes:
+        - {name: backups, persistentVolumeClaim: {claimName: {{ .Release.Name }}-backups}}
+        - {name: tmp, emptyDir: {}}
+        {{- include "cl.credentialsVolume" . | nindent 8 }}
+{{- end }}
