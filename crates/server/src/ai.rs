@@ -192,7 +192,7 @@ impl Redactor {
             return Err("invalid schema type".into());
         };
         let mut out = serde_json::Map::new();
-        out.insert("kind".into(), json!(k));
+        out.insert("kind".into(), json!(self.text(k)));
         for key in STRUCTURAL_KEYS {
             match t.get(key) {
                 Some(v @ (Value::Bool(_) | Value::Number(_))) => {
@@ -257,11 +257,9 @@ impl Redactor {
                     json!(f["nullable"].as_bool().unwrap_or(false)),
                 );
                 if pii {
-                    let kind = f["type"]["kind"].clone();
-                    let kind = if kind.is_null() {
-                        json!("opaque")
-                    } else {
-                        kind
+                    let kind = match f["type"]["kind"].as_str() {
+                        Some(k) => self.text(k),
+                        None => "opaque".into(),
                     };
                     field.insert("type".into(), json!({"kind": kind}));
                     field.insert("pii".into(), json!(true));
@@ -274,7 +272,8 @@ impl Redactor {
                             if KEEP_ANNOTATIONS.contains(&key.as_str()) {
                                 let v = match v {
                                     Value::String(s) => json!(self.text(s)),
-                                    other => other.clone(),
+                                    // Nested annotation values may carry free text too.
+                                    other => self.strings(other),
                                 };
                                 kept.insert(key.clone(), v);
                             }
@@ -766,8 +765,8 @@ pub(crate) async fn suggest_mapping(
             })
             .collect();
         let req = json!({
-            "source": {"ref": b.source, "type": rs},
-            "target": {"ref": b.target, "type": rt},
+            "source": {"ref": red.strings(&json!(b.source)), "type": rs},
+            "target": {"ref": red.strings(&json!(b.target)), "type": rt},
             "candidates": red.strings(&json!(offered)),
             "evidence": red.strings(&json!(catalog)),
             "questions": red.strings(&json!(det.questions)),
@@ -1259,12 +1258,12 @@ pub(crate) async fn job_repairs(
         .filter(|w| w.validated)
         .map(|w| witness_shape(w, &ir.source));
     let req = json!({
-        "obligation": {"id": ob.id, "kind": ob.kind, "status": ob.status, "reason": ob.reason.as_ref().map(|r| clip(r, 300))},
-        "source": {"ref": spec.source.schema(), "type": rs},
-        "target": {"ref": spec.target.schema(), "type": rt},
+        "obligation": red.strings(&json!({"id": ob.id, "kind": ob.kind, "status": ob.status, "reason": ob.reason.as_ref().map(|r| clip(r, 300))})),
+        "source": {"ref": red.strings(&json!(spec.source.schema())), "type": rs},
+        "target": {"ref": red.strings(&json!(spec.target.schema())), "type": rt},
         "mode": spec.mode,
         "mapping": red.strings(&json!(spec.mapping)),
-        "witnessShape": shape,
+        "witnessShape": red.strings(&json!(shape)),
         "repairs": red.strings(&json!(repairs.iter().map(|r| json!({"kind": r.kind, "summary": r.summary, "weakensContract": r.weakens_contract, "reviewerRole": r.reviewer_role})).collect::<Vec<_>>())),
         "evidence": red.strings(&json!(catalog)),
         "policy": {"allowExternal": gate.consent == Consent::External},
@@ -1448,6 +1447,26 @@ mod tests {
             assert!(!text.contains(c.as_str().unwrap()), "{c} leaked: {text}");
         }
         // Idempotent: a redacted type passes through a second redaction unchanged.
+        let mut again = Redactor::default();
+        assert_eq!(again.ty(&out, 0).unwrap(), out);
+    }
+
+    #[test]
+    fn nested_annotations_and_type_kinds_are_masked() {
+        const MAIL: &str = "jane.doe@example.com";
+        let t = json!({"kind": "record", "fields": [
+            {"name": "a", "type": {"kind": MAIL},
+             "annotations": {"meaning": {"note": [MAIL], MAIL: 1}, "unit": ["kg", MAIL], "owner": MAIL}},
+            {"name": "b", "type": {"kind": MAIL}, "annotations": {"pii": true}},
+            {"name": "c", "type": {"kind": {"x": MAIL}}, "annotations": {"pii": true}},
+        ]});
+        let mut red = Redactor::default();
+        let out = red.ty(&t, 0).unwrap();
+        assert!(!out.to_string().contains("jane.doe"), "{out}");
+        assert_eq!(out["fields"][0]["annotations"]["unit"][0], "kg");
+        assert!(out["fields"][0]["annotations"].get("owner").is_none());
+        assert_eq!(out["fields"][2]["type"]["kind"], "opaque");
+        assert_eq!(red.count, 7, "{out}");
         let mut again = Redactor::default();
         assert_eq!(again.ty(&out, 0).unwrap(), out);
     }
