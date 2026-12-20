@@ -281,6 +281,7 @@ fn text(min_len: u32, max_len: Option<u32>, pattern: Option<&str>, format: Optio
         max_len,
         pattern: pattern.map(String::from),
         format: format.map(String::from),
+        charset: None,
     }
 }
 
