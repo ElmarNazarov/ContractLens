@@ -1,0 +1,1421 @@
+{
+  "$defs": {
+    "Annotations": {
+      "additionalProperties": false,
+      "properties": {
+        "authority": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "currencyField": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dimension": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "equality": {
+          "description": "Approved equality relation name (e.g. \"exact\", \"case-insensitive\" — only \"exact\" is certified).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identity": {
+          "type": "boolean"
+        },
+        "meaning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pii": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ComplementIr": {
+      "properties": {
+        "fields": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "key": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sensitive": {
+          "description": "Retained paths classified as PII (nested paths included), retained only with the\nexplicit `allowSensitive` approval.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ttlSeconds": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ty": {
+          "$ref": "#/$defs/Ty",
+          "description": "Record type of the complement snapshot (projection of the source)."
+        }
+      },
+      "required": [
+        "fields",
+        "ty"
+      ],
+      "type": "object"
+    },
+    "Field": {
+      "properties": {
+        "annotations": {
+          "$ref": "#/$defs/Annotations"
+        },
+        "default": true,
+        "deprecated": {
+          "description": "Declared deprecated by the source schema (JSON Schema/OpenAPI `deprecated`, GraphQL\n`@deprecated`, OData `Core.Revisions`). Informational: it never changes the domain, but\nschema drift reports a change of it (CL-FR-26).",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nullable": {
+          "default": false,
+          "type": "boolean"
+        },
+        "required": {
+          "default": false,
+          "type": "boolean"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceLoc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/Ty"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "required",
+        "nullable"
+      ],
+      "type": "object"
+    },
+    "InvariantIr": {
+      "description": "A declared semantic invariant or preserved relation R(x, f(x)) (CL-FR-10, spec §8.1).",
+      "properties": {
+        "at": {
+          "description": "JSON pointer of the DSL element it came from (`/invariants/0`, `/preserve/2`).",
+          "type": "string"
+        },
+        "id": {
+          "description": "Obligation id: `invariant:<name>` or `relation:<source path>`.",
+          "type": "string"
+        },
+        "node": {
+          "$ref": "#/$defs/Node",
+          "description": "Boolean expression over the record `{src: <source value>, out: <mapping output>}`.\nThe invariant holds for an input when it evaluates, without error, to `true`."
+        },
+        "rationale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "node"
+      ],
+      "type": "object"
+    },
+    "Mode": {
+      "oneOf": [
+        {
+          "const": "preserve_selected",
+          "description": "One-way mapping that must preserve the selected projection.",
+          "type": "string"
+        },
+        {
+          "const": "bijective",
+          "description": "Reversible transformation within the declared domain.",
+          "type": "string"
+        },
+        {
+          "const": "lens",
+          "description": "Stateful lens with an approved retained complement.",
+          "type": "string"
+        },
+        {
+          "const": "explicit_loss",
+          "description": "Lossy mapping with an approved loss contract.",
+          "type": "string"
+        }
+      ]
+    },
+    "Node": {
+      "oneOf": [
+        {
+          "properties": {
+            "op": {
+              "const": "field",
+              "type": "string"
+            },
+            "path": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "complement",
+              "type": "string"
+            },
+            "path": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "depth": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "item",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "depth"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "get",
+              "type": "string"
+            },
+            "path": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "lit",
+              "type": "string"
+            },
+            "value": true
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "record",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "names"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "vector",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "cases": {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "default": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "map_enum",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "cases",
+            "default"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "if",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "eq",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "ne",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "lt",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "le",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "gt",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "ge",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "and",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "or",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "not",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "is_missing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "is_null",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "is_present",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "args: [value, on_missing?, on_null?] in that order, presence given by flags.",
+          "properties": {
+            "has_missing": {
+              "type": "boolean"
+            },
+            "has_null": {
+              "type": "boolean"
+            },
+            "op": {
+              "const": "coalesce",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "has_missing",
+            "has_null"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "add",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "sub",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "mul",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "neg",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "exact_minor_units",
+              "type": "string"
+            },
+            "scale": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "scale"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "from_minor_units",
+              "type": "string"
+            },
+            "scale": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "scale"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "rescale",
+              "type": "string"
+            },
+            "rounding": {
+              "$ref": "#/$defs/Rounding"
+            },
+            "scale": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "scale",
+            "rounding"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "denom": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "numer": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "op": {
+              "const": "scale_ratio",
+              "type": "string"
+            },
+            "rounding": {
+              "$ref": "#/$defs/Rounding"
+            },
+            "scale": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "numer",
+            "denom",
+            "scale",
+            "rounding"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "cast_exact",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/Ty"
+            }
+          },
+          "required": [
+            "op",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "concat",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "parse_int",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "to_string",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "ts_date",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "len",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "index",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "vmap",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "max_parts": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "split",
+              "type": "string"
+            },
+            "sep": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "sep",
+            "max_parts"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "args: [vector, predicate].",
+          "properties": {
+            "loss": {
+              "type": "string"
+            },
+            "op": {
+              "const": "filter",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "loss"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "args: [vector, init, body].",
+          "properties": {
+            "loss": {
+              "type": "string"
+            },
+            "op": {
+              "const": "fold",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "loss"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Accumulator of the enclosing `fold` (index into the scope stack, like `item`).",
+          "properties": {
+            "depth": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "acc",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "depth"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "args": {
+          "items": {
+            "$ref": "#/$defs/Node"
+          },
+          "type": "array"
+        },
+        "at": {
+          "type": "string"
+        },
+        "may_missing": {
+          "type": "boolean"
+        },
+        "may_null": {
+          "type": "boolean"
+        },
+        "ty": {
+          "$ref": "#/$defs/Ty"
+        }
+      },
+      "required": [
+        "ty",
+        "at"
+      ],
+      "type": "object"
+    },
+    "Output": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "node": {
+          "$ref": "#/$defs/Node"
+        }
+      },
+      "required": [
+        "name",
+        "node"
+      ],
+      "type": "object"
+    },
+    "PreserveIr": {
+      "properties": {
+        "equiv": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tolerance": {
+          "description": "Tolerance in (units, scale).",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "format": "int128",
+              "type": "integer"
+            },
+            {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "Rounding": {
+      "oneOf": [
+        {
+          "enum": [
+            "half_even",
+            "floor",
+            "ceiling"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "exact",
+          "description": "Fail with `E_INEXACT` when the result is not exactly representable.",
+          "type": "string"
+        },
+        {
+          "const": "half_up",
+          "description": "Ties away from zero.",
+          "type": "string"
+        },
+        {
+          "const": "half_down",
+          "description": "Ties toward zero.",
+          "type": "string"
+        },
+        {
+          "const": "down",
+          "description": "Toward zero (truncate).",
+          "type": "string"
+        },
+        {
+          "const": "up",
+          "description": "Away from zero.",
+          "type": "string"
+        }
+      ]
+    },
+    "SourceLoc": {
+      "properties": {
+        "line": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pointer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pointer"
+      ],
+      "type": "object"
+    },
+    "Ty": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bool",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "int",
+              "type": "string"
+            },
+            "max": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "min": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Exact decimal represented as scaled integer `units * 10^-scale`.",
+          "properties": {
+            "kind": {
+              "const": "decimal",
+              "type": "string"
+            },
+            "max": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxFractionDigits": {
+              "description": "Domain narrowing: at most this many fraction digits are significant.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "min": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "precision": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "scale": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "precision",
+            "scale"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "enum",
+              "type": "string"
+            },
+            "values": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "format": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "string",
+              "type": "string"
+            },
+            "maxLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pattern": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "External identifier; compared as exact strings (leading zeros significant).",
+          "properties": {
+            "kind": {
+              "const": "identifier",
+              "type": "string"
+            },
+            "maxLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "namespace": {
+              "default": "",
+              "type": "string"
+            },
+            "pattern": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "namespace"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "RFC 3339 timestamp with explicit offset.",
+          "properties": {
+            "kind": {
+              "const": "timestamp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ISO calendar date YYYY-MM-DD.",
+          "properties": {
+            "kind": {
+              "const": "date",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "closed": {
+              "type": "boolean"
+            },
+            "fields": {
+              "items": {
+                "$ref": "#/$defs/Field"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "record",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "fields"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/Ty"
+            },
+            "kind": {
+              "const": "vector",
+              "type": "string"
+            },
+            "maxLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unique": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Type of the `null` literal (internal).",
+          "properties": {
+            "kind": {
+              "const": "null",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "ref",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Construct that the importer could not represent. Never silently dropped.",
+          "properties": {
+            "kind": {
+              "const": "opaque",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$id": "https://contractlens.io/schemas/transform-ir/transform-ir.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Canonical typed form of a compiled mapping (CL-FR-13). Its digest binds proofs, artifacts and bundles. Operator arity and scopes are checked by the loader in addition to this schema.",
+  "properties": {
+    "assumptions": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "complement": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ComplementIr"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "invariants": {
+      "description": "Declared invariants and preserved relations R(x, f(x)), each a verifier obligation.",
+      "items": {
+        "$ref": "#/$defs/InvariantIr"
+      },
+      "type": "array"
+    },
+    "inverse": {
+      "items": {
+        "$ref": "#/$defs/Output"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "inverseOrigin": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "inverseUnavailable": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "kind": {
+      "const": "contractlens.transform-ir/v1",
+      "type": "string"
+    },
+    "mode": {
+      "$ref": "#/$defs/Mode"
+    },
+    "outputs": {
+      "items": {
+        "$ref": "#/$defs/Output"
+      },
+      "type": "array"
+    },
+    "preserve": {
+      "items": {
+        "$ref": "#/$defs/PreserveIr"
+      },
+      "type": "array"
+    },
+    "semantics": {
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/Ty",
+      "description": "Legal source domain D (schema type narrowed by approved domain rules)."
+    },
+    "sourceSchemaDigest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "specDigest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "target": {
+      "$ref": "#/$defs/Ty",
+      "description": "Target validity E."
+    },
+    "targetSchemaDigest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "kind",
+    "semantics",
+    "mode",
+    "specDigest",
+    "sourceSchemaDigest",
+    "targetSchemaDigest",
+    "source",
+    "target",
+    "outputs",
+    "preserve",
+    "assumptions"
+  ],
+  "title": "ContractLens transform IR v1",
+  "type": "object"
+}

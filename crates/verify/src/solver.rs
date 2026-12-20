@@ -31,6 +31,7 @@ pub fn os_limits(backend: &Backend, timeout_ms: u64, memory_mb: u64) -> (u64, u6
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SolverInfo {
     pub name: String,

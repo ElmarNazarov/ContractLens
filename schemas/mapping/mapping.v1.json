@@ -1,0 +1,1881 @@
+{
+  "$defs": {
+    "Annotations": {
+      "additionalProperties": false,
+      "properties": {
+        "authority": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "currencyField": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dimension": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "equality": {
+          "description": "Approved equality relation name (e.g. \"exact\", \"case-insensitive\" — only \"exact\" is certified).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identity": {
+          "type": "boolean"
+        },
+        "meaning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pii": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ComplementMode": {
+      "enum": [
+        "disabled",
+        "enabled"
+      ],
+      "type": "string"
+    },
+    "ComplementSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "allowSensitive": {
+          "default": false,
+          "description": "Retaining fields annotated `pii` requires this explicit approval flag.",
+          "type": "boolean"
+        },
+        "fields": {
+          "description": "Source paths retained in the complement.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key": {
+          "description": "Source path that identifies the entity the complement is bound to (required: a\nsnapshot that is not bound to an entity could be replayed onto another one, spec 8.4).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ttlSeconds": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "fields"
+      ],
+      "type": "object"
+    },
+    "DomainRule": {
+      "additionalProperties": false,
+      "description": "Restriction of the legal domain for one path. Enforced by the runtime guard *and* the\nproof, so a proof never covers a domain broader than the adapter accepts.",
+      "properties": {
+        "closed": {
+          "description": "Close an open record: the runtime guard then rejects undeclared properties, so the\nproof (which models declared fields only) covers every accepted input (spec 8.2).",
+          "type": "boolean"
+        },
+        "decimalScale": {
+          "description": "Spec 7.1 form of `maxFractionDigits`: number of fraction digits of a decimal amount.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxFractionDigits": {
+          "description": "Maximum number of significant fraction digits for decimals.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxItems": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxLen": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxMinor": {
+          "description": "Spec 7.1 form of `max`: inclusive upper bound in minor units at `decimalScale`.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "minItems": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "minMinor": {
+          "description": "Spec 7.1 form of `min`: inclusive lower bound in minor units at `decimalScale`\n(`minMinor / 10^decimalScale`, exact).",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "notNull": {
+          "default": false,
+          "type": "boolean"
+        },
+        "required": {
+          "default": false,
+          "type": "boolean"
+        },
+        "values": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Expr": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Read a source path (dotted). Absent -> Missing, null step -> Null.",
+          "properties": {
+            "op": {
+              "const": "field",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Read a retained complement path (lens mode inverse only).",
+          "properties": {
+            "op": {
+              "const": "complement",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Current element inside `vmap`.",
+          "properties": {
+            "op": {
+              "const": "item",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "get",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "lit",
+              "type": "string"
+            },
+            "type": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "value": true
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fields": {
+              "additionalProperties": {
+                "$ref": "#/$defs/Expr"
+              },
+              "type": "object"
+            },
+            "op": {
+              "const": "record",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "fields"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/$defs/Expr"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "vector",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cases": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "default": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "map_enum",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "cases"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "else"
+              ]
+            },
+            {
+              "required": [
+                "otherwise"
+              ]
+            }
+          ],
+          "properties": {
+            "cond": {
+              "$ref": "#/$defs/Expr"
+            },
+            "else": {
+              "$ref": "#/$defs/Expr"
+            },
+            "op": {
+              "const": "if",
+              "type": "string"
+            },
+            "otherwise": {
+              "$ref": "#/$defs/Expr"
+            },
+            "then": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "cond",
+            "then"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/Expr"
+            },
+            "b": {
+              "$ref": "#/$defs/Expr"
+            },
+            "op": {
+              "const": "eq",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/Expr"
+            },
+            "b": {
+              "$ref": "#/$defs/Expr"
+            },
+            "op": {
+              "const": "ne",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/Expr"
+            },
+            "b": {
+              "$ref": "#/$defs/Expr"
+            },
+            "op": {
+              "const": "lt",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/Expr"
+            },
+            "b": {
+              "$ref": "#/$defs/Expr"
+            },
+            "op": {
+              "const": "le",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/Expr"
+            },
+            "b": {
+              "$ref": "#/$defs/Expr"
+            },
+            "op": {
+              "const": "gt",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/Expr"
+            },
+            "b": {
+              "$ref": "#/$defs/Expr"
+            },
+            "op": {
+              "const": "ge",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "items": {
+                "$ref": "#/$defs/Expr"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "and",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "items": {
+                "$ref": "#/$defs/Expr"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "or",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "not",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "is_missing",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "is_null",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "is_present",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "on_missing": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Expr"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "on_null": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Expr"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "op": {
+              "const": "coalesce",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/Expr"
+            },
+            "b": {
+              "$ref": "#/$defs/Expr"
+            },
+            "op": {
+              "const": "add",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/Expr"
+            },
+            "b": {
+              "$ref": "#/$defs/Expr"
+            },
+            "op": {
+              "const": "sub",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/Expr"
+            },
+            "b": {
+              "$ref": "#/$defs/Expr"
+            },
+            "op": {
+              "const": "mul",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "neg",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Decimal -> integer minor units at `scale`; error `E_INEXACT` if precision would be lost.",
+          "properties": {
+            "op": {
+              "const": "exact_minor_units",
+              "type": "string"
+            },
+            "scale": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "scale"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Integer minor units -> decimal at `scale`.",
+          "properties": {
+            "op": {
+              "const": "from_minor_units",
+              "type": "string"
+            },
+            "scale": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "scale"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "rescale",
+              "type": "string"
+            },
+            "rounding": {
+              "$ref": "#/$defs/Rounding"
+            },
+            "scale": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "scale",
+            "rounding"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "value * numer / denom at `scale` with explicit rounding (exact unit conversion).",
+          "properties": {
+            "denom": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "numer": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "op": {
+              "const": "scale_ratio",
+              "type": "string"
+            },
+            "rounding": {
+              "$ref": "#/$defs/Rounding"
+            },
+            "scale": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "numer",
+            "denom",
+            "scale",
+            "rounding"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "cast_exact",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/Ty"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "concat",
+              "type": "string"
+            },
+            "parts": {
+              "items": {
+                "$ref": "#/$defs/Expr"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "parts"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "parse_int",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "to_string",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "RFC 3339 timestamp -> UTC calendar date. Runtime-only (not in the proof fragment).",
+          "properties": {
+            "op": {
+              "const": "ts_date",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "len",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "index",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "$ref": "#/$defs/Expr"
+            },
+            "op": {
+              "const": "vmap",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "body"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Split a string on a literal, non-empty separator into at most `max_parts` parts\n(certified bounded pattern: no regex). More parts -> `E_SPLIT`.",
+          "properties": {
+            "max_parts": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "split",
+              "type": "string"
+            },
+            "sep": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "sep",
+            "max_parts"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Keep the vector items for which `pred` (evaluated with `item`) is true. Bounded by the\ninput length. Dropping items loses information: `loss` declares it (reported as an\napproved assumption).",
+          "properties": {
+            "loss": {
+              "type": "string"
+            },
+            "op": {
+              "const": "filter",
+              "type": "string"
+            },
+            "pred": {
+              "$ref": "#/$defs/Expr"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "pred",
+            "loss"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Left fold over a vector: `acc` starts as `init`, then `body` (with `item` and `acc`)\nis evaluated once per item in list order. Aggregation loses information: `loss`\ndeclares it.",
+          "properties": {
+            "body": {
+              "$ref": "#/$defs/Expr"
+            },
+            "init": {
+              "$ref": "#/$defs/Expr"
+            },
+            "loss": {
+              "type": "string"
+            },
+            "op": {
+              "const": "fold",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expr"
+            }
+          },
+          "required": [
+            "op",
+            "value",
+            "init",
+            "body",
+            "loss"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Current accumulator inside a `fold` body.",
+          "properties": {
+            "op": {
+              "const": "acc",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Field": {
+      "properties": {
+        "annotations": {
+          "$ref": "#/$defs/Annotations"
+        },
+        "default": true,
+        "deprecated": {
+          "description": "Declared deprecated by the source schema (JSON Schema/OpenAPI `deprecated`, GraphQL\n`@deprecated`, OData `Core.Revisions`). Informational: it never changes the domain, but\nschema drift reports a change of it (CL-FR-26).",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nullable": {
+          "default": false,
+          "type": "boolean"
+        },
+        "required": {
+          "default": false,
+          "type": "boolean"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceLoc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/Ty"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
+    "InvariantSpec": {
+      "additionalProperties": false,
+      "description": "A declared semantic invariant R(x, f(x)) (CL-FR-10, spec §8.1): a boolean expression over\n`src.<path>` (the source value) and `out.<path>` (the mapping output). It holds for an input\nwhen it evaluates, without error, to `true`.",
+      "properties": {
+        "expr": {
+          "$ref": "#/$defs/Expr"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why the invariant is the intended business relation (provenance of the approval).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "expr"
+      ],
+      "type": "object"
+    },
+    "LossPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "default": [],
+          "description": "Source paths whose information may be lost (approved).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "complement": {
+          "$ref": "#/$defs/ComplementMode",
+          "default": "disabled"
+        },
+        "prohibited": {
+          "default": [],
+          "description": "Source paths whose loss is explicitly prohibited (always verified).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rationale": {
+          "description": "Why the declared losses, equivalences and domain rules are acceptable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reviewer": {
+          "description": "Who reviewed the loss contract. Self-declared in the text: the binding approval is the\nserver's approval of the revision by a reviewer who is not its author.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LossSeverity"
+          },
+          "description": "Severity of an allowed or prohibited loss, by its path in `allow` / `prohibited`.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "LossSeverity": {
+      "description": "Business severity of an allowed or prohibited loss (CL-FR-18).",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "type": "string"
+    },
+    "Mode": {
+      "oneOf": [
+        {
+          "const": "preserve_selected",
+          "description": "One-way mapping that must preserve the selected projection.",
+          "type": "string"
+        },
+        {
+          "const": "bijective",
+          "description": "Reversible transformation within the declared domain.",
+          "type": "string"
+        },
+        {
+          "const": "lens",
+          "description": "Stateful lens with an approved retained complement.",
+          "type": "string"
+        },
+        {
+          "const": "explicit_loss",
+          "description": "Lossy mapping with an approved loss contract.",
+          "type": "string"
+        }
+      ]
+    },
+    "PreserveItem": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/PreserveSpec"
+        }
+      ]
+    },
+    "PreserveSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "equiv": {
+          "description": "Approved quotient: values in the same class are considered equivalent.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why the equivalence or tolerance is acceptable (provenance of the approval).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Relation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How `to` relates to `path` (default `exact` when `to` is given)."
+        },
+        "to": {
+          "description": "Target path that must stay related to `path` (spec §8.1 \"preserved field/semantic\nrelation R(x, f(x))\"). Without it only injectivity (collision) is checked.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tolerance": {
+          "description": "Approved absolute numeric tolerance (exact decimal text).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "Relation": {
+      "description": "A preserved relation between a source path and a target path (CL-FR-10, CL-FR-21).",
+      "oneOf": [
+        {
+          "const": "exact",
+          "description": "The target value equals the source value (missing is not null).",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The target integer is the source decimal in exact minor units at this scale.",
+          "properties": {
+            "minorUnits": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "minorUnits"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The target enum value is the image of the source value under this total case map.",
+          "properties": {
+            "enumMap": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "enumMap"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "equiv",
+          "description": "Source and target values are in the same approved equivalence class (`equiv`).",
+          "type": "string"
+        }
+      ]
+    },
+    "Rounding": {
+      "oneOf": [
+        {
+          "enum": [
+            "half_even",
+            "floor",
+            "ceiling"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "exact",
+          "description": "Fail with `E_INEXACT` when the result is not exactly representable.",
+          "type": "string"
+        },
+        {
+          "const": "half_up",
+          "description": "Ties away from zero.",
+          "type": "string"
+        },
+        {
+          "const": "half_down",
+          "description": "Ties toward zero.",
+          "type": "string"
+        },
+        {
+          "const": "down",
+          "description": "Toward zero (truncate).",
+          "type": "string"
+        },
+        {
+          "const": "up",
+          "description": "Away from zero.",
+          "type": "string"
+        }
+      ]
+    },
+    "SchemaRef": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "properties": {
+            "entity": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "format": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schema": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "schema"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SourceLoc": {
+      "properties": {
+        "line": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pointer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pointer"
+      ],
+      "type": "object"
+    },
+    "Ty": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bool",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "int",
+              "type": "string"
+            },
+            "max": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "min": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Exact decimal represented as scaled integer `units * 10^-scale`.",
+          "properties": {
+            "kind": {
+              "const": "decimal",
+              "type": "string"
+            },
+            "max": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxFractionDigits": {
+              "description": "Domain narrowing: at most this many fraction digits are significant.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "min": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "precision": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "scale": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "precision",
+            "scale"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "enum",
+              "type": "string"
+            },
+            "values": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "format": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "string",
+              "type": "string"
+            },
+            "maxLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pattern": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "External identifier; compared as exact strings (leading zeros significant).",
+          "properties": {
+            "kind": {
+              "const": "identifier",
+              "type": "string"
+            },
+            "maxLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "namespace": {
+              "default": "",
+              "type": "string"
+            },
+            "pattern": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "RFC 3339 timestamp with explicit offset.",
+          "properties": {
+            "kind": {
+              "const": "timestamp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ISO calendar date YYYY-MM-DD.",
+          "properties": {
+            "kind": {
+              "const": "date",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "closed": {
+              "type": "boolean"
+            },
+            "fields": {
+              "items": {
+                "$ref": "#/$defs/Field"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "record",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "fields"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/Ty"
+            },
+            "kind": {
+              "const": "vector",
+              "type": "string"
+            },
+            "maxLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unique": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Type of the `null` literal (internal).",
+          "properties": {
+            "kind": {
+              "const": "null",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "ref",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Construct that the importer could not represent. Never silently dropped.",
+          "properties": {
+            "kind": {
+              "const": "opaque",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$id": "https://contractlens.io/schemas/mapping/mapping.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The mapping DSL (CL-FR-11), in YAML or JSON. The schema covers the shape only: paths, types and operators are checked against the source and target schemas by `contractlens check`.",
+  "properties": {
+    "apiVersion": {
+      "const": "contractlens.io/v1",
+      "type": "string"
+    },
+    "complement": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ComplementSpec"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "domain": {
+      "additionalProperties": {
+        "$ref": "#/$defs/DomainRule"
+      },
+      "default": {},
+      "type": "object"
+    },
+    "invariants": {
+      "description": "Declared semantic invariants R(x, f(x)), each a verifier obligation.",
+      "items": {
+        "$ref": "#/$defs/InvariantSpec"
+      },
+      "type": "array"
+    },
+    "inverse": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Expr"
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "lossPolicy": {
+      "$ref": "#/$defs/LossPolicy",
+      "default": {
+        "allow": [],
+        "complement": "disabled",
+        "prohibited": []
+      }
+    },
+    "mapping": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Expr"
+      },
+      "type": "object"
+    },
+    "mode": {
+      "$ref": "#/$defs/Mode"
+    },
+    "name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "preserve": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/PreserveItem"
+      },
+      "type": "array"
+    },
+    "source": {
+      "$ref": "#/$defs/SchemaRef"
+    },
+    "target": {
+      "$ref": "#/$defs/SchemaRef"
+    },
+    "targetDomain": {
+      "additionalProperties": {
+        "$ref": "#/$defs/DomainRule"
+      },
+      "default": {},
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "source",
+    "target",
+    "mode",
+    "mapping"
+  ],
+  "title": "ContractLens mapping document v1",
+  "type": "object"
+}

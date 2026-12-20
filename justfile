@@ -87,6 +87,12 @@ perf *args:
 openapi:
     {{python}} scripts/gen-openapi.py
 
+# Regenerate every published contract in schemas/ after a change of the API, the document formats or
+# the MCP tools; review the diff (SD-04).
+contracts: openapi
+    {{dev}} cargo run --release --locked -p contractlens-cli --example gen-schemas
+    uv run --frozen python scripts/gen-mcp-tools.py
+
 # Offline link and anchor check of the Markdown docs (host Python only).
 docs-smoke:
     {{python}} scripts/docs_smoke.py links
@@ -154,9 +160,11 @@ spec-check:
 spec-trace:
     {{python}} scripts/spec/check.py --report
 
+# The committed contracts in schemas/ are exactly what the code generates.
 spec-contract-check:
-    {{python}} scripts/gen-openapi.py
-    git diff --exit-code schemas/openapi.json
+    {{python}} scripts/gen-openapi.py --check
+    {{dev}} cargo run --release --locked -p contractlens-cli --example gen-schemas -- --check
+    uv run --frozen python scripts/gen-mcp-tools.py --check
 
 # `check.py --release` fails until the maintainer has accepted every RTM entry.
 # Everything a release candidate needs (spec §14); expected to fail before maintainer acceptance.

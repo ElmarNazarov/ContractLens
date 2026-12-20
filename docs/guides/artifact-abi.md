@@ -85,6 +85,7 @@ sources against `abi::ERROR_CODES`).
 | `E_INDEX` | a list index is out of range |
 | `E_SPLIT` | a split does not produce the declared number of parts |
 | `E_ENUM_UNCOVERED` | an enum value has no case in map_enum |
+| `E_JOIN_BOUND` | a join or lookup found more matches than its declared bound |
 | `E_TYPE` | an operation received a value of the wrong kind |
 | `E_INTERNAL` | an interpreter invariant failed (bug; report it) |
 | `E_TARGET_INVALID` | the result violates the target schema |

@@ -60,7 +60,7 @@ pub(crate) struct JobQuery {
     pub(crate) state: Option<String>,
 }
 
-const KINDS: [&str; 3] = ["verification", "compile", "drift"];
+const KINDS: [&str; 4] = ["verification", "compile", "drift", "bundle_replay"];
 const STATES: [&str; 5] = ["queued", "running", "succeeded", "failed", "cancelled"];
 
 /// Jobs of a project, oldest first (Read), optionally of one kind and state. Each summary

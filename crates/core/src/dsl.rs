@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 pub const API_VERSION: &str = "contractlens.io/v1";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     /// One-way mapping that must preserve the selected projection.
@@ -26,6 +27,7 @@ pub enum Mode {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum SchemaRef {
     Name(String),
@@ -70,6 +72,7 @@ fn is_false(b: &bool) -> bool {
 /// Restriction of the legal domain for one path. Enforced by the runtime guard *and* the
 /// proof, so a proof never covers a domain broader than the adapter accepts.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DomainRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,6 +111,7 @@ pub struct DomainRule {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum PreserveItem {
     Path(String),
@@ -115,6 +119,7 @@ pub enum PreserveItem {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreserveSpec {
     pub path: String,
@@ -138,6 +143,7 @@ pub struct PreserveSpec {
 
 /// A preserved relation between a source path and a target path (CL-FR-10, CL-FR-21).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum Relation {
     /// The target value equals the source value (missing is not null).
@@ -154,6 +160,7 @@ pub enum Relation {
 /// `src.<path>` (the source value) and `out.<path>` (the mapping output). It holds for an input
 /// when it evaluates, without error, to `true`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InvariantSpec {
     pub name: String,
@@ -181,6 +188,7 @@ impl PreserveItem {
 
 /// Business severity of an allowed or prohibited loss (CL-FR-18).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LossSeverity {
     Low,
@@ -201,6 +209,7 @@ impl LossSeverity {
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ComplementMode {
     #[default]
@@ -209,6 +218,7 @@ pub enum ComplementMode {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LossPolicy {
     /// Source paths whose information may be lost (approved).
@@ -232,6 +242,7 @@ pub struct LossPolicy {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ComplementSpec {
     /// Source paths retained in the complement.
@@ -248,6 +259,7 @@ pub struct ComplementSpec {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MappingSpec {
     pub api_version: String,
@@ -279,6 +291,7 @@ pub struct MappingSpec {
 type B = Box<Expr>;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Expr {
     /// Read a source path (dotted). Absent -> Missing, null step -> Null.
@@ -515,6 +528,7 @@ pub enum Expr {
 
 /// Key paths of a [`Expr::Join`] (dotted paths inside the left and right items).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct JoinOn {
     pub left: String,
