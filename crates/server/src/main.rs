@@ -80,6 +80,12 @@ async fn main() {
             cfg[key] = v.into();
         }
     }
+    if let Some(n) = std::env::var("CONTRACTLENS_AI_CALLS_PER_DAY")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+    {
+        cfg["aiCallsPerDay"] = n.into();
+    }
     // `CONTRACTLENS_TOKENS=principal:sha256hex[:operator],...` adds hashed static tokens.
     if let Ok(list) = std::env::var("CONTRACTLENS_TOKENS") {
         for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {

@@ -14,5 +14,6 @@ dist/
 sdk/typescript/dist/
 deploy/compose/.env
 deploy/compose/.pg_password
+deploy/compose/.ai_key
 backups/
 bench/results/*.tmp

@@ -301,13 +301,22 @@ async fn project_settings_map_legacy_consent_and_guard_self_approval() {
 #[tokio::test(flavor = "multi_thread")]
 async fn withdrawing_ai_consent_blocks_model_suggestions() {
     use axum::response::IntoResponse;
-    use axum::routing::post;
-    let fake = axum::Router::new().route(
-        "/v1/suggest",
-        post(|| async {
-            axum::Json(json!({"draft": LOSSY, "provider": "fake", "redactions": 0})).into_response()
-        }),
-    );
+    use axum::routing::{get, post};
+    // A worker whose provider runs inside the deployment, so "local" consent admits it.
+    let fake = axum::Router::new()
+        .route(
+            "/health",
+            get(|| async {
+                axum::Json(json!({"status": "ok", "provider": "fake", "locality": "local"}))
+            }),
+        )
+        .route(
+            "/v1/suggest",
+            post(|| async {
+                axum::Json(json!({"draft": LOSSY, "provider": "fake", "redactions": 0}))
+                    .into_response()
+            }),
+        );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
