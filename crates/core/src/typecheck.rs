@@ -4,8 +4,8 @@
 //! (range narrowing, absent operands) are reported as warnings and become proof
 //! obligations (totality / target validity) instead of being silently accepted.
 use crate::decimal::{fmt_decimal, parse_decimal, rescale_exact};
-use crate::diag::{Diagnostic, has_errors};
-use crate::dsl::{ComplementMode, DomainRule, Expr, MappingSpec, Mode};
+use crate::diag::{Diagnostic, Severity, has_errors};
+use crate::dsl::{ComplementMode, DomainRule, Expr, MappingSpec, Mode, ROOT_KEY};
 use crate::ir::{ComplementIr, Node, Op, Output, PreserveIr, TransformIr};
 use crate::schema::{Field, SchemaIr, Ty};
 use crate::value::path_of;
@@ -668,6 +668,11 @@ impl<'a> Checker<'a> {
             }
             E::CastExact { to, .. } => {
                 let a = sub(self, 0)?;
+                if let Ty::Decimal { scale, .. } = to
+                    && *scale > crate::decimal::MAX_SCALE
+                {
+                    return self.err("TYPE_SCALE", at, "scale exceeds 18");
+                }
                 let ok = match to {
                     Ty::Int { .. } | Ty::Decimal { .. } => a.ty.is_numeric(),
                     Ty::Enum { .. }
@@ -1494,6 +1499,31 @@ pub fn apply_domain(
     let mut assumptions = vec![];
     for (p, r) in rules {
         let at = format!("{base}/{p}");
+        if p == ROOT_KEY {
+            let rule_json = serde_json::to_value(r).unwrap_or_default();
+            assumptions.push(format!(
+                "domain {p}: {}",
+                crate::value::canonical_json(&rule_json)
+            ));
+            let mut errs: Vec<String> = inapplicable_rule_keys(r, ty)
+                .into_iter()
+                .map(|k| format!("'{k}' does not apply to the root record"))
+                .collect();
+            if r.required || r.not_null {
+                errs.push("'required' and 'notNull' do not apply to the root record".into());
+            }
+            match &mut *ty {
+                Ty::Record { closed, .. } => *closed |= r.closed,
+                t => errs.push(format!(
+                    "'{ROOT_KEY}' names the root, which is a {}",
+                    t.kind_name()
+                )),
+            }
+            for m in errs {
+                diags.push(Diagnostic::error("DOMAIN_INVALID", &at, m));
+            }
+            continue;
+        }
         let path = path_of(p);
         let Some(f) = ty.field_at_mut(&path) else {
             diags.push(Diagnostic::error(
@@ -1566,12 +1596,56 @@ pub fn apply_domain(
                         None => errs.push(format!("max '{s}' not representable at scale {scale}")),
                     }
                 }
-                if r.min.is_some() || r.max.is_some() {
+                // Spec 7.1 form: bounds in minor units at `decimalScale`, i.e. the exact
+                // decimal `minor * 10^-decimalScale` (no rounding: an unrepresentable bound is
+                // an error, like `min`/`max`).
+                let minor = [
+                    ("minMinor", r.min_minor, true),
+                    ("maxMinor", r.max_minor, false),
+                ];
+                for (key, m, is_min) in minor {
+                    let Some(m) = m else { continue };
+                    let Some(ds) = r.decimal_scale else {
+                        errs.push(format!(
+                            "'{key}' needs 'decimalScale' (the scale of the minor unit)"
+                        ));
+                        continue;
+                    };
+                    if ds > crate::decimal::MAX_SCALE {
+                        continue; // reported below
+                    }
+                    match rescale_exact(m as i128, ds, *scale) {
+                        Some(v) if is_min => nlo = nlo.max(v),
+                        Some(v) => nhi = nhi.min(v),
+                        None => errs.push(format!(
+                            "{key} {m} at decimalScale {ds} ({}) is not representable at scale {scale}",
+                            fmt_decimal(m as i128, ds)
+                        )),
+                    }
+                }
+                if r.min.is_some()
+                    || r.max.is_some()
+                    || r.min_minor.is_some()
+                    || r.max_minor.is_some()
+                {
                     *min = Some(fmt_decimal(nlo, *scale));
                     *max = Some(fmt_decimal(nhi, *scale));
                 }
-                if let Some(fd) = r.max_fraction_digits {
-                    *max_fraction_digits = Some(max_fraction_digits.map_or(fd, |o| o.min(fd)));
+                match (r.max_fraction_digits, r.decimal_scale) {
+                    (_, Some(ds)) if ds > crate::decimal::MAX_SCALE => {
+                        errs.push(format!("'decimalScale' {ds} exceeds the maximum scale 18"));
+                    }
+                    (Some(a), Some(b)) if a != b => {
+                        errs.push(format!(
+                            "'maxFractionDigits' {a} and 'decimalScale' {b} disagree"
+                        ));
+                    }
+                    (a, b) => {
+                        if let Some(fd) = a.or(b) {
+                            *max_fraction_digits =
+                                Some(max_fraction_digits.map_or(fd, |o| o.min(fd)));
+                        }
+                    }
                 }
             }
             Ty::Enum { values } => {
@@ -1616,6 +1690,7 @@ pub fn apply_domain(
                     *max_len = Some(max_len.map_or(m, |o| o.min(m)));
                 }
             }
+            Ty::Record { closed, .. } => *closed |= r.closed,
             _ => {}
         }
         for m in errs {
@@ -1635,6 +1710,7 @@ fn inapplicable_rule_keys(r: &DomainRule, ty: &Ty) -> Vec<&'static str> {
         Ty::Vector { .. } => (false, false, false, false, true),
         _ => (false, false, false, false, false),
     };
+    let record = matches!(ty, Ty::Record { .. });
     let mut out = vec![];
     let mut chk = |present: bool, allowed: bool, k: &'static str| {
         if present && !allowed {
@@ -1652,6 +1728,10 @@ fn inapplicable_rule_keys(r: &DomainRule, ty: &Ty) -> Vec<&'static str> {
     chk(r.max_len.is_some(), len, "maxLen");
     chk(r.min_items.is_some(), items, "minItems");
     chk(r.max_items.is_some(), items, "maxItems");
+    chk(r.closed, record, "closed");
+    chk(r.decimal_scale.is_some(), fraction, "decimalScale");
+    chk(r.min_minor.is_some(), fraction, "minMinor");
+    chk(r.max_minor.is_some(), fraction, "maxMinor");
     out
 }
 
@@ -1672,8 +1752,178 @@ pub struct CompileInput<'a> {
     pub target: &'a SchemaIr,
 }
 
+fn mode_name(m: Mode) -> &'static str {
+    match m {
+        Mode::PreserveSelected => "preserve_selected",
+        Mode::Bijective => "bijective",
+        Mode::Lens => "lens",
+        Mode::ExplicitLoss => "explicit_loss",
+    }
+}
+
+/// Number of type nodes of a resolved type (records, vectors and leaves).
+pub fn type_nodes(t: &Ty) -> usize {
+    1 + match t {
+        Ty::Record { fields, .. } => fields.iter().map(|f| type_nodes(&f.ty)).sum(),
+        Ty::Vector { item, .. } => type_nodes(item),
+        _ => 0,
+    }
+}
+
+fn join(p: &str, name: &str) -> String {
+    if p.is_empty() {
+        name.to_string()
+    } else {
+        format!("{p}.{name}")
+    }
+}
+
+/// Open records reachable in a type, as `(display path, domain-rule key)`. The root is
+/// [`ROOT_KEY`]; a record inside a vector item has no domain-rule key (only the schema can close
+/// it). Opaque parts are reported elsewhere and not walked.
+fn open_records(t: &Ty) -> Vec<(String, Option<String>)> {
+    fn go(t: &Ty, p: &str, addressable: bool, out: &mut Vec<(String, Option<String>)>) {
+        match t {
+            Ty::Record { fields, closed } => {
+                if !closed {
+                    let shown = if p.is_empty() { ROOT_KEY } else { p };
+                    out.push((shown.to_string(), addressable.then(|| shown.to_string())));
+                }
+                for f in fields {
+                    go(&f.ty, &join(p, &f.name), addressable, out);
+                }
+            }
+            Ty::Vector { item, .. } => go(item, &format!("{p}[]"), false, out),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    go(t, "", true, &mut out);
+    out
+}
+
+/// Paths classified as PII inside a retained value: the field itself and every nested record
+/// field or vector item below it.
+fn pii_paths(f: &Field, p: &str) -> Vec<String> {
+    fn go(t: &Ty, p: &str, out: &mut Vec<String>) {
+        match t {
+            Ty::Record { fields, .. } => {
+                for f in fields {
+                    let q = join(p, &f.name);
+                    if f.annotations.pii {
+                        out.push(q.clone());
+                    }
+                    go(&f.ty, &q, out);
+                }
+            }
+            Ty::Vector { item, .. } => go(item, &format!("{p}[]"), out),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    if f.annotations.pii {
+        out.push(p.to_string());
+    }
+    go(&f.ty, p, &mut out);
+    out
+}
+
+/// Whether a source path may be missing or null (some step is optional or nullable).
+fn path_optional(t: &Ty, path: &[String]) -> bool {
+    let mut cur = t;
+    for p in path {
+        let Ty::Record { fields, .. } = cur else {
+            return true;
+        };
+        let Some(f) = fields.iter().find(|f| &f.name == p) else {
+            return true;
+        };
+        if !f.required || f.nullable {
+            return true;
+        }
+        cur = &f.ty;
+    }
+    false
+}
+
+/// Numeric fields whose runtime domain is narrower than the schema states: integers without
+/// declared bounds are limited to 64 bits, decimals to 18 significant digits (CL-NFR-03, no
+/// silent proof extension). Returns `(unbounded integers, (decimal path, precision))`.
+fn narrowed_numbers(t: &Ty) -> (Vec<String>, Vec<(String, u32)>) {
+    fn go(t: &Ty, p: &str, ints: &mut Vec<String>, decs: &mut Vec<(String, u32)>) {
+        let shown = || {
+            if p.is_empty() {
+                ROOT_KEY.to_string()
+            } else {
+                p.to_string()
+            }
+        };
+        match t {
+            Ty::Int { min, max } if min.is_none() || max.is_none() => ints.push(shown()),
+            Ty::Decimal { precision, .. } if *precision > crate::decimal::MAX_SCALE => {
+                decs.push((shown(), *precision))
+            }
+            Ty::Record { fields, .. } => {
+                for f in fields {
+                    go(&f.ty, &join(p, &f.name), ints, decs);
+                }
+            }
+            Ty::Vector { item, .. } => go(item, &format!("{p}[]"), ints, decs),
+            _ => {}
+        }
+    }
+    let (mut ints, mut decs) = (vec![], vec![]);
+    go(t, "", &mut ints, &mut decs);
+    (ints, decs)
+}
+
+/// At most `n` names, then a count of the rest (keeps assumptions bounded and deterministic).
+fn some_names(v: &[String], n: usize) -> String {
+    let mut s = v.iter().take(n).cloned().collect::<Vec<_>>().join(", ");
+    if v.len() > n {
+        s.push_str(&format!(" and {} more", v.len() - n));
+    }
+    s
+}
+
+/// Non-exact equality relations declared on fields: proofs compare exactly, which is sound
+/// (never weaker than the declared relation) but must not pass silently (CL-FR-08).
+fn equality_relations(t: &Ty) -> Vec<(String, String)> {
+    fn go(t: &Ty, p: &str, out: &mut Vec<(String, String)>) {
+        match t {
+            Ty::Record { fields, .. } => {
+                for f in fields {
+                    let q = join(p, &f.name);
+                    if let Some(e) = &f.annotations.equality
+                        && e != "exact"
+                    {
+                        out.push((q.clone(), e.clone()));
+                    }
+                    go(&f.ty, &q, out);
+                }
+            }
+            Ty::Vector { item, .. } => go(item, &format!("{p}[]"), out),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    go(t, "", &mut out);
+    out
+}
+
 /// Type-check a mapping and produce the canonical IR. IR is `None` when there are errors.
+/// Uses the default mapping limits; see [`compile_with`] for an approved override.
 pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
+    compile_with(inp, &crate::limits::Limits::for_mappings())
+}
+
+/// [`compile`] with explicit limits. A typed-node budget above the default is an approved
+/// override (CL-NFR-02): it is recorded in the IR assumptions, so it reaches every report and
+/// the IR digest.
+pub fn compile_with(
+    inp: &CompileInput,
+    limits: &crate::limits::Limits,
+) -> (Option<TransformIr>, Vec<Diagnostic>) {
     let spec = inp.spec;
     let mut diags = vec![];
     let mut src = match inp.source.resolve_entity(spec.source.entity()) {
@@ -1684,6 +1934,42 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
         Ok(t) => t,
         Err(m) => return (None, vec![Diagnostic::error("SCHEMA_ENTITY", "/target", m)]),
     };
+    for (side, t) in [("source", &src), ("target", &tgt)] {
+        let n = type_nodes(t);
+        if n > limits.max_type_nodes {
+            diags.push(Diagnostic::error(
+                "LIMIT_TYPE_NODES",
+                format!("/{side}"),
+                format!(
+                    "the resolved {side} type has {n} type nodes; limit {} (larger limits need an approved profile)",
+                    limits.max_type_nodes
+                ),
+            ));
+        }
+    }
+    if has_errors(&diags) {
+        return (None, diags);
+    }
+    // Reviewed annotations that could not be applied (stale, unreviewed, unsupported) would
+    // silently drop approved semantics (PII, units): the mapping is not checked without them.
+    for (side, s) in [("source", inp.source), ("target", inp.target)] {
+        let bad: BTreeSet<&str> = s
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error && d.code.starts_with("ANNOTATION"))
+            .map(|d| d.code.as_str())
+            .collect();
+        if !bad.is_empty() {
+            diags.push(Diagnostic::error(
+                "SCHEMA_ANNOTATIONS_INVALID",
+                format!("/{side}"),
+                format!(
+                    "the reviewed annotations of the {side} schema could not be applied ({}); the mapping is not checked against stale or unreviewed semantics",
+                    bad.into_iter().collect::<Vec<_>>().join(", ")
+                ),
+            ));
+        }
+    }
     for (p, r) in src.opaque_parts() {
         diags.push(Diagnostic::warning(
             "SCHEMA_OPAQUE",
@@ -1698,9 +1984,45 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
             format!("unsupported target construct retained: {r}"),
         ));
     }
+    for (side, t) in [("source", &src), ("target", &tgt)] {
+        for (p, e) in equality_relations(t) {
+            diags.push(Diagnostic::warning(
+                "SCHEMA_EQUALITY_IGNORED",
+                format!("/{side}/{p}"),
+                format!("the declared equality relation '{e}' is not certified; proofs and the runtime compare exactly"),
+            ));
+        }
+    }
     let mut assumptions = apply_domain(&mut src, &spec.domain, "/domain", &mut diags);
     let tas = apply_domain(&mut tgt, &spec.target_domain, "/targetDomain", &mut diags);
     assumptions.extend(tas.into_iter().map(|a| format!("target {a}")));
+    let base = crate::limits::Limits::for_mappings();
+    for (key, got, default) in [
+        ("maxExprNodes", limits.max_expr_nodes, base.max_expr_nodes),
+        ("maxTypeNodes", limits.max_type_nodes, base.max_type_nodes),
+    ] {
+        if got > default {
+            assumptions.push(format!(
+                "approved limits override: {key} {got} (default {default})"
+            ));
+        }
+    }
+    for (side, t) in [("source", &src), ("target", &tgt)] {
+        let (ints, decs) = narrowed_numbers(t);
+        if !ints.is_empty() {
+            assumptions.push(format!(
+                "{side} integers without declared bounds ({}) are limited to the signed 64-bit range [{}, {}]",
+                some_names(&ints, 20),
+                i64::MIN,
+                i64::MAX
+            ));
+        }
+        for (p, prec) in decs {
+            assumptions.push(format!(
+                "{side} decimal {p} (precision {prec}) is limited to 18 significant digits"
+            ));
+        }
+    }
     // Tagged with the side, so the verifier can tell which obligations they undermine.
     // Retained structure that is not part of the payload (OData navigation properties) does
     // not restrict values: it is listed, but not as an unmodeled constraint.
@@ -1724,9 +2046,87 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
         }
     }
 
+    // Constructs that only make sense in some modes (CL-FR-16, CL-FR-17, spec 8.1: a lossy
+    // transform is never called reversible). An inverse outside bijective/lens would be shipped
+    // without any round-trip obligation; a complement outside lens would never be put back.
+    let invertible = matches!(spec.mode, Mode::Bijective | Mode::Lens);
+    if spec.inverse.is_some() && !invertible {
+        diags.push(Diagnostic::error(
+            "DSL_INVERSE_MODE",
+            "/inverse",
+            format!(
+                "an inverse is only allowed in bijective or lens mode; a {} mapping is not reversible and its inverse would never be verified",
+                mode_name(spec.mode)
+            ),
+        ));
+    }
+    if spec.complement.is_some() && spec.mode != Mode::Lens {
+        diags.push(Diagnostic::error(
+            "DSL_COMPLEMENT_MODE",
+            "/complement",
+            format!(
+                "a retained complement is only allowed in lens mode, not in {}",
+                mode_name(spec.mode)
+            ),
+        ));
+    }
+
+    // Open records (CL-FR-07): undeclared properties are accepted by the runtime guard and
+    // dropped, and proofs model declared fields only. Reversible modes cannot claim round
+    // trips over them; explicit-loss mode reports the dropped data.
+    match spec.mode {
+        Mode::Bijective | Mode::Lens => {
+            for (side, t, dom) in [("source", &src, "domain"), ("target", &tgt, "targetDomain")] {
+                for (p, key) in open_records(t) {
+                    let fix = match key {
+                        Some(k) => format!(
+                            "close it in the schema (additionalProperties: false) or with an approved domain rule `{dom}: {{{k}: {{closed: true}}}}`, which the runtime guard enforces"
+                        ),
+                        None => "close it in the schema (additionalProperties: false)".into(),
+                    };
+                    diags.push(Diagnostic::error(
+                        "POLICY_OPEN_RECORD",
+                        format!("/{side}"),
+                        format!(
+                            "{side} record '{p}' is open: undeclared properties would be dropped, so {} laws cannot hold for them; {fix}",
+                            mode_name(spec.mode)
+                        ),
+                    ));
+                }
+            }
+        }
+        Mode::ExplicitLoss => {
+            let allowed = &spec.loss_policy.allow;
+            let covered = |p: &str| {
+                allowed.iter().any(|a| {
+                    p == a || p.starts_with(&format!("{a}.")) || p.starts_with(&format!("{a}["))
+                })
+            };
+            let open: Vec<String> = open_records(&src)
+                .into_iter()
+                .map(|(p, _)| p)
+                .filter(|p| !covered(p))
+                .collect();
+            if !open.is_empty() {
+                diags.push(Diagnostic::warning(
+                    "POLICY_OPEN_RECORD",
+                    "/source",
+                    format!(
+                        "source records {open:?} are open: undeclared properties are dropped and not covered by the loss contract; close them (schema or `domain: {{<path>: {{closed: true}}}}`) to reject such input instead"
+                    ),
+                ));
+                assumptions.push(format!(
+                    "undeclared properties of open source records ({}) are dropped: only declared fields are preserved",
+                    some_names(&open, 20)
+                ));
+            }
+        }
+        Mode::PreserveSelected => {}
+    }
+
     // Complement / lens policy (deny by default).
     let mut complement_ir = None;
-    if spec.complement.is_some() || spec.mode == Mode::Lens {
+    if spec.mode == Mode::Lens {
         if spec.loss_policy.complement != ComplementMode::Enabled {
             diags.push(Diagnostic::error(
                 "POLICY_COMPLEMENT_DISABLED",
@@ -1743,6 +2143,7 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
             Some(c) => {
                 let mut fs = vec![];
                 let mut paths = vec![];
+                let mut sensitive = vec![];
                 for p in &c.fields {
                     let pp = path_of(p);
                     if pp.len() != 1 {
@@ -1760,12 +2161,17 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
                             format!("unknown complement field '{p}'"),
                         )),
                         Some(f) => {
-                            if f.annotations.pii && !c.allow_sensitive {
-                                diags.push(Diagnostic::error(
-                                    "POLICY_COMPLEMENT_PII",
-                                    "/complement/fields",
-                                    format!("field '{p}' is classified PII; retaining it requires explicit allowSensitive approval"),
-                                ));
+                            // The whole value is retained, nested records and vectors included,
+                            // so a PII classification anywhere below the field counts.
+                            for q in pii_paths(f, p) {
+                                if !c.allow_sensitive {
+                                    diags.push(Diagnostic::error(
+                                        "POLICY_COMPLEMENT_PII",
+                                        "/complement/fields",
+                                        format!("'{q}' is classified PII; retaining it requires explicit allowSensitive approval"),
+                                    ));
+                                }
+                                sensitive.push(q);
                             }
                             fs.push(f.clone());
                             paths.push(pp);
@@ -1773,13 +2179,45 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
                     }
                 }
                 let key = c.key.as_ref().map(|k| path_of(k));
-                if let Some(k) = &key
-                    && src.field_at(k).is_none()
-                {
-                    diags.push(Diagnostic::error(
+                match &key {
+                    None => diags.push(Diagnostic::error(
+                        "DSL_COMPLEMENT_KEY_REQUIRED",
+                        "/complement",
+                        "a lens complement must declare `key`, the source path of the entity identity the snapshot is bound to (spec 8.4)",
+                    )),
+                    Some(k) if src.field_at(k).is_none() => diags.push(Diagnostic::error(
                         "TYPE_UNKNOWN_FIELD",
                         "/complement/key",
                         "unknown complement key",
+                    )),
+                    Some(k) if path_optional(&src, k) => diags.push(Diagnostic::warning(
+                        "COMPLEMENT_KEY_OPTIONAL",
+                        "/complement/key",
+                        "the complement key may be missing or null; such snapshots are bound to no entity",
+                    )),
+                    Some(_) => {}
+                }
+                if c.ttl_seconds.is_none() {
+                    diags.push(Diagnostic::warning(
+                        "COMPLEMENT_NO_TTL",
+                        "/complement",
+                        "no ttlSeconds: retained snapshots are kept until the caller deletes them (retention risk); a deleted snapshot makes put unavailable",
+                    ));
+                }
+                let names: Vec<String> = paths.iter().map(|p| p.join(".")).collect();
+                let ttl = match c.ttl_seconds {
+                    Some(t) => format!("TTL {t}s"),
+                    None => "no TTL".into(),
+                };
+                assumptions.push(format!(
+                    "complement retains [{}] keyed by {}, {ttl}; an expired or deleted snapshot makes put unavailable",
+                    names.join(", "),
+                    c.key.as_deref().unwrap_or("<none>")
+                ));
+                if !sensitive.is_empty() && c.allow_sensitive {
+                    assumptions.push(format!(
+                        "complement retains PII at [{}] (allowSensitive approved)",
+                        sensitive.join(", ")
                     ));
                 }
                 complement_ir = Some(ComplementIr {
@@ -1790,6 +2228,7 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
                         fields: fs,
                         closed: true,
                     },
+                    sensitive,
                 });
             }
         }
@@ -1845,6 +2284,17 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
                 "POLICY_CONFLICT",
                 "/lossPolicy",
                 format!("'{a}' is both allowed and prohibited to lose"),
+            ));
+        }
+    }
+    for p in spec.loss_policy.severity.keys() {
+        if !spec.loss_policy.allow.contains(p) && !spec.loss_policy.prohibited.contains(p) {
+            diags.push(Diagnostic::error(
+                "DSL_SEVERITY",
+                format!("/lossPolicy/severity/{p}"),
+                format!(
+                    "severity given for '{p}', which is neither an allowed nor a prohibited loss"
+                ),
             ));
         }
     }
@@ -1974,24 +2424,67 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
             "no preserved projection declared; collision obligations are not applicable",
         ));
     }
+    loss_contract(spec, &mut assumptions, &mut diags);
 
-    // Inverse: provided, or synthesized from reversible constructors only (CL-FR-16).
+    // Inverse: provided, or synthesized from reversible constructors only (CL-FR-16). A
+    // synthesized inverse is never attempted over a mapping that already failed to type-check.
     let mut inverse = None;
     let mut inverse_origin = None;
     let mut inverse_unavailable = vec![];
     let comp_ty = complement_ir.as_ref().map(|c| c.ty.clone());
-    let inv_spec: Option<(BTreeMap<String, Expr>, &str)> = match &spec.inverse {
-        Some(i) => Some((i.clone(), "provided")),
-        None if matches!(spec.mode, Mode::Bijective | Mode::Lens) => {
+    match &spec.inverse {
+        Some(m) if invertible => {
+            let mut ck = Checker::new(&tgt, comp_ty.as_ref());
+            let outs = ck.check_outputs(m, &src, "/inverse");
+            diags.append(&mut ck.diags);
+            inverse = Some(outs);
+            inverse_origin = Some("provided".to_string());
+        }
+        None if invertible && !has_errors(&diags) => {
             let comp_fields: Vec<String> = complement_ir
                 .as_ref()
                 .map(|c| c.fields.iter().map(|p| p.join(".")).collect())
                 .unwrap_or_default();
-            let (m, missing) = crate::inverse::synthesize(&spec.mapping, &src, &comp_fields);
-            inverse_unavailable = missing;
-            if inverse_unavailable.is_empty() {
-                Some((m, "synthesized"))
+            let (m, missing) = crate::inverse::synthesize(&spec.mapping, &src, &tgt, &comp_fields);
+            if missing.is_empty() {
+                let mut ck = Checker::new(&tgt, comp_ty.as_ref());
+                let outs = ck.check_outputs(&m, &src, "/inverse");
+                // The author wrote no inverse: a synthesized one that does not type-check means
+                // "no inverse available", never an error at a location the author cannot see.
+                let failed: BTreeSet<String> = ck
+                    .diags
+                    .iter()
+                    .filter(|d| d.severity == Severity::Error)
+                    .map(|d| {
+                        d.path
+                            .strip_prefix("/inverse/")
+                            .and_then(|r| r.split('/').next())
+                            .unwrap_or("<root>")
+                            .to_string()
+                    })
+                    .collect();
+                if failed.is_empty() {
+                    diags.append(&mut ck.diags);
+                    inverse = Some(outs);
+                    inverse_origin = Some("synthesized".to_string());
+                } else {
+                    let first = ck
+                        .diags
+                        .iter()
+                        .find(|d| d.severity == Severity::Error)
+                        .map(|d| d.message.clone())
+                        .unwrap_or_default();
+                    inverse_unavailable = failed.into_iter().collect();
+                    diags.push(Diagnostic::warning(
+                        "INVERSE_UNAVAILABLE",
+                        "/mapping",
+                        format!(
+                            "the synthesized inverse does not type-check for source fields {inverse_unavailable:?} ({first}); round-trip obligations are not applicable (collision obligations still apply)"
+                        ),
+                    ));
+                }
             } else {
+                inverse_unavailable = missing;
                 diags.push(Diagnostic::warning(
                     "INVERSE_UNAVAILABLE",
                     "/mapping",
@@ -2000,17 +2493,9 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
                         inverse_unavailable
                     ),
                 ));
-                None
             }
         }
-        None => None,
-    };
-    if let Some((m, origin)) = inv_spec {
-        let mut ck = Checker::new(&tgt, comp_ty.as_ref());
-        let outs = ck.check_outputs(&m, &src, "/inverse");
-        diags.append(&mut ck.diags);
-        inverse = Some(outs);
-        inverse_origin = Some(origin.to_string());
+        _ => {}
     }
 
     if has_errors(&diags) {
@@ -2045,4 +2530,67 @@ pub fn compile(inp: &CompileInput) -> (Option<TransformIr>, Vec<Diagnostic>) {
         assumptions,
     };
     (Some(ir), diags)
+}
+
+/// Approved weakenings of the comparison (CL-FR-18): equivalences, tolerances and allowed
+/// losses enter the IR assumptions with their severity and provenance, so they reach every
+/// report and the IR digest. The reviewer named in the text is self-declared; a weakening
+/// without one is flagged (the binding control is approval of the revision by a reviewer).
+fn loss_contract(spec: &MappingSpec, assumptions: &mut Vec<String>, diags: &mut Vec<Diagnostic>) {
+    let lp = &spec.loss_policy;
+    let reviewer = lp
+        .reviewer
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    let prov = |rationale: Option<&str>| {
+        let mut s = match reviewer {
+            Some(r) => format!("reviewer {r}"),
+            None => "no reviewer named".to_string(),
+        };
+        if let Some(r) = rationale.or(lp.rationale.as_deref()) {
+            s.push_str(&format!("; rationale: {r}"));
+        }
+        s
+    };
+    let mut weakened = !spec.domain.is_empty()
+        || !spec.target_domain.is_empty()
+        || spec.complement.is_some()
+        || !lp.allow.is_empty();
+    for item in &spec.preserve {
+        let p = item.spec();
+        if let Some(classes) = &p.equiv {
+            weakened = true;
+            let cj = serde_json::to_value(classes).unwrap_or_default();
+            assumptions.push(format!(
+                "approved equivalence on {}: {}; {}",
+                p.path,
+                crate::value::canonical_json(&cj),
+                prov(p.rationale.as_deref())
+            ));
+        }
+        if let Some(t) = &p.tolerance {
+            weakened = true;
+            assumptions.push(format!(
+                "approved tolerance on {}: absolute difference up to {t}; {}",
+                p.path,
+                prov(p.rationale.as_deref())
+            ));
+        }
+    }
+    for a in &lp.allow {
+        let sev = lp
+            .severity
+            .get(a)
+            .map(|s| format!(" (severity {})", s.name()))
+            .unwrap_or_default();
+        assumptions.push(format!("approved loss of {a}{sev}; {}", prov(None)));
+    }
+    if weakened && reviewer.is_none() {
+        diags.push(Diagnostic::warning(
+            "POLICY_REVIEWER_MISSING",
+            "/lossPolicy",
+            "domain rules, equivalences, tolerances, allowed losses or a retained complement weaken the contract, but lossPolicy names no reviewer; the revision must be approved by a reviewer who is not its author",
+        ));
+    }
 }

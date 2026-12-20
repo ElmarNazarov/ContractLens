@@ -308,7 +308,8 @@ pub fn from_json_typed(j: &serde_json::Value, ty: &Ty, path: &str) -> Result<Val
             if *unique {
                 for i in 0..out.len() {
                     for k in i + 1..out.len() {
-                        if out[i] == out[k] {
+                        // Numeric equality (1.5 == 1.50), the same relation the proofs use.
+                        if crate::interp::val_eq(&out[i], &out[k]) {
                             return Err(derr(path, "array items must be unique"));
                         }
                     }
@@ -431,7 +432,7 @@ pub fn check_value(v: &Value, ty: &Ty, path: &str) -> Result<(), RtError> {
             if *unique {
                 for i in 0..a.len() {
                     for k in i + 1..a.len() {
-                        if a[i] == a[k] {
+                        if crate::interp::val_eq(&a[i], &a[k]) {
                             return Err(e("items not unique".into()));
                         }
                     }
