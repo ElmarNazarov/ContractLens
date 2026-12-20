@@ -4,16 +4,10 @@
 //! randomized test, which is reported separately as empirical evidence.
 use crate::obligations::{Empirical, Ob};
 use contractlens_core::ir::TransformIr;
-use contractlens_core::plugin_op::{PluginUse, uses_in};
+use contractlens_core::plugin_op::uses_in;
 
 /// Phrase every refusal carries.
 pub(crate) const MARK: &str = "is implemented by a plugin";
-
-pub(crate) fn reason(plugin: &str, operation: &str) -> String {
-    format!(
-        "operation '{plugin}.{operation}' {MARK}, which is never proved (runtime-only, outside the proof fragment)"
-    )
-}
 
 /// Why `ob` cannot be proved, when the functions it speaks about call a plugin operation.
 pub(crate) fn unproved(stages: &[TransformIr], ob: &Ob) -> Option<String> {
@@ -27,24 +21,21 @@ pub(crate) fn unproved(stages: &[TransformIr], ob: &Ob) -> Option<String> {
             | Ob::LensPutGet
             | Ob::HopLaw(..)
     );
-    let first = |f: &dyn Fn(&TransformIr) -> Option<String>| stages.iter().find_map(f);
-    let describe = |uses: Vec<PluginUse<'_>>| {
-        uses.first().map(|u| {
-            format!(
-                "outside the certified fragment at {}: {}",
-                u.at,
-                reason(u.call.plugin, u.call.operation)
-            )
-        })
+    // The relation an invariant states may itself call a plugin.
+    let relation = match ob {
+        Ob::Invariant(k, i, _) => Some(&stages[*k].invariants[*i].node),
+        _ => None,
     };
-    forward
-        .then(|| first(&|s| describe(uses_in(&s.outputs))))
-        .flatten()
-        .or_else(|| {
-            inverse
-                .then(|| first(&|s| describe(uses_in(s.inverse.iter().flatten()))))
-                .flatten()
-        })
+    let outputs = stages.iter().filter(|_| forward).flat_map(|s| &s.outputs);
+    let inverses = stages.iter().filter(|_| inverse);
+    let inverses = inverses.flat_map(|s| s.inverse.iter().flatten());
+    let nodes = outputs.chain(inverses).map(|o| &o.node).chain(relation);
+    uses_in(nodes).first().map(|u| {
+        format!(
+            "outside the certified fragment at {}: operation '{}.{}' {MARK}, which is never proved (runtime-only, outside the proof fragment)",
+            u.at, u.call.plugin, u.call.operation
+        )
+    })
 }
 
 /// Run a randomized test and drop its outcome when a plugin call was interrupted (denied,

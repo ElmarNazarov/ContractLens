@@ -40,6 +40,8 @@ contractlens check mappings/order-to-invoice.yaml
 
 `doctor` exits 5 when no solver answers; verification is not possible then.
 
+Next: [Your first mapping](first-mapping.md).
+
 ## 2. macOS and Windows (smoke level)
 
 Install Rust with rustup. `rust-toolchain.toml` selects 1.100.1 automatically. Then:

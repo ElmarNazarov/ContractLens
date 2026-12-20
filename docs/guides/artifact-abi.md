@@ -100,6 +100,15 @@ sources against `abi::ERROR_CODES`).
 | `E_COMPLEMENT_CONFLICT` | wrapper store: the compare-and-set precondition failed (concurrent update) |
 | `E_RUNTIME` | the runtime module has no (valid) transform IR patched in |
 | `E_LIMIT` | a fuel, memory, time or input-size limit stopped the call |
+| `E_PLUGIN_CANCELLED` | a plugin operation was cancelled |
+| `E_PLUGIN_DENIED` | the plugin operation is not installed, granted or declared; artifacts never contain one |
+| `E_PLUGIN_FAILED` | the plugin operation refused the value or crashed |
+| `E_PLUGIN_INPUT` | the operand is outside the plugin operation's declared input type |
+| `E_PLUGIN_LIMIT` | a plugin operation exceeded its fuel, memory, time or size limit |
+| `E_PLUGIN_MISMATCH` | the installed plugin is not the pinned one |
+| `E_PLUGIN_RESULT` | the plugin returned a malformed, oversized or ill-typed result |
+| `E_IR_INVALID` | the IR failed structural validation |
+| `E_CANCELLED` | the caller cancelled the call |
 | `E_TRAP` | the guest trapped for another reason |
 | `E_ABI` | the module violates the artifact ABI (imports, exports, ABI version, IR digest, result bounds) |
 

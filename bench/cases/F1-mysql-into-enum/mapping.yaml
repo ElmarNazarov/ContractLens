@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+name: into-enum
+source: src#S
+target: tgt#Item
+mode: preserve_selected
+preserve: [key, state]
+mapping:
+  id: {op: field, path: key}
+  status: {op: map_enum, value: {op: field, path: state}, cases: {N: new, P: paid, V: void}}

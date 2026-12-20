@@ -19,3 +19,9 @@ Reversible defaults chosen during implementation (D0). Architecture decisions li
 - **The server loads plugins once.** They are read and checked at start-up; a changed file needs a restart.
 - **Plugin files are regular files.** Symbolic links are refused, so a mounted Kubernetes ConfigMap, which
   uses links, cannot serve as a plugin directory.
+
+## D-013-01: Plugin guides (CL-FR-35, spec §17.2)
+
+Schema-import plugins are documented in [`docs/guides/plugins.md`](../../docs/guides/plugins.md), with
+`plugins/avro` as the reference plugin; runtime adapters in
+[`docs/guides/plugin-adapters.md`](../../docs/guides/plugin-adapters.md), with `plugins/gtin`.

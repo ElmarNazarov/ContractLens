@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: sum-into-column
+source: src#S
+target: tgt#Row
+mode: preserve_selected
+preserve: [a]
+mapping:
+  n: {op: add, a: {op: field, path: a}, b: {op: field, path: b}}

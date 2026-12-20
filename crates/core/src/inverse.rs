@@ -106,6 +106,26 @@ fn back_convert(acc: Expr, from: &Ty, to: &Ty) -> Option<Expr> {
     }
 }
 
+/// Whether [`invert`] can reach a read of source path `want` in `e`: it follows the same
+/// constructors, so `false` means `invert` returns `None` for any accessor. Checked first, because
+/// synthesis tries every output for every source field and building the accessors that lead
+/// nowhere dominated the check of wide mappings (CL-NFR-07).
+fn reads(e: &Expr, want: &[String]) -> bool {
+    match e {
+        Expr::Field { path } => {
+            !path.is_empty() && path.split('.').eq(want.iter().map(String::as_str))
+        }
+        Expr::MapEnum { value, .. }
+        | Expr::ExactMinorUnits { value, .. }
+        | Expr::FromMinorUnits { value, .. }
+        | Expr::Rescale { value, .. }
+        | Expr::Neg { value } => reads(value, want),
+        Expr::Add { a, b } | Expr::Sub { a, b } => reads(a, want) || reads(b, want),
+        Expr::Record { fields } => fields.values().any(|f| reads(f, want)),
+        _ => false,
+    }
+}
+
 /// Try to express source path `want` from target accessor `acc`, given forward expression `e`.
 fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty, tgt: &Ty) -> Option<Expr> {
     match e {
@@ -207,7 +227,7 @@ fn invert(e: &Expr, want: &[String], acc: Expr, src: &Ty, tgt: &Ty) -> Option<Ex
             tgt,
         ),
         Expr::Record { fields } => {
-            for (k, sub) in fields {
+            for (k, sub) in fields.iter().filter(|(_, sub)| reads(sub, want)) {
                 if let Some(r) = invert(
                     sub,
                     want,
@@ -233,7 +253,7 @@ fn synth_path(
     src: &Ty,
     tgt: &Ty,
 ) -> Option<Expr> {
-    for (t, e) in mapping {
+    for (t, e) in mapping.iter().filter(|(_, e)| reads(e, want)) {
         if let Some(r) = invert(e, want, Expr::Field { path: t.clone() }, src, tgt) {
             return Some(r);
         }
@@ -287,4 +307,100 @@ pub fn synthesize(
         }
     }
     (out, missing)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::Field;
+
+    fn rec(fields: Vec<(&str, Ty)>) -> Ty {
+        Ty::Record {
+            fields: fields
+                .into_iter()
+                .map(|(n, t)| Field::new(n, t, true, false))
+                .collect(),
+            closed: true,
+        }
+    }
+
+    /// `reads` only skips work: whenever it says no, `invert` finds nothing either (CL-FR-16).
+    #[test]
+    fn skipped_expressions_have_no_inverse() {
+        let dec = crate::typecheck::dec_ty(2);
+        let src = rec(vec![
+            ("a", dec.clone()),
+            ("b", Ty::int()),
+            ("ab", Ty::string()),
+            ("r", rec(vec![("a", dec), ("b", Ty::string())])),
+        ]);
+        let tgt = rec(vec![("t", Ty::string())]);
+        let f = |p: &str| Box::new(Expr::field(p));
+        let one = || {
+            Box::new(Expr::Lit {
+                value: serde_json::json!(1),
+                ty: None,
+            })
+        };
+        let exprs = [
+            Expr::field("a"),
+            Expr::field(""),
+            Expr::field("r"),
+            Expr::field("r.a"),
+            Expr::Neg { value: f("b") },
+            Expr::ExactMinorUnits {
+                value: f("a"),
+                scale: 2,
+            },
+            Expr::FromMinorUnits {
+                value: f("b"),
+                scale: 2,
+            },
+            Expr::Rescale {
+                value: f("r.a"),
+                scale: 4,
+                rounding: Rounding::Exact,
+            },
+            Expr::Add {
+                a: f("b"),
+                b: one(),
+            },
+            Expr::Add {
+                a: one(),
+                b: f("b"),
+            },
+            Expr::Add {
+                a: f("a"),
+                b: f("b"),
+            },
+            Expr::Sub {
+                a: f("b"),
+                b: one(),
+            },
+            Expr::Mul {
+                a: f("b"),
+                b: one(),
+            },
+            Expr::ToString { value: f("b") },
+            Expr::MapEnum {
+                value: f("ab"),
+                cases: [("x".to_string(), "y".to_string())].into(),
+                default: None,
+            },
+            Expr::Record {
+                fields: [("p".to_string(), *f("r.b")), ("q".to_string(), *f("a"))].into(),
+            },
+            *one(),
+        ];
+        let mut found = 0;
+        for want in ["a", "b", "ab", "r", "r.a", "r.b"] {
+            let want = path_of(want);
+            for e in &exprs {
+                let got = invert(e, &want, Expr::field("t"), &src, &tgt);
+                assert!(reads(e, &want) || got.is_none(), "{want:?} in {e:?}");
+                found += usize::from(got.is_some());
+            }
+        }
+        assert!(found >= 10, "only {found} pairs have an inverse");
+    }
 }

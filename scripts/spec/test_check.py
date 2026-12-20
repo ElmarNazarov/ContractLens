@@ -449,3 +449,13 @@ def test_missing_stateful_plan_and_status_drift_are_reported(tree: Path) -> None
     (feat / "spec.md").write_text(f"| ID | R | Status |\n|---|---|---|\n| {rid} | r | covered |\n", encoding="utf-8")
     warnings = check.run(tree).warnings
     assert any("specs/001-x/spec.md: Status column differs from the RTM" in w and rid in w for w in warnings)
+
+
+def test_feature_status_sync_is_idempotent() -> None:
+    import sync_feature_status as sync
+
+    text = "# Spec\n\n## Known gaps\n\nNone recorded in the RTM.\n\nNone recorded.\n\nNon-goals are in `decisions.md`.\n"
+    once = sync.render(text, {})
+    assert once.count("None recorded") == 1
+    assert "Non-goals are in `decisions.md`." in once
+    assert sync.render(once, {}) == once

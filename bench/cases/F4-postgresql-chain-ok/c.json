@@ -1,0 +1,24 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "C",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "ref",
+  "code"
+ ],
+ "properties": {
+  "ref": {
+   "type": "string",
+   "maxLength": 20
+  },
+  "code": {
+   "type": "string",
+   "enum": [
+    "p",
+    "q",
+    "r"
+   ]
+  }
+ }
+}

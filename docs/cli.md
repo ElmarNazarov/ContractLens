@@ -1,5 +1,7 @@
 # `contractlens` command line reference
 
+First time? Follow [Your first mapping](guides/first-mapping.md).
+
 The CLI is offline: it reads local schema and mapping files, runs the bounded solver and the
 reference interpreter on this machine, and keeps results in the project's content-addressed
 store (`.contractlens/` by default). It makes no network calls and never calls a model.

@@ -1,5 +1,5 @@
 # ContractLens API/worker image: server + CLI + pinned WASM runtime + pinned Z3 (Debian trixie 4.13.3).
-FROM rust:1.100-trixie AS build
+FROM rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS build
 RUN rustup target add wasm32-unknown-unknown
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -13,7 +13,7 @@ RUN cargo build --locked -p contractlens-wasm-runtime --profile wasm --target wa
  && export CONTRACTLENS_RUNTIME_SHA256 && echo "runtime pin: $CONTRACTLENS_RUNTIME_SHA256" \
  && cargo build --locked --release -p contractlens-server -p contractlens-cli --features contractlens-compile/require-runtime-pin
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
 RUN apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 ca-certificates && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home /var/lib/contractlens contractlens \
  && mkdir -p /var/lib/contractlens && chown contractlens /var/lib/contractlens

@@ -32,10 +32,10 @@ Governance surface (all project-scoped; non-members get 404, missing permission 
 
 ## Known gaps
 
-- CL-FR-37: Audit export and approval revocation exist; scheduled retention expiry of evidence (30d/7d/90d defaults) is not automated yet.
+- CL-FR-37: Expired or deleted data stays in backups until they rotate out; the time until it is gone everywhere depends on the operator's backup rotation.
 - CL-NFR-15: Latency under 50 concurrent clients not load-tested.
-- CL-NFR-16: Leases (120 s) with heartbeat and retry are implemented; a crash/restart recovery test is not automated.
-- CL-T-33: Worker restore and retention expiry are not tested automatically.
+- CL-NFR-16: Worker crash recovery is tested in one process; killing a worker container of a running stack is not automated.
+- CL-T-33: Worker recovery is tested in one process, not by killing a container of a running stack.
 - SD-04: crates/server/tests/openapi.rs checks live responses for a subset of the documented operations only; the JSON Schemas listed in spec §10 (schema-ir, mapping, loss, obligation, result, bundle) are not published under schemas/.
 
 Non-goals and decisions are recorded in `decisions.md`.

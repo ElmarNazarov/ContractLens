@@ -1,0 +1,20 @@
+# Optional point-in-time recovery (CL-NFR-21): continuous WAL archiving next to the
+# scheduled base backups, as an override:
+#   docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.pitr.yml --profile backup up -d
+# WAL segments are copied to the `wal-archive` volume at least every 60 s (archive_timeout),
+# so the recovery point can be close to the failure; the achieved RPO must be measured
+# (scripts/restore-drill.sh and the PITR steps in docs/operations/backup.md), it is not
+# guaranteed by this configuration. Copy the archive off the host as well.
+services:
+  postgres:
+    # The archive volume is created root-owned: hand it to the postgres user, then start the
+    # server through the image's entrypoint (which drops privileges).
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        chown postgres:postgres /wal-archive && chmod 0700 /wal-archive &&
+        exec docker-entrypoint.sh postgres -c wal_level=replica -c archive_mode=on
+        -c archive_timeout=60 -c 'archive_command=test ! -f /wal-archive/%f && cp %p /wal-archive/%f'
+    volumes: [pg:/var/lib/postgresql/data, wal-archive:/wal-archive]
+volumes: {wal-archive: {}}

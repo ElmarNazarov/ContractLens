@@ -155,6 +155,55 @@ pub struct PreserveIr {
     pub tolerance: Option<(i128, u32)>,
 }
 
+/// A declared semantic invariant or preserved relation R(x, f(x)) (CL-FR-10, spec §8.1).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InvariantIr {
+    /// Obligation id: `invariant:<name>` or `relation:<source path>`.
+    pub id: String,
+    /// JSON pointer of the DSL element it came from (`/invariants/0`, `/preserve/2`).
+    pub at: String,
+    /// Boolean expression over the record `{src: <source value>, out: <mapping output>}`.
+    /// The invariant holds for an input when it evaluates, without error, to `true`.
+    pub node: Node,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+}
+
+impl InvariantIr {
+    /// Name of the operand records the expression reads: `src.<path>` and `out.<path>`.
+    pub const SRC: &'static str = "src";
+    pub const OUT: &'static str = "out";
+
+    /// Evaluate the invariant for a source value and the mapping's output for it: `Ok(true)`
+    /// when it holds, `Ok(false)` when it evaluates to false, missing or null, and the runtime
+    /// error when it cannot be evaluated (which the verifier counts as a violation).
+    pub fn holds(
+        &self,
+        src: &crate::value::Value,
+        out: &crate::value::Value,
+    ) -> Result<bool, RtError> {
+        use crate::value::Value;
+        let env = Value::Rec(
+            [
+                (Self::SRC.to_string(), src.clone()),
+                (Self::OUT.to_string(), out.clone()),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let o = Output {
+            name: "holds".into(),
+            node: self.node.clone(),
+        };
+        let r = crate::interp::run_outputs(std::slice::from_ref(&o), &env, None)?;
+        Ok(matches!(
+            r.at_path(&["holds".to_string()]),
+            Value::Bool(true)
+        ))
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ComplementIr {
@@ -196,6 +245,9 @@ pub struct TransformIr {
     pub preserve: Vec<PreserveIr>,
     #[serde(default)]
     pub assumptions: Vec<String>,
+    /// Declared invariants and preserved relations R(x, f(x)), each a verifier obligation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invariants: Vec<InvariantIr>,
 }
 
 impl TransformIr {
@@ -244,6 +296,21 @@ impl TransformIr {
             if p.path.is_empty() {
                 return Err(invalid(&format!("/preserve/{k}"), "empty preserved path"));
             }
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for (k, inv) in self.invariants.iter().enumerate() {
+            let at = format!("/invariants/{k}");
+            if !ids.insert(inv.id.as_str()) {
+                return Err(invalid(&at, format!("duplicate invariant '{}'", inv.id)));
+            }
+            if inv.node.ty != Ty::Bool {
+                return Err(invalid(&at, "an invariant must be a boolean expression"));
+            }
+            let o = Output {
+                name: inv.id.clone(),
+                node: inv.node.clone(),
+            };
+            check_outputs(std::slice::from_ref(&o), &at, &mut budget)?;
         }
         Ok(())
     }

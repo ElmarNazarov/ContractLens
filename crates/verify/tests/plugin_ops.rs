@@ -292,6 +292,26 @@ fn inverse_and_composition_stay_unproved() {
 }
 
 #[test]
+fn an_invariant_that_calls_a_plugin_is_not_proved() {
+    let call = op("{op: field, path: src.a}");
+    let rest = format!(
+        "invariants:\n  - {{name: same, expr: {{op: eq, a: {call}, b: {{op: field, path: out.a}}}}}}\n  - {{name: plain, expr: {{op: eq, a: {{op: field, path: src.a}}, b: {{op: field, path: out.a}}}}}}\n"
+    );
+    let ir = build(&mapping("preserve_selected", "{op: field, path: a}", &rest));
+    assert_eq!(plugin_op::uses(&ir).len(), 1);
+    assert!(ir.assumptions.iter().any(|a| a.contains("fake.same")));
+    let (r, _) = verify(&[ir], same);
+    let o = r.result("invariant:same").unwrap();
+    assert_eq!(o.status, Status::Unknown, "{o:?}");
+    assert_eq!(
+        o.empirical.as_ref().map(|e| e.status),
+        Some(EmpiricalStatus::TestedPass)
+    );
+    assert_eq!(r.result("invariant:plain").unwrap().status, Status::Proved);
+    assert_ne!(r.verdict, "verified");
+}
+
+#[test]
 fn plugin_nodes_are_checked_and_pinned() {
     let a = op("{op: field, path: a}");
     let codes = |a: &str| {

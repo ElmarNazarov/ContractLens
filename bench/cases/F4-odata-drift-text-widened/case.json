@@ -1,0 +1,20 @@
+{
+ "id": "F4-odata-drift-text-widened",
+ "category": "formats_drift_multihop",
+ "kind": "drift",
+ "expect": {
+  "exit": 3
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "drift": {
+  "old": "old.xml",
+  "new": "new.xml"
+ },
+ "note": "40-character values no longer fit the target",
+ "formats": [
+  "odata"
+ ],
+ "holdout": false
+}
