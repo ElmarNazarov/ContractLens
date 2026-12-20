@@ -1,0 +1,61 @@
+/* Analysis screens: drift, compositions and the field graph. */
+.pager { margin: 10px 0; align-items: center; }
+button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.value { overflow-wrap: anywhere; white-space: pre-wrap; }
+.plain-list { list-style: none; padding: 0; margin: 0; }
+.plain-list li { padding: 2px 0; }
+
+/* Composition: form rows and the chain of hops */
+.hop-form { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.hop-form label { flex: 1 1 260px; min-width: 0; }
+.hop-form select { width: 100%; }
+.chain { list-style: none; padding: 0; margin: 12px 0; }
+.chain > li { position: relative; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); padding: 10px 14px; margin: 0 0 22px; }
+.chain > li:not(:last-child)::after { content: ""; position: absolute; left: 24px; bottom: -23px; height: 22px; border-left: 2px solid var(--rule); }
+.chain > li.hop-loss { border-left: 4px solid var(--cx); }
+.chain h3 { margin: 0; }
+.chain p { margin: 4px 0 0; }
+.loss-card { border-left: 4px solid var(--cx); background: var(--panel); padding: 10px 14px; margin: 12px 0; }
+.loss-card h3 { margin: 0 0 4px; overflow-wrap: anywhere; }
+.loss-card p { margin: 4px 0; }
+
+/* Field graph: fixed row height, so that the lines can be drawn without measuring. */
+.graph { display: grid; grid-template-columns: minmax(0, 5fr) minmax(48px, 3fr) minmax(0, 5fr); margin: 8px 0 12px; }
+.graph h3 { margin: 0 0 8px; }
+.graph ul { list-style: none; padding: 0; margin: 0; }
+.graph li { height: 48px; padding: 3px 0; }
+.graph-field { width: 100%; height: 42px; display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 6px; text-align: left; padding: 3px 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--rule); font-weight: 500; line-height: 1.25; }
+.graph-field > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-field .glyph { grid-row: span 2; align-self: center; text-align: center; font-weight: 700; }
+.graph-field .sub { font-size: 12px; font-weight: 500; }
+.graph-field[aria-pressed="true"] { border-color: var(--cobalt); box-shadow: inset 0 0 0 1px var(--cobalt); background: var(--active-line); }
+.graph-field.linked { border-color: var(--cobalt); }
+.graph svg { width: 100%; display: block; }
+.graph path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.graph path.dim { opacity: .25; }
+.graph path.strong { stroke-width: 3.5; }
+.g-preserved { color: var(--proved); stroke: var(--proved); }
+.g-lossy { color: var(--cx); stroke: var(--cx); stroke-dasharray: 10 4; }
+.g-equivalent { color: var(--unknown); stroke: var(--unknown); }
+.g-unproved { color: var(--unknown); stroke: var(--unknown); stroke-dasharray: 3 4; }
+.g-allowed, .g-retained, .g-used, .g-unmapped { color: var(--ink-soft); stroke: var(--na); }
+.g-allowed { stroke-dasharray: 10 4; }
+.g-retained { stroke-dasharray: 2 3; }
+.field-state { font-weight: 600; font-size: 13px; }
+.field-state .glyph { display: inline-block; width: 18px; font-weight: 700; }
+.graph-detail { min-height: 64px; }
+.graph-detail h3 { margin: 0 0 4px; overflow-wrap: anywhere; }
+.graph-detail p { margin: 4px 0; }
+
+@media (max-width: 800px) {
+  /* Wide tables become one block per row; each cell carries its column name. */
+  table.cards, table.cards tbody, table.cards tr, table.cards td, table.cards tbody th { display: block; width: auto; }
+  table.cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table.cards tr { border-bottom: 1px solid var(--rule); padding: 8px 0; }
+  table.cards td, table.cards tbody th { border: 0; padding: 3px 0; overflow-wrap: anywhere; }
+  table.cards td::before { content: attr(data-col) ": "; color: var(--ink-soft); font-size: 13px; }
+  .graph { grid-template-columns: minmax(0, 5fr) 32px minmax(0, 5fr); }
+  .graph-field { padding: 3px 4px; font-size: 13px; }
+}
+table.cards tbody th { vertical-align: top; }
+table.cards tbody th .small { font-weight: 400; }

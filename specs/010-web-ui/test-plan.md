@@ -13,8 +13,8 @@
 
 | Requirement | Kind | Acceptance tests (spec §19) | Where the tests live |
 |---|---|---|---|
-| CL-FR-32 | acceptance | CL-T-30 | `web/tests/unit/components.test.tsx`; `web/tests/unit/verdict.test.ts`; `web/tests/unit/governance.test.tsx`; `web/tests/unit/contract.test.ts`; `web/tests/unit/access.test.ts`; `web/tests/e2e/screens.spec.ts`; `web/tests/e2e/gov.screens.spec.ts`; `web/tests/e2e/walkthrough.spec.ts` |
-| CL-NFR-19 | gate / measurement | — | `web/tests/unit/i18n.test.ts`; `web/tests/e2e/screens.spec.ts`; `web/tests/e2e/gov.screens.spec.ts` |
+| CL-FR-32 | acceptance | CL-T-30 | `web/tests/unit/components.test.tsx`; `web/tests/unit/verdict.test.ts`; `web/tests/unit/governance.test.tsx`; `web/tests/unit/contract.test.ts`; `web/tests/unit/access.test.ts`; `web/tests/e2e/screens.spec.ts`; `web/tests/e2e/gov.screens.spec.ts`; `web/tests/unit/flow.test.ts`; `web/tests/unit/flow.components.test.tsx`; `web/tests/e2e/flow.screens.spec.ts`; `web/tests/e2e/walkthrough.spec.ts` |
+| CL-NFR-19 | gate / measurement | — | `web/tests/unit/i18n.test.ts`; `web/tests/e2e/screens.spec.ts`; `web/tests/e2e/gov.screens.spec.ts`; `web/tests/e2e/flow.screens.spec.ts` |
 
 Acceptance tests owned by another feature folder but required here: CL-T-30 (specs/007-mcp).
 
