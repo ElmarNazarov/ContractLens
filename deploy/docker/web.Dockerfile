@@ -1,5 +1,5 @@
 # ContractLens web UI image. Base images are pinned by digest (SD-12); Dependabot proposes updates.
-FROM node:22-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298 AS build
+FROM node:25-trixie-slim@sha256:aabbe39553d15ede8a97cc60c9e1a97034ff772afcf696ea42b94e7f5f2ec71b AS build
 WORKDIR /web
 RUN npm install -g pnpm@10.34.10 --no-audit --no-fund
 COPY web/package.json web/pnpm-lock.yaml ./
