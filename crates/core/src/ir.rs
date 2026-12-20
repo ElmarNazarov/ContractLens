@@ -128,6 +128,12 @@ pub enum Op {
         tag: String,
         names: Vec<String>,
     },
+    /// args: [value]. The node type is the declared result type.
+    Plugin {
+        plugin: String,
+        operation: String,
+        digest: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -607,6 +613,18 @@ fn check_node(
                 ));
             }
             ty_is(matches!(n.ty, Ty::TaggedUnion { .. }), "a tagged union")?;
+        }
+        Op::Plugin {
+            plugin,
+            operation,
+            digest,
+        } => {
+            want(1)?;
+            use crate::plugin_op::{boundary_type, is_digest, is_name};
+            if !is_name(plugin) || !is_name(operation) || !is_digest(digest) {
+                return Err(invalid(at, "plugin operation is not named and pinned"));
+            }
+            boundary_type(&n.ty).map_err(|m| invalid(at, m))?;
         }
         Op::Split { sep, max_parts } => {
             want(1)?;

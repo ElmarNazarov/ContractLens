@@ -375,7 +375,11 @@ impl<'a> Verifier<'a> {
                 && !is_cancelled()
                 && pre.is_none()
             {
-                r.empirical = self.empirical(&ctx, ob);
+                let (e, stopped) = crate::plugin_ops::observed(|| self.empirical(&ctx, ob));
+                r.empirical = e;
+                if let (Some(why), Some(reason)) = (stopped, r.reason.as_mut()) {
+                    reason.push_str(&why);
+                }
             }
             if *ob == Ob::DomainSat && r.status == Status::InvalidDomain {
                 empty_domain = true;
@@ -438,6 +442,10 @@ impl<'a> Verifier<'a> {
     }
 
     fn check(&self, ctx: &Ctx, ob: &Ob, id: &str) -> ObligationResult {
+        // Decided before encoding, so no simplification can prove around a plugin operation.
+        if let Some(why) = crate::plugin_ops::unproved(ctx.stages, ob) {
+            return unknown(id, ob, &why);
+        }
         let q = match ctx.encode(ob, &self.profile) {
             Ok(q) => q,
             Err(u) => {

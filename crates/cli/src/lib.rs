@@ -6,6 +6,7 @@
 //! The `contractlens` binary documents its exit codes in [`exit`]; cancellation by a signal
 //! exits 128 + the signal number (130 for SIGINT or Ctrl-C, 143 for SIGTERM, Ctrl-Break or a
 //! closed console) and stores no result. See docs/cli.md.
+pub mod adapters;
 pub mod doctor;
 pub mod engine;
 pub mod project;

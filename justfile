@@ -25,7 +25,7 @@ ops-image: image
 
 build:
     {{dev}} cargo build --workspace --release --locked
-    {{dev}} cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro --profile wasm --target wasm32-unknown-unknown
+    {{dev}} cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro -p contractlens-plugin-gtin --profile wasm --target wasm32-unknown-unknown
 
 # Workspace tests; wrapper tests use wasmtime in the image's /opt/venv (CONTRACTLENS_TEST_PYTHON).
 test: build

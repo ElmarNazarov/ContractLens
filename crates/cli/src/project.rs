@@ -73,7 +73,8 @@ pub struct ProjectFile {
     pub trusted_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<String>,
-    /// Schema-import plugins by name: directory with plugin.json and the pinned module digest.
+    /// Plugins by name: directory with plugin.json, the pinned module digest and the granted
+    /// capabilities.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginPin>,
     /// Approved typed schema node budget for imports (CL-NFR-02 "larger caps approved"); the
@@ -87,6 +88,31 @@ pub struct ProjectFile {
 pub struct PluginPin {
     pub dir: String,
     pub digest: String,
+    /// Also pin the plugin version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Granted capabilities. Only `schema-import` is granted by default; a runtime adapter
+    /// needs `[runtime-adapter]`.
+    #[serde(default = "import_only", skip_serializing_if = "is_import_only")]
+    pub capabilities: Vec<String>,
+}
+
+fn import_only() -> Vec<String> {
+    vec![contractlens_compile::adapter::SCHEMA_IMPORT.into()]
+}
+
+fn is_import_only(c: &[String]) -> bool {
+    c == import_only()
+}
+
+impl PluginPin {
+    pub fn grant(&self) -> contractlens_compile::adapter::Grant {
+        contractlens_compile::adapter::Grant {
+            digest: self.digest.clone(),
+            version: self.version.clone(),
+            capabilities: self.capabilities.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -258,15 +284,23 @@ impl Project {
                     "plugin '{pname}' is not declared in the project file"
                 ))
             })?;
-        let plugin =
-            contractlens_compile::plugin::Plugin::load(&self.root.join(&pin.dir), &pin.digest)
-                .map_err(Failure::policy)?;
+        let plugin = contractlens_compile::plugin::Plugin::load_granted(
+            &self.root.join(&pin.dir),
+            &pin.grant(),
+        )
+        .map_err(|e| Failure::policy(e.to_string()))?;
         let stem = path
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "schema".into());
         let mut s = plugin
-            .import(&stem, text, &contractlens_compile::host::Limits::default())
+            .import_with(
+                &stem,
+                text,
+                &contractlens_compile::host::Limits::default(),
+                &self.import_options()?,
+                None,
+            )
             .map_err(|d| {
                 Failure::invalid(format!("{} could not be imported", path.display())).with_diags(d)
             })?;

@@ -8,12 +8,16 @@
 //! identity in the schema IR so proofs over plugin-imported schemas stay traceable. Plugins
 //! cannot add proof rules: they never touch the verifier, so an unsupported construct can only
 //! surface as `opaque` and the obligations that read it end UNKNOWN.
+use crate::adapter::{self, AdapterError, Grant, SCHEMA_IMPORT};
 use crate::host::Limits;
 use contractlens_core::diag::Diagnostic;
 use contractlens_core::schema::{SchemaIr, Ty};
+use contractlens_import::ImportOptions;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +32,9 @@ pub struct PluginManifest {
     pub wasm: String,
     #[serde(default)]
     pub license: Option<String>,
+    /// Test cases of the conformance suite (a file next to `plugin.json`).
+    #[serde(default)]
+    pub conformance: Option<String>,
 }
 
 pub struct Plugin {
@@ -40,51 +47,64 @@ pub struct Plugin {
     wasm: Vec<u8>,
 }
 
-/// Normalise a pin to bare lowercase hex: both `<hex>` and `sha256:<hex>` are accepted.
-fn pin_hex(pin: &str) -> String {
-    let p = pin.trim();
-    p.strip_prefix("sha256:").unwrap_or(p).to_ascii_lowercase()
-}
+/// Largest schema IR a plugin may return.
+const MAX_IMPORT_RESULT: usize = 16 * 1024 * 1024;
 
 impl Plugin {
     /// Load `<dir>/plugin.json` and its module; refuse unless the module digest equals `pin`.
+    /// Only the `schema-import` capability is granted.
     pub fn load(dir: &Path, pin: &str) -> Result<Plugin, String> {
-        let manifest_bytes =
-            std::fs::read(dir.join("plugin.json")).map_err(|e| format!("plugin.json: {e}"))?;
-        let m: PluginManifest =
-            serde_json::from_slice(&manifest_bytes).map_err(|e| format!("plugin.json: {e}"))?;
+        Self::load_granted(dir, &Grant::new(pin, &[SCHEMA_IMPORT])).map_err(|e| e.to_string())
+    }
+
+    /// [`Plugin::load`] under an operator's full grant (digest, version, capabilities).
+    pub fn load_granted(dir: &Path, grant: &Grant) -> Result<Plugin, AdapterError> {
+        let invalid = |m: String| AdapterError::Invalid(m);
+        let manifest_bytes = adapter::read_manifest(dir).map_err(invalid)?;
+        let m: PluginManifest = serde_json::from_slice(&manifest_bytes)
+            .map_err(|e| invalid(format!("plugin.json: {e}")))?;
+        let wasm = adapter::read_module(dir, &m.wasm).map_err(invalid)?;
+        Self::from_parts(&manifest_bytes, wasm, grant)
+    }
+
+    /// [`Plugin::load_granted`] on bytes already read.
+    pub fn from_parts(
+        manifest_bytes: &[u8],
+        wasm: Vec<u8>,
+        grant: &Grant,
+    ) -> Result<Plugin, AdapterError> {
+        let invalid = |m: String| AdapterError::Invalid(m);
+        let m: PluginManifest = serde_json::from_slice(manifest_bytes)
+            .map_err(|e| invalid(format!("plugin.json: {e}")))?;
         if m.api_version != "contractlens.io/v1" || m.kind != "Plugin" {
-            return Err("plugin.json is not a contractlens.io/v1 Plugin".into());
+            return Err(invalid(
+                "plugin.json is not a contractlens.io/v1 Plugin".into(),
+            ));
         }
-        if !m.capabilities.iter().any(|c| c == "schema-import") {
-            return Err(format!(
+        if !m.capabilities.iter().any(|c| c == SCHEMA_IMPORT) {
+            return Err(invalid(format!(
                 "plugin '{}' has no schema-import capability",
                 m.name
-            ));
+            )));
         }
-        if m.wasm.contains("..") || m.wasm.contains('/') || m.wasm.contains('\\') {
-            return Err("plugin wasm must be a file next to plugin.json".into());
-        }
-        let wasm = std::fs::read(dir.join(&m.wasm)).map_err(|e| format!("{}: {e}", m.wasm))?;
         let digest = contractlens_core::digest::sha256(&wasm);
-        if !pin.is_empty() && pin_hex(&digest) != pin_hex(pin) {
-            return Err(format!(
-                "plugin '{}' module digest {digest} does not match the pinned digest {pin}",
-                m.name
-            ));
-        }
-        if pin.is_empty() {
-            return Err(format!(
-                "plugin '{}' is not pinned; add digest {digest} to the project file",
-                m.name
-            ));
-        }
+        adapter::check_grant(&m.name, &m.version, &m.capabilities, &digest, grant)?;
         Ok(Plugin {
             manifest: m,
             digest,
-            manifest_digest: contractlens_core::digest::sha256(&manifest_bytes),
+            manifest_digest: contractlens_core::digest::sha256(manifest_bytes),
             wasm,
         })
+    }
+
+    /// The same plugin around another module (conformance suite only).
+    pub(crate) fn with_module(&self, wasm: &[u8]) -> Plugin {
+        Plugin {
+            manifest: self.manifest.clone(),
+            digest: contractlens_core::digest::sha256(wasm),
+            manifest_digest: self.manifest_digest.clone(),
+            wasm: wasm.to_vec(),
+        }
     }
 
     pub fn import(
@@ -93,9 +113,34 @@ impl Plugin {
         text: &str,
         limits: &Limits,
     ) -> Result<SchemaIr, Vec<Diagnostic>> {
-        let fail = |m: String| self.fail(m);
-        let out = self.call(name, text, limits).map_err(fail)?;
-        self.schema_from(name, text, &out)
+        self.import_with(name, text, limits, &ImportOptions::new(), None)
+    }
+
+    /// Import under the same document limit, schema node budget and reference checks as the
+    /// built-in importers, and with a cancellation flag.
+    pub fn import_with(
+        &self,
+        name: &str,
+        text: &str,
+        limits: &Limits,
+        opts: &ImportOptions,
+        cancel: Option<&Arc<AtomicBool>>,
+    ) -> Result<SchemaIr, Vec<Diagnostic>> {
+        if text.len() > opts.limits.max_bytes {
+            return Err(vec![Diagnostic::error(
+                "LIMIT_BYTES",
+                "",
+                format!(
+                    "schema is {} bytes; limit is {}",
+                    text.len(),
+                    opts.limits.max_bytes
+                ),
+            )]);
+        }
+        let out = self
+            .call(name, text, limits, cancel)
+            .map_err(|e| self.fail(e.to_string()))?;
+        self.schema_with(name, text, &out, opts)
     }
 
     fn fail(&self, m: String) -> Vec<Diagnostic> {
@@ -106,21 +151,29 @@ impl Plugin {
         )]
     }
 
-    /// Validate the plugin's result envelope and build the schema IR (host side only).
+    #[cfg(test)]
     fn schema_from(
         &self,
         name: &str,
         text: &str,
         out: &serde_json::Value,
     ) -> Result<SchemaIr, Vec<Diagnostic>> {
+        self.schema_with(name, text, out, &ImportOptions::new())
+    }
+
+    /// Validate the plugin's result envelope and build the schema IR (host side only).
+    pub(crate) fn schema_with(
+        &self,
+        name: &str,
+        text: &str,
+        out: &serde_json::Value,
+        opts: &ImportOptions,
+    ) -> Result<SchemaIr, Vec<Diagnostic>> {
         let fail = |m: String| self.fail(m);
         if let Some(err) = out.get("error") {
-            return Err(fail(
-                err["message"]
-                    .as_str()
-                    .unwrap_or("import failed")
-                    .to_string(),
-            ));
+            return Err(fail(adapter::printable(
+                err["message"].as_str().unwrap_or("import failed"),
+            )));
         }
         let ok = out
             .get("ok")
@@ -152,8 +205,8 @@ impl Plugin {
         s.entities = entities;
         s.root = root;
         s.diagnostics = diags;
-        // The entity graph gets the same cycle, depth and expansion checks as built-in importers.
-        let mut s = contractlens_import::finish(s);
+        // The same node budget and cycle, depth and expansion checks as built-in importers.
+        let mut s = contractlens_import::finalize(s, opts)?;
         s.diagnostics.push(Diagnostic::warning(
             "PLUGIN_IMPORT",
             "",
@@ -165,13 +218,81 @@ impl Plugin {
         Ok(s)
     }
 
-    fn call(&self, name: &str, text: &str, limits: &Limits) -> Result<serde_json::Value, String> {
-        let module = crate::host::compile(&self.wasm)?;
+    /// Run the importer on one document and decode its envelope.
+    pub(crate) fn call(
+        &self,
+        name: &str,
+        text: &str,
+        limits: &Limits,
+        cancel: Option<&Arc<AtomicBool>>,
+    ) -> Result<serde_json::Value, AdapterError> {
         let input = serde_json::to_vec(&serde_json::json!({"name": name, "text": text}))
-            .map_err(|e| e.to_string())?;
-        let out = crate::host::run_export(&module, limits, "cl_import", Some(&input))?;
-        serde_json::from_slice(&out).map_err(|e| format!("result is not JSON: {e}"))
+            .map_err(|e| AdapterError::Input(e.to_string()))?;
+        self.raw_call(&input, limits, cancel)
     }
+
+    pub(crate) fn raw_call(
+        &self,
+        input: &[u8],
+        limits: &Limits,
+        cancel: Option<&Arc<AtomicBool>>,
+    ) -> Result<serde_json::Value, AdapterError> {
+        let module =
+            crate::host::compile(&self.wasm).map_err(|e| AdapterError::Invalid(e.to_string()))?;
+        let out =
+            crate::host::run_export_cancellable(&module, limits, "cl_import", Some(input), cancel)?;
+        if out.len() > MAX_IMPORT_RESULT {
+            return Err(AdapterError::Result(format!(
+                "result of {} bytes; the limit is {MAX_IMPORT_RESULT}",
+                out.len()
+            )));
+        }
+        serde_json::from_slice(&out)
+            .map_err(|e| AdapterError::Result(format!("result is not JSON: {e}")))
+    }
+}
+
+/// The broken invariants of a type without references (shared with adapter contracts).
+pub(crate) fn type_problems(ty: &Ty) -> Vec<Diagnostic> {
+    let mut d = vec![];
+    walk(ty, "", &BTreeMap::new(), &mut d);
+    d.retain(|x| x.code.starts_with("PLUGIN_"));
+    d
+}
+
+/// The `kind` of `<dir>/plugin.json`: which loader handles the plugin.
+pub fn manifest_kind(dir: &Path) -> Result<String, AdapterError> {
+    let invalid = |m: String| AdapterError::Invalid(m);
+    let m: serde_json::Value =
+        serde_json::from_slice(&adapter::read_manifest(dir).map_err(invalid)?)
+            .map_err(|e| invalid(format!("plugin.json: {e}")))?;
+    Ok(m["kind"].as_str().unwrap_or("").to_string())
+}
+
+/// What `<dir>` holds, without running or trusting it: identity, capabilities, operations and the
+/// digest an operator would pin.
+pub fn inspect(dir: &Path) -> Result<serde_json::Value, AdapterError> {
+    let invalid = |m: String| AdapterError::Invalid(m);
+    let manifest = adapter::read_manifest(dir).map_err(invalid)?;
+    let m: serde_json::Value =
+        serde_json::from_slice(&manifest).map_err(|e| invalid(format!("plugin.json: {e}")))?;
+    let kind = m["kind"].as_str().unwrap_or("");
+    if kind == adapter::ADAPTER_KIND {
+        adapter::AdapterManifest::parse(&manifest)?;
+    } else if kind != "Plugin" {
+        return Err(invalid(format!("plugin.json: unknown kind '{kind}'")));
+    }
+    let wasm = adapter::read_module(dir, m["wasm"].as_str().unwrap_or("")).map_err(invalid)?;
+    let operations: Vec<&String> = m["operations"]
+        .as_object()
+        .map(|o| o.keys().collect())
+        .unwrap_or_default();
+    Ok(serde_json::json!({
+        "name": m["name"], "version": m["version"], "kind": kind, "license": m["license"],
+        "capabilities": m["capabilities"], "operations": operations, "formats": m["formats"],
+        "digest": contractlens_core::digest::sha256(&wasm),
+        "manifestDigest": contractlens_core::digest::sha256(&manifest),
+    }))
 }
 
 /// Longest `pattern` a plugin may propose (the same order as hand-written schemas).

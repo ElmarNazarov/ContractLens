@@ -145,7 +145,8 @@ does not name exactly the requested variables, and model value that does not dec
 ## Outside the certified fragment (always UNKNOWN)
 
 `concat`, `parse_int`, `to_string`, `ts_date` (in any time zone), `split`, `filter`, `join`, `fold`
-and its accumulator `acc`, multiplication of two variables, regex `pattern` and `charset`
+and its accumulator `acc`, `plugin` (an operation of a
+[runtime-adapter plugin](guides/plugin-adapters.md)), multiplication of two variables, regex `pattern` and `charset`
 constraints on target strings, opaque or unsupported schema constructs (including those returned
 by plugins, and unions without an unambiguous discriminator), and lists whose minimum length
 exceeds the profile bound. An operation the encoder does not know is treated the same way.

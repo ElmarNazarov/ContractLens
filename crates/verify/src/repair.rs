@@ -876,7 +876,12 @@ fn unknown(o: &ObligationResult, out: &mut Vec<Repair>) {
     } else {
         format!(" ({reason})")
     };
-    let lower = reason.to_ascii_lowercase();
+    // The text of a plugin failure (a timeout, a memory limit) is not about the solver.
+    let lower = if reason.contains(crate::plugin_ops::MARK) {
+        String::new()
+    } else {
+        reason.to_ascii_lowercase()
+    };
     let hop = id
         .split_once("@stage")
         .and_then(|(_, k)| k.split(':').next())

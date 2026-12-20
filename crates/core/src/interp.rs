@@ -4,7 +4,7 @@
 //! Semantics summary (normative, mirrored by the SMT encoder):
 //! * Unary value ops (`map_enum`, unit conversions, casts, `len`, `index`, `vmap`, `get`,
 //!   `neg`, `parse_int`, `to_string`, `ts_date`, `split`, `filter`, `fold`, `lookup`,
-//!   `match_tag`) are *lifted* in their (first) operand: Missing -> Missing, Null -> Null.
+//!   `match_tag`, `plugin`) are *lifted* in their (first) operand: Missing -> Missing, Null -> Null.
 //!   `join` is lifted in both vectors (left first).
 //! * `join`/`lookup` keys are compared with `eq`; an absent key (or `find`) fails with
 //!   `E_MISSING` / `E_NULL`; more matches than the declared bound is `E_JOIN_BOUND`.
@@ -682,6 +682,19 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
                 ts_to_date(&s, off)
                     .ok_or_else(|| RtError::new("E_PARSE", at, "invalid timestamp"))?,
             )
+        }
+        Op::Plugin {
+            plugin,
+            operation,
+            digest,
+        } => {
+            let v = lifted!(arg!(0));
+            let call = crate::plugin_op::PluginCall {
+                plugin,
+                operation,
+                digest,
+            };
+            crate::plugin_op::eval(call, &v, &body(0)?.ty, &n.ty, at)?
         }
         Op::Len => {
             let v = lifted!(arg!(0));

@@ -145,6 +145,14 @@ Logs and spans carry route templates, ids, status codes and durations. They neve
 request or response bodies, schema text, sample or witness values, tokens or secrets; error
 messages are redacted (credentials in URLs, quoted fragments) before they are logged.
 
+### Plugins (`plugins`)
+
+`plugins` maps a name to a plugin the operator installs; the default is none. Each entry has `dir` (a
+directory with `plugin.json` and the module), `digest` (the required SHA-256 pin of the module), `version`
+(optional pin) and `capabilities` (default `[schema-import]`; a runtime adapter needs `[runtime-adapter]`).
+API and worker processes need the same entries. The server does not start when a plugin does not match, and
+no endpoint can add one. See the [plugin adapter guide](../guides/plugin-adapters.md).
+
 ### Quotas (`quotas`)
 
 Instance defaults. An instance operator overrides them per project with

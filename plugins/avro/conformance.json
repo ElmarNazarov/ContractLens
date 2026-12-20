@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {
+      "name": "record with a nested record",
+      "text": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"string\"},{\"name\":\"ship\",\"type\":{\"type\":\"record\",\"name\":\"Address\",\"fields\":[{\"name\":\"zip\",\"type\":\"string\"}]}}]}",
+      "expectEntities": ["Address", "Order"]
+    },
+    {"name": "not JSON", "text": "{", "expectError": "invalid Avro JSON"}
+  ]
+}

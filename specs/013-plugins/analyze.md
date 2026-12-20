@@ -15,14 +15,16 @@ CL-FR-35, CL-T-31
 
 ## Conflicts between the Master spec and the implementation
 
-- Spec §17.2 names runtime-adapter plugins and a timeout/cancel/retry contract suite; only schema-import plugins exist (CL-FR-35 gap).
+None known for the plugin requirements. Spec §11 allows a proof for an operation with an "audited exact
+encoder and runtime parity"; no such encoder exists, so every plugin operation is UNKNOWN.
 
 ## Open assumptions
 
-- Installing a plugin is a trusted-admin action (digest pin in the project file).
+- Installing a plugin is a trusted-admin action (digest pin and capability grant in the project file or the
+  server configuration).
 
 ## Unresolved items carried by the RTM
 
-- CL-FR-35 (implemented): Schema-import plugins only (sandboxed, digest-pinned). Runtime-adapter plugins and the timeout/cancel/retry parts of the plugin contract suite are not implemented.
+- Artifacts cannot contain a plugin operation (see `decisions.md`).
 
 Gaps are tracked as tasks, never deleted from the spec (spec §16.3 Converge).

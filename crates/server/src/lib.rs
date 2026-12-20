@@ -13,6 +13,7 @@ pub mod lifecycle;
 pub mod metrics;
 pub mod migrate;
 pub mod outbox;
+pub mod plugins;
 pub mod problem;
 pub mod quota;
 pub mod retention;

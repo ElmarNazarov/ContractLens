@@ -5,7 +5,8 @@ that takes the text of a schema and returns ContractLens types. It cannot do any
 file, network or clock access, and it never touches the verifier.
 
 The reference plugin in [`plugins/avro`](../../plugins/avro) reads Apache Avro record schemas. This
-page uses it as the example. Runtime-adapter plugins do not exist yet.
+page uses it as the example. For plugins that add an
+operation to mappings, see [runtime-adapter plugins](plugin-adapters.md).
 
 ## Use a plugin
 
@@ -176,7 +177,8 @@ cargo test --locked -p contractlens-cli --test plugin -- --nocapture
 ```
 
 Build the module before the last two commands. Without it they print `skipping: build plugins/avro for
-wasm32 first` and still pass.
+wasm32 first` and still pass, unless `CONTRACTLENS_REQUIRE_PLUGIN=1` is set, as in CI. `contractlens plugin
+test <dir>` runs the [contract suite](plugin-adapters.md#contract-suite) on the plugin directory.
 
 [`crates/cli/tests/plugin.rs`](../../crates/cli/tests/plugin.rs) is a good template. It checks a normal
 import, an unsupported construct, a wrong pin, an undeclared plugin and an error from the plugin.
