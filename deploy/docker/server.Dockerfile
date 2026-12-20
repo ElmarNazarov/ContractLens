@@ -15,8 +15,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 ca-
  && mkdir -p /var/lib/contractlens && chown contractlens /var/lib/contractlens
 COPY --from=build /src/target/release/contractlens-server /src/target/release/contractlens /usr/local/bin/
 COPY --from=build /src/target/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm /usr/local/bin/contractlens_runtime.wasm
-ENV CONTRACTLENS_SOLVER=z3 CONTRACTLENS_DATA_DIR=/var/lib/contractlens CONTRACTLENS_BIND=0.0.0.0:8080
+ENV CONTRACTLENS_SOLVER=z3 CONTRACTLENS_DATA_DIR=/var/lib/contractlens CONTRACTLENS_BIND=0.0.0.0:8080 \
+    CONTRACTLENS_HEARTBEAT_FILE=/tmp/contractlens-heartbeat
 USER 10001
 EXPOSE 8080
-HEALTHCHECK --interval=15s --timeout=3s CMD ["contractlens", "--version"]
+# Both roles write a heartbeat file every 5 s (the worker has no listener); `probe` fails when it
+# is older than 30 s. The API is also checked over HTTP by Compose and Kubernetes.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s CMD ["contractlens-server", "probe", "--max-age", "30"]
 ENTRYPOINT ["contractlens-server"]

@@ -1,0 +1,10 @@
+# Server configuration file (docs/operations/configuration.md); a Secret because it may name
+# credentials files and identity-provider details.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-config
+  labels: {{- include "cl.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  server.yaml: {{ include "cl.serverConfig" . | quote }}

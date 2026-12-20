@@ -90,6 +90,14 @@ async fn objects(t: &T, a: &str) -> BTreeMap<&'static str, String> {
             Some(json!({"action": "compile-unverified", "targetId": vid})),
         )
         .await;
+    let svp = t
+        .ok_as(
+            w,
+            "POST",
+            &format!("/v1/projects/{pid}/service-principals"),
+            Some(json!({"name": "ci"})),
+        )
+        .await;
     let sch = t
         .ok_as(
             w,
@@ -121,6 +129,7 @@ async fn objects(t: &T, a: &str) -> BTreeMap<&'static str, String> {
         ("annotation-sets", id(&ann)),
         ("approved-refs", id(&aref)),
         ("approval-requests", id(&areq)),
+        ("service-principals", id(&svp)),
     ])
 }
 

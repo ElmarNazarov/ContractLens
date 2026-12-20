@@ -529,7 +529,12 @@ async fn provider_failures_are_a_fixed_502_and_still_audited() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_daily_budget_limits_model_calls() {
     let w = fake(Some("local"), reply(json!({"provider": "fake"}))).await;
-    let t = app("budget", Some(&w), json!({"aiCallsPerDay": 1})).await;
+    let t = app(
+        "budget",
+        Some(&w),
+        json!({"quotas": {"maxModelCallsPerDay": 1}}),
+    )
+    .await;
     assert_eq!(t.suggest(true).await.0, StatusCode::OK);
     let (s, v) = t.suggest(true).await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{v}");

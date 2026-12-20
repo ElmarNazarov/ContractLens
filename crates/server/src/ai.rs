@@ -70,7 +70,9 @@ async fn worker_locality(st: &St, url: &str) -> &'static str {
 
 // ------------------------------------------------------------------ audit and budget
 
-/// The single place provider-call outcomes are recorded (audit; metrics hook here).
+/// The single place provider-call outcomes are recorded: the audit entry, and the bounded
+/// `contractlens_provider_calls_total{outcome}` metric (ok | error | denied | budget; the budget
+/// refusal itself is counted by the quota module). Attempts carry no outcome and only audit.
 async fn record(
     st: &St,
     pid: &str,
@@ -79,43 +81,22 @@ async fn record(
     target: &str,
     details: Value,
 ) -> ApiResult<()> {
+    match details["outcome"].as_str() {
+        None | Some("budget_exceeded") => {}
+        Some("ok" | "scope_mismatch") => crate::metrics::provider_call("ok"),
+        Some(o) if o.starts_with("denied") || o == "redaction_refused" => {
+            crate::metrics::provider_call("denied")
+        }
+        Some(_) => crate::metrics::provider_call("error"),
+    }
     st.audit(pid, p, action, target, details).await
 }
 
-fn day() -> u64 {
-    crate::db::now_ms() / 86_400_000
-}
-
-/// Take one model call from the project's daily budget (atomic on the project document).
-async fn take_budget(st: &St, pid: &str) -> ApiResult<u64> {
-    let limit = st.cfg.ai_calls_per_day as u64;
-    let today = day();
-    let mut used = 0;
-    let stored = st
-        .db
-        .update("project", pid, |v| {
-            let u = &v["aiUsage"];
-            let n = if u["day"] == json!(today) {
-                u["calls"].as_u64().unwrap_or(0)
-            } else {
-                0
-            };
-            used = n;
-            if n >= limit {
-                return false;
-            }
-            v["aiUsage"] = json!({"day": today, "calls": n + 1});
-            true
-        })
-        .await
-        .map_err(Problem::internal)?;
-    if stored.is_none() {
-        return Err(Problem::limit(format!(
-            "the project's model call budget of {limit} calls per day is used up"
-        ))
-        .with_retry_after(86_400 - (crate::db::now_ms() / 1000) % 86_400));
-    }
-    Ok(used + 1)
+/// Take one model call from the project's daily budget. The budget is the project quota
+/// `maxModelCallsPerDay` (instance default, operator override per project), counted
+/// atomically in the quota document, so concurrent requests cannot overshoot it.
+async fn take_budget(st: &St, pid: &str) -> ApiResult<()> {
+    crate::quota::charge_model_call(st, pid).await
 }
 
 // ------------------------------------------------------------------ redaction

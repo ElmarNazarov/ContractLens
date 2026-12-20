@@ -71,11 +71,13 @@ there; `py-test` also needs a Linux `contractlens-server` binary (set `CONTRACTL
 Team stack (API, worker, PostgreSQL, web UI, MCP, AI worker with the provider off):
 
 ```sh
-sh deploy/compose/init.sh  # generates .env and secrets locally
+sh deploy/compose/init.sh  # generates the secret files locally
 docker compose -f deploy/compose/docker-compose.yml up -d --build
 ```
 
-Kubernetes: [`deploy/helm/contractlens`](deploy/helm/contractlens).
+Kubernetes: [`deploy/helm/contractlens`](deploy/helm/contractlens). Operations (health, alerts,
+rotation, upgrade, backup): [runbook](docs/operations/runbook.md),
+[configuration](docs/operations/configuration.md), [metrics](docs/operations/metrics.md).
 
 ## Interfaces
 

@@ -19,5 +19,7 @@ Reversible defaults chosen during implementation (D0). Architecture decisions li
 - Model repair candidates are offered for single-version jobs only (each hop of a composition
   is verified on its own). The dry run uses at most 5 s per obligation, 30 s in total and 200
   samples, and is informational.
-- Default budget: 200 model calls per project per UTC day (`aiCallsPerDay`,
-  `CONTRACTLENS_AI_CALLS_PER_DAY`).
+- Default budget: 200 model calls per project per UTC day. It is the project quota
+  `quotas.maxModelCallsPerDay` (`CONTRACTLENS_MAX_MODEL_CALLS_PER_DAY`, operator override per
+  project through `PUT /v1/projects/{id}/quota`), shared by suggestions and repair candidates
+  and counted atomically in the project's quota document.
