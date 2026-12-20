@@ -7,7 +7,9 @@ import { ExactNumber, numberText, stringify } from "./json";
 
 type Json = Record<string, any>;
 
-export interface Preserved { path: string; equiv: string[][]; tolerance: string; rationale: string }
+/** `to` and `relation` (the declared relation to a target field) are not edited here, but they are
+ *  kept: saving the contract must never drop them. */
+export interface Preserved { path: string; equiv: string[][]; tolerance: string; rationale: string; to?: string; relation?: unknown }
 export interface Complement { fields: string[]; key: string; allowSensitive: boolean; ttlSeconds: string }
 export interface Contract {
   preserve: Preserved[];
@@ -27,7 +29,7 @@ export function contractOf(spec: Json): Contract {
   const c: Json | null = spec?.complement ?? null;
   return {
     preserve: (spec?.preserve ?? []).map((p: any) =>
-      typeof p === "string" ? { path: p, equiv: [], tolerance: "", rationale: "" } : { path: String(p.path), equiv: p.equiv ?? [], tolerance: p.tolerance ?? "", rationale: p.rationale ?? "" }),
+      typeof p === "string" ? { path: p, equiv: [], tolerance: "", rationale: "" } : { path: String(p.path), equiv: p.equiv ?? [], tolerance: p.tolerance ?? "", rationale: p.rationale ?? "", ...(p.to ? { to: String(p.to), ...(unset(p.relation) ? {} : { relation: p.relation }) } : {}) }),
     allow: l.allow ?? [],
     prohibited: l.prohibited ?? [],
     severity: l.severity ?? {},
@@ -52,8 +54,8 @@ export function sectionsOf(c: Contract): { preserve: unknown; lossPolicy: Json; 
   return {
     preserve: c.preserve.map((p) => {
       const equiv = p.equiv.filter((x) => x.length > 0);
-      if (!equiv.length && !p.tolerance && !p.rationale) return p.path;
-      return { path: p.path, ...(equiv.length ? { equiv } : {}), ...(p.tolerance ? { tolerance: p.tolerance } : {}), ...(p.rationale ? { rationale: p.rationale } : {}) };
+      if (!equiv.length && !p.tolerance && !p.rationale && !p.to) return p.path;
+      return { path: p.path, ...(equiv.length ? { equiv } : {}), ...(p.tolerance ? { tolerance: p.tolerance } : {}), ...(p.rationale ? { rationale: p.rationale } : {}), ...(p.to ? { to: p.to, ...(unset(p.relation) ? {} : { relation: p.relation }) } : {}) };
     }),
     lossPolicy: loss,
     complement: k && {
@@ -111,7 +113,8 @@ export function contractProblems(c: Contract): Array<{ key: string; vars?: Recor
 
 /** `WeakeningKind` of crates/core/src/weakening.rs. */
 export const WEAKENING_KINDS = [
-  "mode_changed", "preserve_removed", "equivalence_widened", "tolerance_widened", "domain_narrowed", "target_domain_narrowed",
+  "mode_changed", "preserve_removed", "equivalence_widened", "tolerance_widened", "relation_removed", "relation_changed",
+  "invariant_removed", "invariant_changed", "domain_narrowed", "target_domain_narrowed",
   "loss_allowed", "prohibition_removed", "complement_enabled", "complement_field_added", "complement_sensitive_allowed", "complement_retention_extended",
 ] as const;
 export type WeakeningKind = (typeof WEAKENING_KINDS)[number];
@@ -209,6 +212,22 @@ export function weakenings(prev: Json | null, next: Json): Change[] {
       const c = was?.tolerance ? compareDecimal(x.tolerance, was.tolerance) : 1;
       if (c === null || c === 1) push("tolerance_widened", `/preserve/${esc(path)}`, was?.tolerance || null, x.tolerance);
     }
+  }
+  // Declared relations and invariants: adding one strengthens; whether a changed one is weaker
+  // is not decidable, so every change is listed.
+  const relation = (x: Preserved) => `${x.to}: ${text(x.relation ?? "exact")}`;
+  for (const [path, was] of old) {
+    if (!was.to) continue;
+    const x = now.get(path);
+    if (!x?.to) push("relation_removed", `/preserve/${esc(path)}`, relation(was), null);
+    else if (relation(x) !== relation(was)) push("relation_changed", `/preserve/${esc(path)}`, relation(was), relation(x));
+  }
+  const invariants: Json[] = next.invariants ?? [];
+  for (const was of (prev?.invariants ?? []) as Json[]) {
+    if (invariants.some((i) => stringify(i.expr) === stringify(was.expr))) continue;
+    const name = String(was.name).trim();
+    const x = invariants.find((i) => String(i.name).trim() === name);
+    push(x ? "invariant_changed" : "invariant_removed", `/invariants/${esc(name)}`, text(was.expr), x ? text(x.expr) : null);
   }
   for (const [key, kind] of [["domain", "domain_narrowed"], ["targetDomain", "target_domain_narrowed"]] as const) {
     for (const [path, rule] of Object.entries<Json>(next[key] ?? {})) {

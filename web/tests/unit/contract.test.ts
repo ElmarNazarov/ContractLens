@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { approvedBase, changedSections, compareDecimal, contractDiff, contractOf, contractProblems, OTHER_KINDS, savedAsIntended, specWith, WEAKENING_KINDS, weakenings } from "@/lib/contract";
+import { approvedBase, changedSections, compareDecimal, contractDiff, contractOf, contractProblems, OTHER_KINDS, savedAsIntended, sectionsOf, specWith, WEAKENING_KINDS, weakenings } from "@/lib/contract";
 import { replaceSections } from "@/lib/contractText";
 import { parse } from "@/lib/json";
 import messages from "@/lib/messages.json";
@@ -24,6 +24,27 @@ describe("weakenings (crates/core/src/weakening.rs)", () => {
       for (const k of [...WEAKENING_KINDS, ...OTHER_KINDS]) expect(m, k).toHaveProperty([`approvals.change.${k}`]);
       for (const k of WEAKENING_KINDS.filter((x) => x !== "mode_changed")) expect(m, k).toHaveProperty([`approvals.tighter.${k}`]);
     }
+  });
+
+  test("declared relations and invariants follow the server's rules", () => {
+    const eq = (x: string) => ({ op: "eq", a: { op: "field", path: `out.${x}` }, b: { op: "field", path: `src.${x}` } });
+    const plain = spec({ preserve: ["x"] });
+    const exact = spec({ preserve: [{ path: "x", to: "x" }] });
+    expect(kinds(plain, exact)).toEqual([]);
+    expect(kinds(exact, spec({ preserve: [{ path: "x", to: "x", relation: "exact" }] }))).toEqual([]);
+    expect(kinds(exact, plain)).toEqual(["relation_removed"]);
+    expect(kinds(exact, spec({ preserve: [{ path: "x", to: "y" }] }))).toEqual(["relation_changed"]);
+    expect(kinds(exact, spec({ preserve: [{ path: "x", to: "x", relation: { minorUnits: 2 } }] }))).toEqual(["relation_changed"]);
+    const inv = (name: string, f: string) => spec({ preserve: ["x"], invariants: [{ name, expr: eq(f) }] });
+    expect(kinds(plain, inv("same", "x"))).toEqual([]);
+    expect(kinds(inv("same", "x"), plain)).toEqual(["invariant_removed"]);
+    expect(kinds(inv("same", "x"), inv("same", "y"))).toEqual(["invariant_changed"]);
+    expect(kinds(inv("same", "x"), inv("renamed", "x"))).toEqual([]);
+  });
+
+  test("saving an edited contract keeps declared relations", () => {
+    const s = spec({ preserve: ["id", { path: "amount", to: "cents", relation: { minorUnits: 2 } }, { path: "name", to: "name" }] });
+    expect(sectionsOf(contractOf(s)).preserve).toEqual(s.preserve);
   });
 
   test("an identical contract weakens nothing; with no approval every assumption counts", () => {
