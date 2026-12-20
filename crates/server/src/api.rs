@@ -485,12 +485,13 @@ async fn capabilities(State(st): State<St>, h: HeaderMap) -> ApiResult<Json<Valu
         "semantics": contractlens_core::SEMANTICS_VERSION,
         "irVersion": contractlens_core::IR_VERSION,
         "schemaFormats": ["jsonschema", "openapi", "graphql", "sqlddl", "odata", "csv", "schema-ir"],
+        "plugins": st.plugins.values().map(|p| p.describe()).collect::<Vec<_>>(),
         "modes": ["preserve_selected", "bijective", "lens", "explicit_loss"],
         "statuses": ["PROVED", "COUNTEREXAMPLE", "UNKNOWN", "NOT_APPLICABLE", "INVALID_DOMAIN"],
         "empiricalStatuses": ["TESTED_PASS", "TESTED_FAIL"],
         "proofFragment": {
             "certified": ["field", "lit", "record", "vector", "map_enum", "if", "eq", "ne", "lt", "le", "gt", "ge", "and", "or", "not", "is_missing", "is_null", "is_present", "coalesce", "add", "sub", "mul (by a literal)", "neg", "exact_minor_units", "from_minor_units", "rescale", "scale_ratio", "cast_exact", "len", "index", "vmap", "get", "complement", "item"],
-            "runtimeOnly": ["concat", "parse_int", "to_string", "ts_date", "mul (two variables)"]
+            "runtimeOnly": ["concat", "parse_int", "to_string", "ts_date", "mul (two variables)", "plugin"]
         },
         "compileTargets": ["wasm", "python", "typescript"],
         "defaultProfile": contractlens_verify::Profile::default(),
@@ -827,17 +828,12 @@ async fn import_text(
     file_name: Option<&str>,
     text: &str,
     opts: &ImportOptions,
+    plugins: &crate::plugins::Plugins,
 ) -> Result<SchemaIr, Problem> {
+    if let Some(p) = format.and_then(|f| f.strip_prefix("plugin:")) {
+        return crate::plugins::import(plugins, p, name, text, opts).await;
+    }
     let fmt = match format {
-        Some(f) if f.starts_with("plugin:") => {
-            return Err(Problem::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "UNSUPPORTED",
-                format!(
-                    "schema format '{f}' needs an installed, pinned plugin; none is installed for this project"
-                ),
-            ));
-        }
         Some(f) => {
             Format::parse(f).ok_or_else(|| Problem::invalid(format!("unknown format '{f}'")))?
         }
@@ -885,8 +881,10 @@ async fn new_schema_revision(
         b.file_name.as_deref(),
         &b.text,
         &opts,
+        &st.plugins,
     )
     .await?;
+    let plugin = crate::plugins::identity(&st.plugins, b.format.as_deref());
     let rev = schema["latestRevision"].as_u64().unwrap_or(0) + 1;
     let id = new_id("srev");
     let ir_bytes = serde_json::to_vec(&ir).map_or(0, |v| v.len());
@@ -900,7 +898,7 @@ async fn new_schema_revision(
         "limits": opts.limits, "csvInfer": b.csv_infer,
         "importerVersion": contractlens_core::COMPILER_VERSION, "schemaIrVersion": contractlens_core::SCHEMA_IR_VERSION,
         "approvedRefs": crate::api_annotations::used_refs(&ir, &refs),
-        "ir": ir, "diagnostics": ir.diagnostics, "unsupported": ir.unsupported,
+        "plugin": plugin, "ir": ir, "diagnostics": ir.diagnostics, "unsupported": ir.unsupported,
     });
     save(st, "schema_revision", &doc).await?;
     schema["latestRevision"] = rev.into();
@@ -956,7 +954,7 @@ async fn create_schema(
         &p,
         "schema.create",
         &id,
-        json!({"revision": rev["id"]}),
+        json!({"revision": rev["id"], "plugin": rev["plugin"]}),
     )
     .await?;
     Ok(created(json!({"schema": schema, "revision": rev})))
@@ -1031,7 +1029,7 @@ async fn add_schema_revision(
         &p,
         "schema.revision",
         &id,
-        json!({"revision": rev["id"], "sourceDigest": rev["sourceDigest"]}),
+        json!({"revision": rev["id"], "sourceDigest": rev["sourceDigest"], "plugin": rev["plugin"]}),
     )
     .await?;
     Ok(created(rev))
@@ -1055,6 +1053,7 @@ async fn validate_schema(
         b.file_name.as_deref(),
         &b.text,
         &opts,
+        &st.plugins,
     )
     .await
     {
@@ -1149,11 +1148,20 @@ pub(crate) async fn check_text(
     };
     let (srid, src, ssets) = resolve(spec.source.schema()).await?;
     let (trid, tgt, tsets) = resolve(spec.target.schema()).await?;
-    let (ir, mut diags) = compile(&CompileInput {
+    let (mut ir, mut diags) = compile(&CompileInput {
         spec: &spec,
         source: &src,
         target: &tgt,
     });
+    // A plugin operation needs the exact plugin the mapping pins, installed by the operator.
+    if let Some(i) = &ir {
+        let adapters = contractlens_engine::adapters::adapters_of(st.plugins.values());
+        let problems = contractlens_engine::adapters::preflight(i, &adapters);
+        if !problems.is_empty() {
+            diags.extend(problems);
+            ir = None;
+        }
+    }
     contractlens_core::dsl::attach_spans(&parsed, &mut diags);
     Ok(json!({
         "spec": spec, "sourceSchemaRevisionId": srid, "targetSchemaRevisionId": trid,
@@ -2260,7 +2268,9 @@ async fn test_version(
     let b: TestReq = body(&raw)?;
     let ir = version_ir(&v)?;
     let samples = b.samples.unwrap_or(300).min(2000);
+    let adapters = contractlens_engine::adapters::adapters_of(st.plugins.values());
     let r = tokio::task::spawn_blocking(move || {
+        let _plugins = contractlens_engine::adapters::serve(adapters, None);
         contractlens_engine::run_tests(&ir, &b.fixtures, samples, &[])
     })
     .await

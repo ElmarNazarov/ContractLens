@@ -1,0 +1,24 @@
+{
+  "apiVersion": "contractlens.io/v1",
+  "kind": "AdapterPlugin",
+  "abiVersion": 1,
+  "name": "gtin",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "description": "Global Trade Item Numbers (GTIN-8, -12, -13, -14) with mod-10 check digits",
+  "capabilities": ["runtime-adapter"],
+  "wasm": "contractlens_plugin_gtin.wasm",
+  "operations": {
+    "normalize": {
+      "description": "Check the check digit and pad to 14 digits; refuses with GTIN_LENGTH, GTIN_DIGIT or GTIN_CHECK",
+      "input": {"kind": "string", "maxLen": 14},
+      "output": {"kind": "string", "minLen": 14, "maxLen": 14}
+    },
+    "is_valid": {
+      "description": "Whether the text is a GTIN with a correct check digit",
+      "input": {"kind": "string", "maxLen": 64},
+      "output": {"kind": "bool"}
+    }
+  },
+  "conformance": "conformance.json"
+}

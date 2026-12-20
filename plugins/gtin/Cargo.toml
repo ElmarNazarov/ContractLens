@@ -1,0 +1,16 @@
+[package]
+name = "contractlens-plugin-gtin"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Reference third-party-style ContractLens runtime-adapter plugin: GTIN check digits"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

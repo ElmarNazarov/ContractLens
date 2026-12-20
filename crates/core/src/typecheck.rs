@@ -697,6 +697,30 @@ impl<'a> Checker<'a> {
                     vec![a],
                 ))
             }
+            E::Plugin {
+                plugin,
+                operation,
+                digest,
+                returns,
+                ..
+            } => {
+                let a = sub(self, 0)?;
+                if let Err((code, m)) = plugin_op_shape(plugin, operation, digest, &a.ty, returns) {
+                    return self.err(code, at, m);
+                }
+                self.warn(
+                    "PLUGIN_OP_UNPROVED",
+                    at,
+                    "a plugin operation is never proved: obligations that depend on it are UNKNOWN",
+                );
+                let op = Op::Plugin {
+                    plugin: plugin.clone(),
+                    operation: operation.clone(),
+                    digest: digest.clone(),
+                };
+                let (mm, mn) = (a.may_missing, a.may_null);
+                Some(n(op, returns.clone(), mm, mn, at, vec![a]))
+            }
             E::Concat { parts } => {
                 let mut v = vec![];
                 for i in 0..parts.len() {
@@ -1488,6 +1512,38 @@ impl Checker<'_> {
 
 /// Retained schema elements that describe relationships rather than payload values.
 const NON_VALUE_STRUCTURE: &[&str] = &["NavigationProperty"];
+
+/// Shape of a `plugin` node: names, a full digest pin, and types that can be validated at the
+/// plugin boundary (CL-FR-35).
+fn plugin_op_shape(
+    plugin: &str,
+    operation: &str,
+    digest: &str,
+    input: &Ty,
+    returns: &Ty,
+) -> Result<(), (&'static str, String)> {
+    use crate::plugin_op::{boundary_type, is_digest, is_name};
+    if !is_name(plugin) || !is_name(operation) {
+        return Err((
+            "PLUGIN_OP_NAME",
+            "plugin and operation names must match [a-z][a-z0-9_-]{0,63}".into(),
+        ));
+    }
+    if !is_digest(digest) {
+        return Err((
+            "PLUGIN_UNPINNED",
+            "a plugin operation needs `digest: sha256:<64 lowercase hex>` of the plugin module"
+                .into(),
+        ));
+    }
+    if matches!(returns, Ty::Decimal { scale, .. } if *scale > crate::decimal::MAX_SCALE) {
+        return Err(("TYPE_SCALE", "scale exceeds 18".into()));
+    }
+    for (what, ty) in [("operand", input), ("returns", returns)] {
+        boundary_type(ty).map_err(|m| ("TYPE_MISMATCH", format!("plugin {what}: {m}")))?;
+    }
+    Ok(())
+}
 
 /// Narrow a record type with approved domain rules. Returns assumptions for the report.
 pub fn apply_domain(
@@ -2509,6 +2565,17 @@ pub fn compile_with(
         node.walk(&mut |x| {
             if let Op::Filter { loss } | Op::Fold { loss } = &x.op {
                 assumptions.push(format!("declared information loss at {}: {loss}", x.at));
+            }
+            if let Op::Plugin {
+                plugin,
+                operation,
+                digest,
+            } = &x.op
+            {
+                assumptions.push(format!(
+                    "plugin operation {plugin}.{operation} ({digest}) at {} is not proved",
+                    x.at
+                ));
             }
         });
     }

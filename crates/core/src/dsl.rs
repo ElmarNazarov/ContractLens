@@ -419,6 +419,15 @@ pub enum Expr {
     },
     /// Current accumulator inside a `fold` body.
     Acc,
+    /// Operation of a runtime-adapter plugin, pinned by module digest (CL-FR-35). Runtime-only:
+    /// obligations that depend on it are never proved.
+    Plugin {
+        plugin: String,
+        operation: String,
+        digest: String,
+        value: B,
+        returns: Ty,
+    },
 }
 
 impl Expr {
@@ -453,6 +462,7 @@ impl Expr {
             | Len { value }
             | Index { value, .. }
             | Split { value, .. }
+            | Plugin { value, .. }
             | MapEnum { value, .. } => one("value", value),
             Record { fields } => fields
                 .iter()

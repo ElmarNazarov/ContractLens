@@ -37,7 +37,7 @@ jobs:
       # The audited WASM runtime digest is baked into the CLI and server (crates/compile/src/runtime.rs):
       # a release binary refuses any other runtime instead of only warning.
       - run: |
-          cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro --profile wasm --target wasm32-unknown-unknown
+          cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro -p contractlens-plugin-gtin --profile wasm --target wasm32-unknown-unknown
           wasm=target/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm
           echo "CONTRACTLENS_RUNTIME_SHA256=$(sha256sum "$wasm" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - run: cargo build --locked --release -p contractlens-cli -p contractlens-server
@@ -49,6 +49,7 @@ jobs:
           cp target/release/contractlens target/release/contractlens-server "$stage/"
           cp target/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm "$stage/contractlens_runtime.wasm"
           cp target/wasm32-unknown-unknown/wasm/contractlens_plugin_avro.wasm "$stage/"
+          cp target/wasm32-unknown-unknown/wasm/contractlens_plugin_gtin.wasm "$stage/"
           for f in LICENSE NOTICE README.md CHANGELOG.md; do if [ -f "$f" ]; then cp "$f" "$stage/"; fi; done
           echo "$CONTRACTLENS_RUNTIME_SHA256  contractlens_runtime.wasm" > "$stage/RUNTIME_SHA256"
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -czf "dist/$stage.tar.gz" "$stage"

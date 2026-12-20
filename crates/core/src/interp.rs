@@ -3,7 +3,7 @@
 //!
 //! Semantics summary (normative, mirrored by the SMT encoder):
 //! * Unary value ops (`map_enum`, unit conversions, casts, `len`, `index`, `vmap`, `get`,
-//!   `neg`, `parse_int`, `to_string`, `ts_date`, `split`, `filter`, `fold`) are *lifted* in their
+//!   `neg`, `parse_int`, `to_string`, `ts_date`, `split`, `filter`, `fold`, `plugin`) are *lifted* in their
 //!   (first) operand: Missing -> Missing, Null -> Null.
 //! * `filter`/`fold` evaluate their predicate/body once per item in list order; an absent
 //!   predicate result, fold init or fold body result fails with `E_MISSING` / `E_NULL`.
@@ -621,6 +621,19 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
                 ts_to_utc_date(&s)
                     .ok_or_else(|| RtError::new("E_PARSE", at, "invalid timestamp"))?,
             )
+        }
+        Op::Plugin {
+            plugin,
+            operation,
+            digest,
+        } => {
+            let v = lifted!(arg!(0));
+            let call = crate::plugin_op::PluginCall {
+                plugin,
+                operation,
+                digest,
+            };
+            crate::plugin_op::eval(call, &v, &body(0)?.ty, &n.ty, at)?
         }
         Op::Len => {
             let v = lifted!(arg!(0));

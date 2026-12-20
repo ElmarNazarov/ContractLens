@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use contractlens_compile::bundle;
 use contractlens_core::diag::{Diagnostic, Severity};
 use contractlens_engine::project::{PROJECT_FILE, Project, read_text};
-use contractlens_engine::{Failure, Res, exit, store, suggest};
+use contractlens_engine::{Failure, Res, adapters, exit, store, suggest};
 use contractlens_verify::{Profile, Report, Solver, SolverInfo, Status};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -149,6 +149,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: FixturesCmd,
     },
+    /// Plugin authoring: inspect a plugin and run its contract suite.
+    Plugin {
+        #[command(subcommand)]
+        cmd: PluginCmd,
+    },
     /// CI gate on a stored result. Stale: the mapping, schemas, semantics, compiler or solver
     /// changed since the result was produced.
     Gate {
@@ -189,6 +194,26 @@ enum MappingCmd {
         /// `suggest_mapping` with project consent; suggestions never approve anything.
         #[arg(long)]
         model: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum PluginCmd {
+    /// Show what a plugin is, what it asks for and the digest to pin. Nothing in the module is
+    /// run and nothing is installed.
+    Inspect {
+        /// Directory with plugin.json and the module.
+        dir: PathBuf,
+    },
+    /// Run the plugin contract suite: the plugin's own cases, refused capabilities, digest and
+    /// version mismatch, timeout, cancellation, retry, malformed and oversized results, cleanup.
+    /// Exits 3 when a check fails.
+    Test {
+        /// Directory with plugin.json, the module and its conformance cases.
+        dir: PathBuf,
+        /// Digest the operator will pin (default: the digest of the module found).
+        #[arg(long)]
+        digest: Option<String>,
     },
 }
 
@@ -1009,6 +1034,7 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
                 None => vec![],
             };
             let witnesses = contractlens_engine::witness_inputs(&p, ir);
+            let _plugins = adapters::serve(p.adapters_for([ir])?, Some(cancel::flag()));
             let mut r = contractlens_engine::run_tests(ir, &fx, *samples, &witnesses)?;
             warnings.append(&mut r.warnings);
             r.warnings = warnings;
@@ -1041,6 +1067,7 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
                 exit::OK
             })
         }
+        Cmd::Plugin { cmd } => plugin_cmd(out, cmd),
         Cmd::Compose {
             chain,
             samples,
@@ -1276,6 +1303,7 @@ fn export_witness_fixtures(
             ),
         ));
     }
+    let _plugins = adapters::serve(p.adapters_for([ir])?, Some(cancel::flag()));
     let fixtures = contractlens_engine::witness_fixtures(ir, &s.report, &s.meta.id);
     let skipped: Vec<String> = s
         .report
@@ -1338,6 +1366,56 @@ fn export_witness_fixtures(
     Ok(exit::OK)
 }
 
+fn plugin_cmd(out: &Out, cmd: &PluginCmd) -> Res<u8> {
+    match cmd {
+        PluginCmd::Inspect { dir } => {
+            let v = contractlens_compile::plugin::inspect(dir)
+                .map_err(|e| Failure::invalid(e.to_string()))?;
+            out.emit(v.clone(), || {
+                let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+                let list = |k: &str| {
+                    let items = v[k].as_array().into_iter().flatten();
+                    let items: Vec<&str> = items.filter_map(|x| x.as_str()).collect();
+                    items.join(", ")
+                };
+                format!(
+                    "plugin {} {} ({}, {})\ncapabilities: {}\noperations: {}\nmodule: {}\nmanifest: {}",
+                    text("name"),
+                    text("version"),
+                    text("kind"),
+                    text("license"),
+                    list("capabilities"),
+                    list("operations"),
+                    text("digest"),
+                    text("manifestDigest"),
+                )
+            });
+            Ok(exit::OK)
+        }
+        PluginCmd::Test { dir, digest } => {
+            let r = contractlens_compile::plugin_suite::run(dir, digest.as_deref())
+                .map_err(Failure::invalid)?;
+            out.emit(serde_json::to_value(&r).expect("json"), || {
+                let mut t = vec![format!(
+                    "plugin {} {} ({}), module {}, {} case(s)",
+                    r.plugin, r.version, r.capability, r.digest, r.cases
+                )];
+                t.extend(r.checks.iter().map(|c| {
+                    let word = if c.passed { "PASS" } else { "FAIL" };
+                    format!("  {word} {:<18} {}", c.id, c.detail)
+                }));
+                let failed = r.checks.iter().filter(|c| !c.passed).count();
+                t.push(match failed {
+                    0 => format!("{} checks passed", r.checks.len()),
+                    n => format!("{n} of {} checks failed", r.checks.len()),
+                });
+                t.join("\n")
+            });
+            Ok(if r.passed { exit::OK } else { exit::VIOLATION })
+        }
+    }
+}
+
 /// `fixtures generate`: rule-derived edge inputs with the interpreter's expectations.
 fn generate_edge_fixtures(
     cli: &Cli,
@@ -1362,6 +1440,7 @@ fn generate_edge_fixtures(
             ),
         ));
     }
+    let _plugins = adapters::serve(p.adapters_for([ir])?, Some(cancel::flag()));
     let base = contractlens_engine::legal_samples(ir, contractlens_engine::DIFFERENTIAL_SEED, 20)
         .into_iter()
         .find(|x| contractlens_core::interp::forward_json(ir, x).is_ok())

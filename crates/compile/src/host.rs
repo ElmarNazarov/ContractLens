@@ -176,6 +176,16 @@ pub fn compile(wasm: &[u8]) -> Result<Module, HostError> {
     Ok(module)
 }
 
+thread_local! {
+    static LIVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Guest instances alive on this thread. Each call owns its instance and memory, so this is zero
+/// whenever no call is running, whatever way the last one ended.
+pub fn live_instances() -> usize {
+    LIVE.with(|l| l.get())
+}
+
 struct Guard {
     memory_limit: usize,
     memory_denied: bool,
@@ -183,6 +193,12 @@ struct Guard {
     ticks_left: u64,
     cancel: Option<Arc<AtomicBool>>,
     cancelled: bool,
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        LIVE.with(|l| l.set(l.get() - 1));
+    }
 }
 
 impl ResourceLimiter for Guard {
@@ -281,6 +297,7 @@ pub fn run_export_cancellable(
             ),
         ));
     }
+    LIVE.with(|l| l.set(l.get() + 1));
     let mut store = Store::new(
         module.engine(),
         Guard {

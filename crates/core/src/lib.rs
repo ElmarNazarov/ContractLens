@@ -13,6 +13,7 @@ pub mod interp;
 pub mod inverse;
 pub mod ir;
 pub mod limits;
+pub mod plugin_op;
 pub mod schema;
 #[cfg(feature = "yaml")]
 pub mod srcmap;
@@ -63,6 +64,13 @@ pub const ERROR_CODES: &[&str] = &[
     "E_NULL",
     "E_OVERFLOW",
     "E_PARSE",
+    "E_PLUGIN_CANCELLED",
+    "E_PLUGIN_DENIED",
+    "E_PLUGIN_FAILED",
+    "E_PLUGIN_INPUT",
+    "E_PLUGIN_LIMIT",
+    "E_PLUGIN_MISMATCH",
+    "E_PLUGIN_RESULT",
     "E_RUNTIME",
     "E_SPLIT",
     "E_TARGET_INVALID",
@@ -98,6 +106,13 @@ pub fn describe_error_code(code: &str) -> Option<&'static str> {
         "E_NULL" => "a value is null where a value is required",
         "E_OVERFLOW" => "an arithmetic result is outside the supported range",
         "E_PARSE" => "a string could not be parsed",
+        "E_PLUGIN_CANCELLED" => "a plugin operation was cancelled",
+        "E_PLUGIN_DENIED" => "the plugin operation is not installed, granted or declared",
+        "E_PLUGIN_FAILED" => "the plugin operation refused the value or crashed",
+        "E_PLUGIN_INPUT" => "the operand is outside the plugin operation's declared input type",
+        "E_PLUGIN_LIMIT" => "a plugin operation exceeded its fuel, memory, time or size limit",
+        "E_PLUGIN_MISMATCH" => "the installed plugin is not the pinned one",
+        "E_PLUGIN_RESULT" => "the plugin returned a malformed, oversized or ill-typed result",
         "E_RUNTIME" => "the runtime failed to run the transform",
         "E_SPLIT" => "a split produced more parts than allowed",
         "E_TARGET_INVALID" => "the output violates the target schema",
@@ -124,6 +139,7 @@ mod error_code_tests {
             include_str!("inverse.rs"),
             include_str!("ir.rs"),
             include_str!("limits.rs"),
+            include_str!("plugin_op.rs"),
             include_str!("schema.rs"),
             include_str!("typecheck.rs"),
             include_str!("value.rs"),

@@ -1350,6 +1350,9 @@ impl Smt {
                     ),
                 );
             }
+            Op::Plugin {
+                plugin, operation, ..
+            } => return unsup(at, crate::plugin_ops::reason(plugin, operation)),
             Op::Len => {
                 let a = self.encode(&n.args[0], env)?;
                 let Sv::Vec { len, .. } = &a.slot.v else {

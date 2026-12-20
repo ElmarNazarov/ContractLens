@@ -69,6 +69,11 @@ pub struct Config {
     pub telemetry: crate::telemetry::TelemetryConfig,
     #[serde(default)]
     pub quotas: crate::quota::QuotaConfig,
+    /// Plugins the operator installed (CL-FR-35), as in `contractlens.yaml`: directory, pinned
+    /// module digest and granted capabilities. There is no API to add one, and the server does
+    /// not start with a plugin that does not match its pin.
+    #[serde(default)]
+    pub plugins: std::collections::BTreeMap<String, contractlens_engine::project::PluginPin>,
 }
 
 fn personal() -> String {
@@ -119,6 +124,7 @@ pub struct AppState {
     pub solver: Option<contractlens_verify::Solver>,
     pub http: reqwest::Client,
     pub lifecycle: crate::lifecycle::Lifecycle,
+    pub plugins: crate::plugins::Plugins,
 }
 
 pub type St = Arc<AppState>;
@@ -187,6 +193,7 @@ impl AppState {
             .filter(|t| !t.is_empty()),
             None => None,
         };
+        let plugins = crate::plugins::load(&cfg.plugins)?;
         let cas = data.join("cas");
         std::fs::create_dir_all(&cas).map_err(|e| e.to_string())?;
         Ok(AppState {
@@ -204,6 +211,7 @@ impl AppState {
                 .build()
                 .map_err(|e| e.to_string())?,
             lifecycle: Default::default(),
+            plugins,
             cfg,
         })
     }

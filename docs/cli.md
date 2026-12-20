@@ -28,6 +28,7 @@ artifact; the terminal output is unchanged). Every command has `--help`.
 | `compose` | verify a multi-hop composition | 0, 3, 4, 5 |
 | `drift` | semantic diff of two schema revisions, optionally against a mapping | 0, 3, 4 |
 | `gate` | CI gate on a stored result | 0, 3, 4 |
+| `plugin inspect/test` | for plugin authors and operators: identity, capabilities and digest of a plugin; its [contract suite](guides/plugin-adapters.md#contract-suite) | 0, 2, 3 (a check failed) |
 | `bundle export/verify/replay/keygen` | signed contract bundles; `replay` re-runs the proofs with the local solver | 0, 2, 3, 5 |
 
 ## Exit codes (§17.1)

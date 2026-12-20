@@ -195,6 +195,9 @@ pub enum PatchError {
     NotWasm,
     /// The runtime module does not have the expected shape (memory section, blob marker).
     Malformed(String),
+    /// The mapping calls a plugin operation. Artifacts are import-free and self-contained, so
+    /// they cannot reach another module.
+    PluginOperation(String),
 }
 
 impl std::fmt::Display for PatchError {
@@ -206,6 +209,10 @@ impl std::fmt::Display for PatchError {
             ),
             PatchError::NotWasm => write!(f, "runtime is not a WebAssembly module"),
             PatchError::Malformed(m) => write!(f, "runtime module is malformed: {m}"),
+            PatchError::PluginOperation(op) => write!(
+                f,
+                "the mapping calls the plugin operation '{op}'; generated artifacts are import-free and cannot call a plugin"
+            ),
         }
     }
 }
@@ -311,6 +318,12 @@ pub fn ir_blob(ir: &TransformIr) -> Result<Vec<u8>, PatchError> {
 pub fn patch(runtime: &[u8], ir: &TransformIr) -> Result<Vec<u8>, PatchError> {
     if runtime.get(..4) != Some(b"\0asm") {
         return Err(PatchError::NotWasm);
+    }
+    if let Some(u) = contractlens_core::plugin_op::uses(ir).first() {
+        return Err(PatchError::PluginOperation(format!(
+            "{}.{}",
+            u.call.plugin, u.call.operation
+        )));
     }
     let json = ir_blob(ir)?;
     // Rewritten first: it shifts byte offsets, and the blob is located afterwards.

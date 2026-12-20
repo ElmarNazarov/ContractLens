@@ -392,7 +392,9 @@ async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Resu
     let solver = st.solver.clone();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let irs_only: Vec<TransformIr> = irs.iter().map(|x| x.0.clone()).collect();
+    let adapters = contractlens_engine::adapters::adapters_of(st.plugins.values());
     let task = tokio::task::spawn_blocking(move || {
+        let _plugins = contractlens_engine::adapters::serve(adapters, Some(cancel.clone()));
         let mut v = contractlens_verify::Verifier::new(solver.as_ref());
         v.profile = profile;
         v.samples = samples;

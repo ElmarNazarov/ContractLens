@@ -17,7 +17,7 @@ NIGHTLY="${CONTRACTLENS_COVERAGE_TOOLCHAIN:-nightly-2026-12-01}"
 mkdir -p "$OUT"
 
 # The WASM runtime and the reference plugin are loaded by the compile/CLI/server tests (stable build).
-cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro --profile wasm --target wasm32-unknown-unknown
+cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro -p contractlens-plugin-gtin --profile wasm --target wasm32-unknown-unknown
 
 cargo "+$NIGHTLY" llvm-cov clean --workspace
 cargo "+$NIGHTLY" llvm-cov --workspace --locked --branch --no-report -- --test-threads 2

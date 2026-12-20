@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {"name": "GTIN-13", "operation": "normalize", "input": "4006381333931", "expect": "04006381333931"},
+    {"name": "GTIN-8", "operation": "normalize", "input": "73513537", "expect": "00000073513537"},
+    {"name": "GTIN-12", "operation": "normalize", "input": "036000291452", "expect": "00036000291452"},
+    {"name": "wrong check digit", "operation": "normalize", "input": "4006381333932", "expectError": "GTIN_CHECK"},
+    {"name": "not digits", "operation": "normalize", "input": "40063813339x1", "expectError": "GTIN_DIGIT"},
+    {"name": "wrong length", "operation": "normalize", "input": "123", "expectError": "GTIN_LENGTH"},
+    {"name": "valid", "operation": "is_valid", "input": "4006381333931", "expect": true},
+    {"name": "invalid", "operation": "is_valid", "input": "4006381333932", "expect": false}
+  ]
+}
