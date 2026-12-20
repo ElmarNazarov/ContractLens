@@ -23,10 +23,131 @@ pub mod weakening;
 /// Version of the semantics implemented by this crate. Any change in evaluation
 /// semantics, IR shape or encoding must bump this; proofs bound to an older value
 /// become stale (CL-NFR-17).
-pub const SEMANTICS_VERSION: &str = "cl-sem-1";
+///
+/// `cl-sem-2`: vectors are brought to their unified item type and uniqueness is numeric
+/// equality; inverses run only in bijective/lens mode and lens operations only in lens mode;
+/// literals that are not exact values of their type are errors; domain rules can close
+/// records; complements record their PII paths.
+pub const SEMANTICS_VERSION: &str = "cl-sem-2";
 /// Version of the canonical transform IR serialization.
 pub const IR_VERSION: &str = "contractlens.transform-ir/v1";
 /// Version of the schema IR serialization.
 pub const SCHEMA_IR_VERSION: &str = "contractlens.schema-ir/v1";
 /// Crate (compiler) version.
 pub const COMPILER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Every runtime error code the reference interpreter, the runtime guards and the certified
+/// WASM runtime can report, in one place (CL-FR-13, CL-FR-21). Generated wrappers and the
+/// documentation list these codes; a test checks that every code emitted by this crate is
+/// listed here.
+pub const ERROR_CODES: &[&str] = &[
+    "E_CAST",
+    "E_COMPLEMENT_EXPIRED",
+    "E_COMPLEMENT_INVALID",
+    "E_COMPLEMENT_MISSING",
+    "E_COMPLEMENT_STALE",
+    "E_COMPLEMENT_TAMPERED",
+    "E_COMPLEMENT_UNBOUND",
+    "E_DOMAIN",
+    "E_ENUM_UNCOVERED",
+    "E_INDEX",
+    "E_INEXACT",
+    "E_INPUT",
+    "E_INTERNAL",
+    "E_INVERSE_DOMAIN",
+    "E_IR_INVALID",
+    "E_LIMIT",
+    "E_MISSING",
+    "E_NO_COMPLEMENT",
+    "E_NO_INVERSE",
+    "E_NULL",
+    "E_OVERFLOW",
+    "E_PARSE",
+    "E_RUNTIME",
+    "E_SPLIT",
+    "E_TARGET_INVALID",
+    "E_TRAP",
+    "E_TYPE",
+    "E_UNSUPPORTED",
+];
+
+/// One-line description of a runtime error code, or `None` for an unknown code.
+pub fn describe_error_code(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "E_CAST" => "an exact conversion is not possible for this value",
+        "E_COMPLEMENT_EXPIRED" => "the complement snapshot is older than its TTL",
+        "E_COMPLEMENT_INVALID" => "the complement snapshot does not match the complement type",
+        "E_COMPLEMENT_MISSING" => "no complement (snapshot) was supplied",
+        "E_COMPLEMENT_STALE" => {
+            "the snapshot belongs to another mapping revision, entity or version"
+        }
+        "E_COMPLEMENT_TAMPERED" => "the snapshot integrity hash does not match",
+        "E_COMPLEMENT_UNBOUND" => "a lens put needs a bound snapshot, not a raw complement",
+        "E_DOMAIN" => "the input is outside the verified domain",
+        "E_ENUM_UNCOVERED" => "an enum value has no case",
+        "E_INDEX" => "a vector index is out of range",
+        "E_INEXACT" => "the conversion would round",
+        "E_INPUT" => "the input is not valid JSON for the call",
+        "E_INTERNAL" => "malformed IR (not produced by the compiler)",
+        "E_INVERSE_DOMAIN" => "the inverse produced a value outside the source domain",
+        "E_IR_INVALID" => "the IR failed structural validation",
+        "E_LIMIT" => "a runtime resource limit was exceeded",
+        "E_MISSING" => "a required value is missing",
+        "E_NO_COMPLEMENT" => "the mapping is not a lens with a retained complement",
+        "E_NO_INVERSE" => "the mapping has no verified inverse",
+        "E_NULL" => "a value is null where a value is required",
+        "E_OVERFLOW" => "an arithmetic result is outside the supported range",
+        "E_PARSE" => "a string could not be parsed",
+        "E_RUNTIME" => "the runtime failed to run the transform",
+        "E_SPLIT" => "a split produced more parts than allowed",
+        "E_TARGET_INVALID" => "the output violates the target schema",
+        "E_TRAP" => "the WASM runtime trapped",
+        "E_TYPE" => "a value has the wrong type",
+        "E_UNSUPPORTED" => "an unsupported construct was reached",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod error_code_tests {
+    use super::*;
+
+    /// Every `"E_..."` literal in this crate's sources is a listed code, and every listed code
+    /// is described.
+    #[test]
+    fn every_emitted_code_is_listed() {
+        let sources = [
+            include_str!("decimal.rs"),
+            include_str!("diag.rs"),
+            include_str!("dsl.rs"),
+            include_str!("interp.rs"),
+            include_str!("inverse.rs"),
+            include_str!("ir.rs"),
+            include_str!("limits.rs"),
+            include_str!("schema.rs"),
+            include_str!("typecheck.rs"),
+            include_str!("value.rs"),
+        ];
+        let mut missing = vec![];
+        for src in sources {
+            for (i, _) in src.match_indices("\"E_") {
+                let rest = &src[i + 1..];
+                let end = rest
+                    .find(|c: char| !(c.is_ascii_uppercase() || c == '_'))
+                    .unwrap_or(rest.len());
+                let code = &rest[..end];
+                if rest[end..].starts_with('"') && !ERROR_CODES.contains(&code) {
+                    missing.push(code.to_string());
+                }
+            }
+        }
+        assert!(missing.is_empty(), "unlisted error codes: {missing:?}");
+        for c in ERROR_CODES {
+            assert!(describe_error_code(c).is_some(), "{c} has no description");
+        }
+        let mut sorted = ERROR_CODES.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted, ERROR_CODES, "ERROR_CODES must be sorted and unique");
+    }
+}
