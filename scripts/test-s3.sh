@@ -6,6 +6,7 @@
 # The image is pinned here; replace the tag by a digest (image@sha256:...) once the owner
 # has approved the image and its license (see docs/operations/backup.md, "S3 store").
 # Usage: scripts/test-s3.sh            (from the repository root; needs contractlens-dev:local)
+# CL_S3_TEST_COMMAND runs an already built test binary instead of compiling one.
 set -euo pipefail
 IMAGE=${CONTRACTLENS_S3_TEST_IMAGE:-chrislusf/seaweedfs:3.80}
 NET=cl-s3-test-$$
@@ -39,4 +40,4 @@ MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" \
   -e CONTRACTLENS_TEST_S3_ENDPOINT="http://$NAME:8333" \
   -e CONTRACTLENS_TEST_S3_BUCKET=contractlens-test \
   -e CONTRACTLENS_TEST_S3_CREDENTIALS_FILE=/run/secrets/s3.json \
-  -w /src contractlens-dev:local cargo test -p contractlens-server --test s3 -- --nocapture
+  -w /src contractlens-dev:local bash -c "${CL_S3_TEST_COMMAND:-cargo test -p contractlens-server --test s3 -- --nocapture}"
