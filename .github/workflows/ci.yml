@@ -300,7 +300,7 @@ jobs:
   portable-smoke:
     strategy:
       fail-fast: false
-      matrix: {os: [macos-14, windows-2025]}
+      matrix: {os: [macos-15, windows-2025]}
     runs-on: ${{ matrix.os }}
     env: {CONTRACTLENS_PYTHON: python}
     steps:

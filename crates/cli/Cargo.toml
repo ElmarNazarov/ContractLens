@@ -50,6 +50,6 @@ path = "src/bin/perf/main.rs"
 [dev-dependencies]
 wat = "1"
 # JSON Schema 2020-12 validator; 0.6.1 adds a dependency outside the licence policy (deny.toml).
-boon = "=0.6.0"
+boon = "0.6.1"
 # Tests and the gen-schemas example build this crate with the schema derivation enabled.
 contractlens-cli = { path = ".", features = ["json-schema"] }

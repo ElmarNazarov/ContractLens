@@ -121,7 +121,7 @@ backup() {
   if [ -n "$ENCRYPT" ]; then
     for f in metadata.dump data.tgz config.tgz; do encrypt "$ENCRYPT" "$out/$f"; done
   fi
-  ( cd "$out" && sha256sum -- $(ls | grep -v '^SHA256SUMS$') > SHA256SUMS )
+  ( cd "$out" && for f in *; do [ "$f" = SHA256SUMS ] || sha256sum -- "$f" || exit 1; done > SHA256SUMS )
   # Freshness metric for the monitoring stack (textfile collector), if configured.
   if [ -n "${CONTRACTLENS_BACKUP_METRICS_FILE:-}" ]; then
     printf '# TYPE contractlens_backup_last_success_timestamp_seconds gauge\ncontractlens_backup_last_success_timestamp_seconds %s\n' \
