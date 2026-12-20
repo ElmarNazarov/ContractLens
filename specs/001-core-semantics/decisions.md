@@ -117,3 +117,67 @@ compiler. The interpreter itself no longer indexes operands unchecked and refuse
 ratio denominator, so a malformed IR is `E_INTERNAL`, never a panic. All runtime error codes are
 listed in `contractlens_core::ERROR_CODES` (with `describe_error_code`); a test checks that every
 code the crate emits is listed.
+
+## D-001-11: Tagged unions, nullable items, string and timestamp constraints (CL-FR-07)
+
+- `TaggedUnion(discriminator, cases)` is an object whose discriminator property is a string naming
+  one case; the other properties are those of that case's record, which does not repeat the
+  discriminator. The set of cases is closed: a missing, non-string or undeclared tag is outside
+  the domain (`E_DOMAIN`, `E_TARGET_INVALID`).
+- Only the discriminator of a union can be read by a path (`payment.kind`); case fields are read
+  inside `match_tag`, where `item` is the record of the case. `match_tag` is exhaustive
+  (`TYPE_NON_EXHAUSTIVE`) unless it has a `default`. `tagged` constructs a value. There is no
+  implicit conversion between records and unions or between different discriminators, and a union
+  is assignable only when the target has every case. A preserved path, domain rule, equivalence
+  or tolerance addresses the union as a whole, never a field of one case.
+- The policies look inside the cases: PII in a retained complement, open case records in
+  reversible modes, unsupported parts, narrowed numbers, units.
+- No inverse is synthesized for a `match_tag`; a written one is verified. A plain copy of a union
+  is inverted by the copy back.
+- `Nullable<T>` is the type of vector items that may be `null`. Record fields keep their
+  `nullable` flag. A vector with nullable items is not assignable to one without: the mapping
+  handles the nulls (`vmap` with `coalesce`). Importers do not produce the type: arrays with
+  nullable items stay unsupported there, as before.
+- `String.charset` is one character class every character must belong to. `Timestamp` has a
+  profile, `precision` (0 to 9 fraction digits) and `offset` (`required` or `utc`); a wider
+  profile is not assignable to a narrower one.
+- A type that breaks these rules, or has a pattern outside the certified subset, is
+  `SCHEMA_TYPE_INVALID` at compile time.
+
+## D-001-12: Certified regex subset (CL-FR-07, spec 8.2)
+
+Patterns in the IR use ECMA-262 syntax with the `u` flag (the dialect of JSON Schema) and match
+the whole string. The subset is literals, escapes, ASCII `\d \w \b`, `\s`, `.`, bracket classes,
+anchors, groups, alternation and bounded quantifiers; it is translated construct by construct to
+a linear-time engine. Lookaround, backreferences, Unicode properties, flags and anything else are
+refused with a reason (`crates/core/src/regex_subset.rs`). Before, a pattern was read as Rust
+`regex` syntax, where `\d` and `\w` are Unicode classes, so the runtime could accept strings the
+source schema refuses.
+
+## D-001-13: `join` and `lookup` (CL-FR-15, spec 2 "keys/join with declared bounds")
+
+- `join` pairs every left item with the right items that have an equal key, in order, as records
+  `{left, right}`. `max_matches` (1 to 1024) bounds the matches per left item; one more is
+  `E_JOIN_BOUND`. Unmatched items are dropped unless `keep_unmatched`; the mandatory `loss` text
+  is an IR assumption.
+- `lookup` is the item with the given key, or missing. Two items with that key are
+  `E_JOIN_BOUND`.
+- An absent key on either side is `E_MISSING` or `E_NULL`, never a silent non-match. Keys are
+  scalars of the same kind, and identifiers of different namespaces are not comparable.
+- One evaluation makes at most 10,000,000 key comparisons and 100,000 result items (`E_LIMIT`).
+- A revision that adds a join, changes its loss text, stops keeping unmatched items or lowers the
+  match bound is a contract weakening (`join_loss_declared`): no proof covers a join, so its
+  declaration is all a reviewer has. Raising the bound is not.
+
+## D-001-14: Fixed-offset time zones (CL-FR-14)
+
+`ts_date` takes `tz`: `UTC` (the default, omitted in the IR) or a fixed offset `+hh:mm`/`-hh:mm`.
+The instant is converted, not the wall-clock text. Named zones are `DSL_TIME_ZONE`: their rules
+change with the time zone database, which would make evaluation depend on the host.
+
+## D-001-15: `SEMANTICS_VERSION` `cl-sem-3`
+
+Bumped because the meaning of patterns changed (D-001-12): an IR with the pattern `\d+` accepted
+non-ASCII digits before and refuses them now, so results computed under `cl-sem-2` describe a
+different domain. The IR of a mapping that uses none of the new types and operations is unchanged
+except for this version string; the golden digests were regenerated for that reason only.

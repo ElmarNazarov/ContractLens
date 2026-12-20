@@ -52,6 +52,7 @@ fn leaf_ty() -> impl Strategy<Value = Ty> {
             max_len,
             pattern: None,
             format: None,
+            charset: None,
         }),
         Just(Ty::Date),
     ]

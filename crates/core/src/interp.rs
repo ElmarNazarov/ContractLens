@@ -3,8 +3,11 @@
 //!
 //! Semantics summary (normative, mirrored by the SMT encoder):
 //! * Unary value ops (`map_enum`, unit conversions, casts, `len`, `index`, `vmap`, `get`,
-//!   `neg`, `parse_int`, `to_string`, `ts_date`, `split`, `filter`, `fold`) are *lifted* in their
-//!   (first) operand: Missing -> Missing, Null -> Null.
+//!   `neg`, `parse_int`, `to_string`, `ts_date`, `split`, `filter`, `fold`, `lookup`,
+//!   `match_tag`) are *lifted* in their (first) operand: Missing -> Missing, Null -> Null.
+//!   `join` is lifted in both vectors (left first).
+//! * `join`/`lookup` keys are compared with `eq`; an absent key (or `find`) fails with
+//!   `E_MISSING` / `E_NULL`; more matches than the declared bound is `E_JOIN_BOUND`.
 //! * `filter`/`fold` evaluate their predicate/body once per item in list order; an absent
 //!   predicate result, fold init or fold body result fails with `E_MISSING` / `E_NULL`.
 //!   `split` fails with `E_SPLIT` when there are more than `max_parts` parts.
@@ -145,15 +148,35 @@ fn conform(v: Value, ty: &Ty, at: &str) -> Result<Value, RtError> {
             }
             Ok(Value::Rec(m))
         }
+        (Ty::Nullable { .. }, Value::Null) => Ok(Value::Null),
+        (Ty::Nullable { of }, v) => conform(v, of, at),
+        (
+            Ty::TaggedUnion {
+                discriminator,
+                cases,
+            },
+            Value::Rec(m),
+        ) if has_decimal(ty) => {
+            let case = match m.get(discriminator) {
+                Some(Value::Str(t)) => cases.iter().find(|c| &c.tag == t),
+                _ => None,
+            };
+            match case {
+                Some(c) => conform(Value::Rec(m), &c.ty, at),
+                None => Ok(Value::Rec(m)),
+            }
+        }
         (ty, v) => conform_scalar(v, ty, at),
     }
 }
 
-fn has_decimal(t: &Ty) -> bool {
+pub fn has_decimal(t: &Ty) -> bool {
     match t {
         Ty::Decimal { .. } => true,
         Ty::Vector { item, .. } => has_decimal(item),
         Ty::Record { fields, .. } => fields.iter().any(|f| has_decimal(&f.ty)),
+        Ty::Nullable { of } => has_decimal(of),
+        Ty::TaggedUnion { cases, .. } => cases.iter().any(|c| has_decimal(&c.ty)),
         _ => false,
     }
 }
@@ -209,13 +232,45 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 /// UTC calendar date of an RFC 3339 timestamp.
 pub fn ts_to_utc_date(s: &str) -> Option<String> {
+    ts_to_date(s, 0)
+}
+
+/// Calendar date of an RFC 3339 timestamp at a fixed offset of `tz_offset` seconds east of UTC
+/// (the instant is converted, never the wall-clock text).
+pub fn ts_to_date(s: &str, tz_offset: i64) -> Option<String> {
     let ((y, m, d), secs, off) = crate::schema::parse_timestamp(s)?;
-    let total = days_from_civil(y, m, d) * 86400 + secs - off;
+    let total = days_from_civil(y, m, d) * 86400 + secs - off + tz_offset;
     let (yy, mm, dd) = civil_from_days(total.div_euclid(86400));
     if !(0..=9999).contains(&yy) {
         return None;
     }
     Some(format!("{yy:04}-{mm:02}-{dd:02}"))
+}
+
+/// Seconds east of UTC of a fixed offset written `+hh:mm` or `-hh:mm` (hh <= 23, mm <= 59).
+/// Named zones are not accepted: there is no pinned time zone database.
+pub fn parse_fixed_offset(z: &str) -> Option<i64> {
+    let b = z.as_bytes();
+    if b.len() != 6 || b[3] != b':' {
+        return None;
+    }
+    let sign = match b[0] {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let num = |x: &[u8]| -> Option<i64> {
+        if x.iter().all(u8::is_ascii_digit) {
+            std::str::from_utf8(x).ok()?.parse().ok()
+        } else {
+            None
+        }
+    };
+    let (h, m) = (num(&b[1..3])?, num(&b[4..6])?);
+    if h > 23 || m > 59 {
+        return None;
+    }
+    Some(sign * (h * 3600 + m * 60))
 }
 
 /// Value of a literal node. A literal that does not denote a value of its type exactly (a
@@ -612,13 +667,19 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
                 _ => return Err(RtError::new("E_TYPE", at, "to_string on composite")),
             })
         }
-        Op::TsDate => {
+        Op::TsDate { tz } => {
+            let off = match tz {
+                None => 0,
+                Some(z) => parse_fixed_offset(z).ok_or_else(|| {
+                    RtError::new("E_INTERNAL", at, format!("invalid ts_date offset '{z}'"))
+                })?,
+            };
             let v = lifted!(arg!(0));
             let Value::Str(s) = v else {
                 return Err(RtError::new("E_TYPE", at, "not a timestamp"));
             };
             Value::Str(
-                ts_to_utc_date(&s)
+                ts_to_date(&s, off)
                     .ok_or_else(|| RtError::new("E_PARSE", at, "invalid timestamp"))?,
             )
         }
@@ -724,7 +785,171 @@ fn eval_raw(n: &Node, env: &mut Env) -> Result<Value, RtError> {
             }
             acc
         }
+        Op::Join {
+            left_key,
+            right_key,
+            max_matches,
+            keep_unmatched,
+            ..
+        } => {
+            let l = lifted!(arg!(0));
+            let r = lifted!(arg!(1));
+            let (Value::List(ls), Value::List(rs)) = (l, r) else {
+                return Err(RtError::new("E_TYPE", at, "join on non-vectors"));
+            };
+            if ls.len().saturating_mul(rs.len()) > MAX_JOIN_COMPARISONS {
+                return Err(RtError::new(
+                    "E_LIMIT",
+                    at,
+                    format!(
+                        "join of {} by {} items exceeds {MAX_JOIN_COMPARISONS} key comparisons",
+                        ls.len(),
+                        rs.len()
+                    ),
+                ));
+            }
+            let rkeys = rs
+                .iter()
+                .map(|x| join_key(x, right_key, at, "right join key"))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut out = vec![];
+            for x in ls {
+                let k = join_key(&x, left_key, at, "left join key")?;
+                let hits: Vec<&Value> = rs
+                    .iter()
+                    .zip(&rkeys)
+                    .filter(|(_, rk)| val_eq(&k, rk))
+                    .map(|(y, _)| y)
+                    .collect();
+                if hits.len() > *max_matches as usize {
+                    return Err(RtError::new(
+                        "E_JOIN_BOUND",
+                        at,
+                        format!(
+                            "a left item has {} matches; the declared bound is {max_matches}",
+                            hits.len()
+                        ),
+                    ));
+                }
+                if out.len() + hits.len() >= MAX_JOIN_ITEMS {
+                    return Err(RtError::new(
+                        "E_LIMIT",
+                        at,
+                        format!("join result reaches {MAX_JOIN_ITEMS} items"),
+                    ));
+                }
+                if hits.is_empty() && *keep_unmatched {
+                    out.push(Value::Rec(BTreeMap::from([(
+                        "left".to_string(),
+                        x.clone(),
+                    )])));
+                }
+                for y in hits {
+                    out.push(Value::Rec(BTreeMap::from([
+                        ("left".to_string(), x.clone()),
+                        ("right".to_string(), y.clone()),
+                    ])));
+                }
+            }
+            Value::List(out)
+        }
+        Op::Lookup { key } => {
+            let v = lifted!(arg!(0));
+            let Value::List(items) = v else {
+                return Err(RtError::new("E_TYPE", at, "lookup on non-vector"));
+            };
+            let find = arg!(1);
+            if find.is_absent() {
+                return Err(absent(&find, at, "lookup key"));
+            }
+            let mut found: Option<Value> = None;
+            for x in items {
+                let k = join_key(&x, key, at, "lookup item key")?;
+                if val_eq(&k, &find) {
+                    if found.is_some() {
+                        return Err(RtError::new(
+                            "E_JOIN_BOUND",
+                            at,
+                            "the lookup key matches more than one item; the declared bound is 1",
+                        ));
+                    }
+                    found = Some(x);
+                }
+            }
+            found.unwrap_or(Value::Missing)
+        }
+        Op::MatchTag {
+            discriminator,
+            tags,
+            has_default,
+        } => {
+            let v = lifted!(arg!(0));
+            let Value::Rec(m) = &v else {
+                return Err(RtError::new("E_TYPE", at, "match_tag on non-record"));
+            };
+            let Some(Value::Str(tag)) = m.get(discriminator) else {
+                return Err(RtError::new(
+                    "E_TYPE",
+                    at,
+                    format!("discriminator '{discriminator}' missing or not a string"),
+                ));
+            };
+            let idx = match tags.iter().position(|t| t == tag) {
+                Some(i) => 1 + i,
+                None if *has_default => 1 + tags.len(),
+                None => {
+                    return Err(RtError::new(
+                        "E_ENUM_UNCOVERED",
+                        at,
+                        format!("tag '{tag}' has no case"),
+                    ));
+                }
+            };
+            env.items.push(v);
+            let r = eval(body(idx)?, env);
+            env.items.pop();
+            r?
+        }
+        Op::Tagged {
+            discriminator,
+            tag,
+            names,
+        } => {
+            let mut m = BTreeMap::new();
+            m.insert(discriminator.clone(), Value::Str(tag.clone()));
+            for (i, k) in names.iter().enumerate() {
+                let v = arg!(i);
+                if v != Value::Missing {
+                    m.insert(k.clone(), v);
+                }
+            }
+            Value::Rec(m)
+        }
     })
+}
+
+/// Resource limits of one `join` evaluation (`E_LIMIT` beyond them): the declared bound is per
+/// left item, so the total work and the size of the result are bounded separately.
+pub const MAX_JOIN_COMPARISONS: usize = 10_000_000;
+pub const MAX_JOIN_ITEMS: usize = 100_000;
+
+/// Key of a `join`/`lookup` item: absent keys are typed errors, never matched silently.
+fn join_key(item: &Value, path: &[String], at: &str, what: &str) -> Result<Value, RtError> {
+    let k = match item {
+        Value::Rec(_) => item.at_path(path),
+        Value::Null => Value::Null,
+        _ => {
+            return Err(RtError::new(
+                "E_TYPE",
+                at,
+                format!("{what}: item is not a record"),
+            ));
+        }
+    };
+    if k.is_absent() {
+        return Err(absent(&k, at, what));
+    }
+    Ok(k)
 }
 
 /// Evaluate a set of outputs into a record value (fields evaluated in canonical order).

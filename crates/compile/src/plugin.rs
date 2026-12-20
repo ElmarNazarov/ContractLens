@@ -232,7 +232,29 @@ fn walk(ty: &Ty, path: &str, ents: &BTreeMap<String, Ty>, d: &mut Vec<Diagnostic
             path,
             format!("reference to unknown entity '{name}'"),
         )),
-        Ty::Ref { .. } | Ty::Bool | Ty::Timestamp | Ty::Date => {}
+        Ty::Ref { .. } | Ty::Bool | Ty::Date => {}
+        Ty::Timestamp { .. } => check_structure(ty, path, d),
+        Ty::Nullable { of } => {
+            if matches!(**of, Ty::Nullable { .. } | Ty::Null) {
+                bad(d, path, "nullable must wrap a non-null value type");
+            }
+            walk(of, path, ents, d);
+        }
+        Ty::TaggedUnion { cases, .. } => {
+            check_structure(ty, path, d);
+            for c in cases {
+                let at = format!("{path}/<{}>", c.tag);
+                // A reference must name a record: the case is an object plus its tag.
+                let target = match &c.ty {
+                    Ty::Ref { name } => ents.get(name),
+                    t => Some(t),
+                };
+                if target.is_some_and(|t| !matches!(t, Ty::Record { .. } | Ty::Opaque { .. })) {
+                    bad(d, &at, "union case must be a record");
+                }
+                walk(&c.ty, &at, ents, d);
+            }
+        }
         Ty::Null => bad(d, path, "the internal null type is not a schema type"),
         Ty::Opaque { reason } => d.push(Diagnostic::warning(
             "UNSUPPORTED_CONSTRUCT",
@@ -291,7 +313,13 @@ fn walk(ty: &Ty, path: &str, ents: &BTreeMap<String, Ty>, d: &mut Vec<Diagnostic
             max_len,
             pattern,
             format,
+            charset,
         } => {
+            if let Some(cs) = charset
+                && let Err(e) = contractlens_core::schema::charset_matches(cs, "")
+            {
+                bad(d, path, e);
+            }
             if max_len.is_some_and(|m| m < *min_len) {
                 bad(d, path, "string maxLen is below minLen");
             }
@@ -325,6 +353,9 @@ fn walk(ty: &Ty, path: &str, ents: &BTreeMap<String, Ty>, d: &mut Vec<Diagnostic
                         format!("field name '{}' is empty or duplicated", f.name),
                     );
                 }
+                if matches!(f.ty, Ty::Nullable { .. }) {
+                    bad(d, path, contractlens_core::schema::NULLABLE_FIELD);
+                }
                 walk(&f.ty, &format!("{path}/{}", f.name), ents, d);
             }
         }
@@ -339,6 +370,42 @@ fn walk(ty: &Ty, path: &str, ents: &BTreeMap<String, Ty>, d: &mut Vec<Diagnostic
             }
             walk(item, &format!("{path}/[]"), ents, d)
         }
+    }
+}
+
+/// The structural rules of the core type system (timestamp precision, union tags).
+fn check_structure(ty: &Ty, path: &str, d: &mut Vec<Diagnostic>) {
+    let shallow = match ty {
+        // Case types are walked by the caller with entity references resolved.
+        Ty::TaggedUnion {
+            discriminator,
+            cases,
+        } => Ty::TaggedUnion {
+            discriminator: discriminator.clone(),
+            cases: cases
+                .iter()
+                .map(|c| contractlens_core::schema::UnionCase {
+                    tag: c.tag.clone(),
+                    ty: match &c.ty {
+                        Ty::Record { fields, closed } => Ty::Record {
+                            fields: fields
+                                .iter()
+                                .map(|f| contractlens_core::schema::Field {
+                                    ty: Ty::Bool,
+                                    ..f.clone()
+                                })
+                                .collect(),
+                            closed: *closed,
+                        },
+                        other => other.clone(),
+                    },
+                })
+                .collect(),
+        },
+        t => t.clone(),
+    };
+    for (p, m) in shallow.structure_errors() {
+        bad(d, &format!("{path}{p}"), m);
     }
 }
 

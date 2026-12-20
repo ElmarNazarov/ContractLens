@@ -6,14 +6,16 @@
 //! the declared loss and the retained complement. [`diff`] lists every change of a revision
 //! that makes that promise weaker than the previously approved one, so an approval can require
 //! a domain reviewer for it. Changes to the transformation itself are not listed: they are
-//! re-proved against the contract.
+//! re-proved against the contract. The exception is `join`: its declared loss and match bound
+//! are promises of the author that no proof covers (the operation is runtime-only), so a new or
+//! looser one is listed.
 //!
 //! The comparison is deliberately conservative: a change whose direction cannot be decided
 //! (an unparsable bound, a domain rule that is both widened and narrowed, any change of mode)
 //! counts as a weakening. Over-reporting asks for one more review; under-reporting would let a
 //! relaxation pass silently.
 use crate::decimal::parse_decimal;
-use crate::dsl::{ComplementMode, DomainRule, MappingSpec, Mode};
+use crate::dsl::{ComplementMode, DomainRule, Expr, MappingSpec, Mode};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,6 +47,9 @@ pub enum WeakeningKind {
     ComplementSensitiveAllowed,
     /// The complement is kept longer than before (or without expiry).
     ComplementRetentionExtended,
+    /// A `join` declares a loss that was not approved before, or a stricter match bound (more
+    /// inputs fail with `E_JOIN_BOUND`).
+    JoinLossDeclared,
 }
 
 impl WeakeningKind {
@@ -62,6 +67,7 @@ impl WeakeningKind {
             WeakeningKind::ComplementFieldAdded => "complement_field_added",
             WeakeningKind::ComplementSensitiveAllowed => "complement_sensitive_allowed",
             WeakeningKind::ComplementRetentionExtended => "complement_retention_extended",
+            WeakeningKind::JoinLossDeclared => "join_loss_declared",
         }
     }
 }
@@ -180,6 +186,38 @@ fn merged_pairs(classes: &Option<Vec<Vec<String>>>) -> BTreeSet<(String, String)
                     out.insert((x.clone(), y.clone()));
                 }
             }
+        }
+    }
+    out
+}
+
+/// The joins of a mapping by location: declared loss, match bound, whether unmatched left
+/// items are kept.
+fn joins(s: &MappingSpec) -> BTreeMap<String, (String, u32, bool)> {
+    fn go(e: &Expr, at: &str, out: &mut BTreeMap<String, (String, u32, bool)>) {
+        if let Expr::Join {
+            loss,
+            max_matches,
+            keep_unmatched,
+            ..
+        } = e
+        {
+            out.insert(
+                at.to_string(),
+                (loss.clone(), *max_matches, *keep_unmatched),
+            );
+        }
+        for (k, c) in e.children() {
+            go(c, &format!("{at}{k}"), out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (base, m) in [
+        ("/mapping", Some(&s.mapping)),
+        ("/inverse", s.inverse.as_ref()),
+    ] {
+        for (k, e) in m.into_iter().flatten() {
+            go(e, &format!("{base}/{}", esc(k)), &mut out);
         }
     }
     out
@@ -351,6 +389,21 @@ pub fn diff(prev: Option<&MappingSpec>, next: &MappingSpec) -> Vec<Weakening> {
                 );
             }
         }
+    }
+
+    // Joins: a declared loss is an approved assumption, not a proved property.
+    let before = prev.map(joins).unwrap_or_default();
+    for (at, (loss, max, keep)) in joins(next) {
+        let detail = match before.get(&at) {
+            None => format!("a join drops items: {loss}"),
+            Some((l, _, _)) if *l != loss => format!("the declared loss changed to: {loss}"),
+            Some((_, _, true)) if !keep => "unmatched left items are no longer kept".into(),
+            Some((_, m, _)) if *m > max => {
+                format!("the bound on matches per item is lowered from {m} to {max}")
+            }
+            _ => continue,
+        };
+        push(WeakeningKind::JoinLossDeclared, at, detail);
     }
     out.sort_by(|a, b| (a.at.as_str(), a.kind).cmp(&(b.at.as_str(), b.kind)));
     out.dedup();

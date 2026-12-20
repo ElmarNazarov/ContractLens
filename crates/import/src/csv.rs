@@ -66,7 +66,7 @@ pub fn parse_type(t: &str) -> Result<Ty, String> {
         "int" | "integer" => Ty::int(),
         "bool" | "boolean" => Ty::Bool,
         "date" => Ty::Date,
-        "timestamp" | "datetime" => Ty::Timestamp,
+        "timestamp" | "datetime" => Ty::timestamp(),
         "id" | "identifier" => Ty::Identifier {
             namespace: "csv".into(),
             max_len: None,
@@ -182,7 +182,7 @@ fn infer(values: &[&str]) -> (Ty, bool, Option<String>) {
         .iter()
         .all(|v| contractlens_core::schema::parse_timestamp(v).is_some())
     {
-        return (Ty::Timestamp, nullable, None);
+        return (Ty::timestamp(), nullable, None);
     }
     (Ty::string(), nullable, None)
 }

@@ -175,6 +175,12 @@ fn derr(path: &str, msg: impl Into<String>) -> RtError {
 /// (bounds, enum membership, lengths, closed records, presence and nullability).
 pub fn from_json_typed(j: &serde_json::Value, ty: &Ty, path: &str) -> Result<Value, RtError> {
     use serde_json::Value as J;
+    if let Ty::Nullable { of } = ty {
+        return match j {
+            J::Null => Ok(Value::Null),
+            _ => from_json_typed(j, of, path),
+        };
+    }
     if let J::Null = j {
         return Err(derr(path, "null not allowed here"));
     }
@@ -230,13 +236,49 @@ pub fn from_json_typed(j: &serde_json::Value, ty: &Ty, path: &str) -> Result<Val
             J::String(s) => Err(derr(path, format!("'{s}' is not an allowed enum value"))),
             _ => Err(derr(path, "expected enum string")),
         },
-        Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp | Ty::Date => match j {
+        Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp { .. } | Ty::Date => match j {
             J::String(s) => {
                 ty.check_string(s).map_err(|m| derr(path, m))?;
                 Ok(Value::Str(s.clone()))
             }
             _ => Err(derr(path, "expected string")),
         },
+        Ty::TaggedUnion {
+            discriminator,
+            cases,
+        } => {
+            let m = match j {
+                J::Object(m) => m,
+                _ => return Err(derr(path, "expected object")),
+            };
+            let tag = match m.get(discriminator) {
+                Some(J::String(t)) => t,
+                Some(_) => {
+                    return Err(derr(
+                        path,
+                        format!("discriminator '{discriminator}' must be a string"),
+                    ));
+                }
+                None => {
+                    return Err(derr(
+                        path,
+                        format!("discriminator '{discriminator}' missing"),
+                    ));
+                }
+            };
+            let case = cases
+                .iter()
+                .find(|c| &c.tag == tag)
+                .ok_or_else(|| derr(path, format!("'{tag}' is not a case of the closed union")))?;
+            let mut rest = m.clone();
+            rest.remove(discriminator);
+            let mut v = from_json_typed(&J::Object(rest), &case.ty, path)?;
+            if let Value::Rec(r) = &mut v {
+                r.insert(discriminator.clone(), Value::Str(tag.clone()));
+            }
+            Ok(v)
+        }
+        Ty::Nullable { .. } => unreachable!("handled above"),
         Ty::Record { fields, closed } => {
             let m = match j {
                 J::Object(m) => m,
@@ -336,6 +378,27 @@ pub fn from_json_typed(j: &serde_json::Value, ty: &Ty, path: &str) -> Result<Val
 pub fn check_value(v: &Value, ty: &Ty, path: &str) -> Result<(), RtError> {
     let e = |m: String| RtError::new("E_TARGET_INVALID", path, m);
     match (ty, v) {
+        (Ty::Nullable { .. }, Value::Null) => Ok(()),
+        (Ty::Nullable { of }, _) => check_value(v, of, path),
+        (
+            Ty::TaggedUnion {
+                discriminator,
+                cases,
+            },
+            Value::Rec(m),
+        ) => {
+            let Some(Value::Str(tag)) = m.get(discriminator) else {
+                return Err(e(format!(
+                    "discriminator '{discriminator}' missing or not a string"
+                )));
+            };
+            let Some(case) = cases.iter().find(|c| &c.tag == tag) else {
+                return Err(e(format!("'{tag}' is not a case of the closed union")));
+            };
+            let mut rest = m.clone();
+            rest.remove(discriminator);
+            check_value(&Value::Rec(rest), &case.ty, path)
+        }
         (Ty::Bool, Value::Bool(_)) => Ok(()),
         (Ty::Int { min, max }, Value::Int(x)) => {
             if !crate::decimal::in_i64(*x) {
@@ -369,9 +432,10 @@ pub fn check_value(v: &Value, ty: &Ty, path: &str) -> Result<(), RtError> {
                 Err(e(format!("'{s}' not in target enum")))
             }
         }
-        (Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp | Ty::Date, Value::Str(s)) => {
-            ty.check_string(s).map_err(e)
-        }
+        (
+            Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp { .. } | Ty::Date,
+            Value::Str(s),
+        ) => ty.check_string(s).map_err(e),
         (Ty::Record { fields, closed }, Value::Rec(m)) => {
             for f in fields {
                 if matches!(f.ty, Ty::Opaque { .. }) {
@@ -488,6 +552,24 @@ pub fn to_json_typed(v: &Value, ty: &Ty) -> serde_json::Value {
         ),
         (Ty::Vector { item, .. }, Value::List(a)) => {
             serde_json::Value::Array(a.iter().map(|x| to_json_typed(x, item)).collect())
+        }
+        (Ty::Nullable { of }, _) => to_json_typed(v, of),
+        (
+            Ty::TaggedUnion {
+                discriminator,
+                cases,
+            },
+            Value::Rec(m),
+        ) => {
+            let case = match m.get(discriminator) {
+                Some(Value::Str(t)) => cases.iter().find(|c| &c.tag == t),
+                _ => None,
+            };
+            // The discriminator is not a field of the case record and renders as its string.
+            match case {
+                Some(c) => to_json_typed(v, &c.ty),
+                None => v.to_json(),
+            }
         }
         _ => v.to_json(),
     }

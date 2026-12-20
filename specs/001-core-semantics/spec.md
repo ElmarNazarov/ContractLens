@@ -27,7 +27,8 @@ Missing is distinct from null; decimals are exact scaled integers; the DSL is de
 
 ## Known gaps
 
-- CL-FR-07: UnitValue is modelled as a Decimal plus a unit/dimension annotation, not a distinct type; TaggedUnion is imported as opaque (proofs over it are UNKNOWN).
+- CL-FR-07: UnitValue is modelled as a Decimal plus a unit/dimension annotation, not a distinct type. Tagged unions are a type (`decisions.md` D-001-11); importers produce them only from unions with an unambiguous discriminator. Nullable items, charsets and timestamp profiles exist in the type system but no importer produces them.
+- CL-FR-15: `join` and `ts_date` are runtime-only: obligations that depend on them are UNKNOWN.
 - CL-FR-08: Annotation sets name their schema and digest; stale, unreviewed or unsupported sets block compilation (`decisions.md` D-001-06, tested in `crates/core/tests/policy.rs`). Server-side annotation revisions with reviewer approval are not implemented. Equality relations other than `exact` are refused, not modelled.
 - CL-FR-07: `explicit_loss` over open source records warns and records the dropped properties as an assumption instead of failing (D-001-02, owner question).
 - CL-FR-18 (owned by 003): a weakening without a reviewer is a warning, not an error (D-001-05).

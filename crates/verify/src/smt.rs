@@ -8,10 +8,14 @@
 //!   strings have ids `>= K`; only equality and length are observable (sound for the
 //!   operations in the fragment);
 //! * vectors are unrolled to the proof profile bound with an explicit length;
+//! * a tagged union is its tag plus the fields of every case; only the fields of the active
+//!   case are constrained, compared, validated or read (`match_tag`);
 //! * every expression yields an `err` condition; lazy operators guard their branches.
-//! Operations outside the fragment (`concat`, `parse_int`, `to_string`, `ts_date`,
-//! non-linear `mul`, regex patterns on targets, opaque types) make the obligation UNKNOWN.
+//! Operations outside the fragment (`concat`, `parse_int`, `to_string`, `ts_date`, `join`,
+//! non-linear `mul`, regex patterns and charsets on targets, opaque types) make the obligation
+//! UNKNOWN.
 use contractlens_core::decimal::{I64_MAX, I64_MIN, Rounding, pow10};
+use contractlens_core::interp::has_decimal;
 use contractlens_core::ir::{Node, Op};
 use contractlens_core::schema::Ty;
 use std::collections::BTreeMap;
@@ -34,10 +38,34 @@ fn unsup<T>(at: &str, reason: impl Into<String>) -> R<T> {
 #[derive(Clone, Debug)]
 pub enum Sv {
     B(String),
-    N { t: String, scale: u32 },
-    S { id: String, len: String },
+    N {
+        t: String,
+        scale: u32,
+    },
+    S {
+        id: String,
+        len: String,
+    },
     Rec(BTreeMap<String, Slot>),
-    Vec { len: String, items: Vec<Slot> },
+    Vec {
+        len: String,
+        items: Vec<Slot>,
+    },
+    /// Tagged-union value: `id` is the string id of the tag; `cases` holds the fields of each
+    /// case (discriminator excluded), meaningful only when `id` is that case's tag.
+    Union {
+        disc: String,
+        id: String,
+        cases: Vec<UnionSv>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct UnionSv {
+    pub tag: String,
+    /// String id of `tag`.
+    pub tid: String,
+    pub fields: BTreeMap<String, Slot>,
 }
 
 #[derive(Clone, Debug)]
@@ -185,6 +213,11 @@ impl StrTable {
             Ty::Enum { values } => values.iter().for_each(|v| self.add(v)),
             Ty::Record { fields, .. } => fields.iter().for_each(|f| self.collect_ty(&f.ty)),
             Ty::Vector { item, .. } => self.collect_ty(item),
+            Ty::Nullable { of } => self.collect_ty(of),
+            Ty::TaggedUnion { cases, .. } => cases.iter().for_each(|c| {
+                self.add(&c.tag);
+                self.collect_ty(&c.ty);
+            }),
             _ => {}
         }
     }
@@ -218,6 +251,28 @@ impl StrTable {
 pub const TS_LEN: usize = 20;
 /// Longest RFC 3339 timestamp the runtime accepts: `YYYY-MM-DDTHH:MM:SS.fffffffff+hh:mm`.
 pub const TS_MAX_LEN: usize = 35;
+
+/// Lengths of the RFC 3339 timestamps with at most `precision` fraction digits: 19 characters
+/// of date and time, `.` and the digits when there is a fraction, then `Z` or `+hh:mm`.
+pub fn ts_lengths(precision: Option<u32>) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..=precision.unwrap_or(9).min(9) as usize)
+        .flat_map(|f| {
+            let stem = TS_LEN - 1 + if f == 0 { 0 } else { f + 1 };
+            [stem + 1, stem + 6]
+        })
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// The value type of a vector item type and whether the item may be null.
+pub fn item_ty(t: &Ty) -> (&Ty, bool) {
+    match t {
+        Ty::Nullable { of } => (item_ty(of).0, true),
+        t => (t, false),
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct VarInfo {
@@ -423,7 +478,7 @@ impl Smt {
                     .collect();
                 (Sv::S { id, len }, or(&alts))
             }
-            t @ (Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp | Ty::Date) => {
+            t @ (Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp { .. } | Ty::Date) => {
                 let id = self.fresh("Int", true);
                 let len = format!("(slen {id})");
                 let mut alts = vec![];
@@ -439,10 +494,15 @@ impl Smt {
                         max_len,
                         pattern,
                         format,
+                        charset,
                     } => {
                         if pattern.is_some() || format.is_some() {
                             self.over_approx
                                 .push(format!("{at}: string pattern/format is over-approximated"));
+                        }
+                        if charset.is_some() {
+                            self.over_approx
+                                .push(format!("{at}: string charset is over-approximated"));
                         }
                         let lo = (*min_len as i128).max(1);
                         let mut c = vec![format!("(>= {id} {k})"), format!("(>= {len} {lo})")];
@@ -464,7 +524,21 @@ impl Smt {
                         }
                         and(&c)
                     }
-                    Ty::Timestamp => {
+                    Ty::Timestamp { precision, offset }
+                        if precision.is_some() || !offset.is_required() =>
+                    {
+                        // As below, with the lengths of the declared profile; the offset
+                        // policy and the contents are over-approximated.
+                        self.over_approx.push(format!(
+                            "{at}: timestamp contents and offset policy are over-approximated"
+                        ));
+                        let lens: Vec<String> = ts_lengths(*precision)
+                            .iter()
+                            .map(|l| eq(&len, &l.to_string()))
+                            .collect();
+                        and(&[format!("(>= {id} {k})"), or(&lens)])
+                    }
+                    Ty::Timestamp { .. } => {
                         // Every RFC 3339 form accepted by the runtime (fraction of 1..9 digits,
                         // `Z` or a `+hh:mm` offset) has a length in TS_LEN..=TS_MAX_LEN other
                         // than TS_LEN + 1. Only the length of a free timestamp is observable;
@@ -520,12 +594,19 @@ impl Smt {
                 let len = self.fresh("Int", true);
                 let mut d = vec![in_range(&len, *min_len as i128, cap as i128)];
                 let mut items = vec![];
+                let (item, nullable) = item_ty(item);
                 for i in 0..cap {
+                    let null = if nullable {
+                        self.fresh("Bool", true)
+                    } else {
+                        "false".to_string()
+                    };
                     let (v, vd) = self.declare_value(item, &format!("{at}[{i}]"))?;
-                    d.push(imp(&format!("(< {i} {len})"), &vd));
+                    let live = and(&[format!("(< {i} {len})"), not(&null)]);
+                    d.push(imp(&live, &vd));
                     items.push(Slot {
                         pres: "true".into(),
-                        null: "false".into(),
+                        null,
                         v,
                     });
                 }
@@ -539,11 +620,65 @@ impl Smt {
                 }
                 (Sv::Vec { len, items }, and(&d))
             }
-            Ty::Null => return unsup(at, "null-typed value"),
+            Ty::TaggedUnion {
+                discriminator,
+                cases,
+            } => {
+                let id = self.fresh("Int", true);
+                let mut tags = vec![];
+                let mut d = vec![];
+                let mut out = vec![];
+                for c in cases {
+                    let Ty::Record { .. } = &c.ty else {
+                        return unsup(
+                            at,
+                            format!("union case '{}' has an unsupported type", c.tag),
+                        );
+                    };
+                    let tid = self.strings.id(&c.tag).expect("tag collected").to_string();
+                    let on = eq(&id, &tid);
+                    let (v, vd) = self.declare_value(&c.ty, &format!("{at}<{}>", c.tag))?;
+                    let Sv::Rec(fields) = v else {
+                        return unsup(at, "union case is not a record");
+                    };
+                    d.push(imp(&on, &vd));
+                    tags.push(on);
+                    out.push(UnionSv {
+                        tag: c.tag.clone(),
+                        tid,
+                        fields,
+                    });
+                }
+                d.push(or(&tags));
+                (
+                    Sv::Union {
+                        disc: discriminator.clone(),
+                        id,
+                        cases: out,
+                    },
+                    and(&d),
+                )
+            }
+            Ty::Null | Ty::Nullable { .. } => return unsup(at, "null-typed value"),
             Ty::Ref { .. } | Ty::Opaque { .. } => {
                 return unsup(at, format!("unsupported type {}", ty.kind_name()));
             }
         })
+    }
+
+    // ----- tagged unions -----
+
+    /// The record value of one union case, discriminator included (what the interpreter holds).
+    fn case_rec(disc: &str, c: &UnionSv) -> Sv {
+        let mut m = c.fields.clone();
+        m.insert(
+            disc.to_string(),
+            Self::present(Sv::S {
+                id: c.tid.clone(),
+                len: c.tag.chars().count().to_string(),
+            }),
+        );
+        Sv::Rec(m)
     }
 
     // ----- equality -----
@@ -587,6 +722,42 @@ impl Smt {
                         }
                         _ => c.push(format!("(<= {lx} {i})")),
                     }
+                }
+                and(&c)
+            }
+            (
+                Sv::Union {
+                    disc: dx,
+                    id: x,
+                    cases: cx,
+                },
+                Sv::Union {
+                    disc: dy,
+                    id: y,
+                    cases: cy,
+                },
+            ) if dx == dy => {
+                // Equal tags, and equal fields of the active case. A tag only one side can have
+                // never makes the tags equal, so its case needs no clause of its own.
+                let mut c = vec![eq(x, y)];
+                for p in cx {
+                    let same = match cy.iter().find(|q| q.tag == p.tag) {
+                        Some(q) => {
+                            let (a, b) = (Sv::Rec(p.fields.clone()), Sv::Rec(q.fields.clone()));
+                            self.eq_v(&a, &b)
+                        }
+                        None => "false".into(),
+                    };
+                    c.push(imp(&eq(x, &p.tid), &same));
+                }
+                and(&c)
+            }
+            // Otherwise compare the active case as the plain record the interpreter holds.
+            (Sv::Union { disc, id, cases }, other) | (other, Sv::Union { disc, id, cases }) => {
+                let mut c = vec![];
+                for p in cases {
+                    let e = self.eq_v(&Self::case_rec(disc, p), other);
+                    c.push(imp(&eq(id, &p.tid), &e));
                 }
                 and(&c)
             }
@@ -670,6 +841,7 @@ impl Smt {
                     max_len,
                     pattern,
                     format,
+                    charset,
                 },
                 Sv::S { len, .. },
             ) => {
@@ -677,6 +849,12 @@ impl Smt {
                     return unsup(
                         at,
                         "target string pattern/format is outside the certified fragment",
+                    );
+                }
+                if charset.is_some() {
+                    return unsup(
+                        at,
+                        "target string charset is outside the certified fragment",
                     );
                 }
                 let mut c = vec![format!("(>= {len} {min_len})")];
@@ -703,8 +881,39 @@ impl Smt {
                 }
                 and(&c)
             }
-            // Values of these static types are only produced from values of the same type.
-            (Ty::Timestamp | Ty::Date, Sv::S { .. }) => "true".into(),
+            // Values of these static types are only produced from values of the same type; the
+            // type checker (and the chain hand-off check) refuses a wider timestamp profile.
+            (Ty::Timestamp { .. } | Ty::Date, Sv::S { .. }) => "true".into(),
+            // Mirror of `check_value`: the active case must be a case of the closed union and
+            // its other properties valid against that case's record.
+            (
+                Ty::TaggedUnion {
+                    discriminator,
+                    cases,
+                },
+                Sv::Union {
+                    disc,
+                    id,
+                    cases: have,
+                },
+            ) => {
+                if disc != discriminator {
+                    return unsup(at, "union values with different discriminators");
+                }
+                let mut c = vec![];
+                for p in have {
+                    let on = eq(id, &p.tid);
+                    match cases.iter().find(|x| x.tag == p.tag) {
+                        Some(x) => {
+                            let rec = Sv::Rec(p.fields.clone());
+                            let vv = self.valid_v(&rec, &x.ty, &format!("{at}<{}>", p.tag))?;
+                            c.push(imp(&on, &vv));
+                        }
+                        None => c.push(not(&on)),
+                    }
+                }
+                and(&c)
+            }
             (Ty::Record { fields, closed }, Sv::Rec(m)) => {
                 let mut c = vec![];
                 if *closed {
@@ -745,9 +954,10 @@ impl Smt {
                 if let Some(m) = max_len {
                     c.push(format!("(<= {len} {m})"));
                 }
+                let (item, nullable) = item_ty(item);
                 for (i, it) in items.iter().enumerate() {
                     let it = it.clone();
-                    let vv = self.valid_v(&it.v, item, &format!("{at}[{i}]"))?;
+                    let vv = self.valid(&it, true, nullable, item, &format!("{at}[{i}]"))?;
                     c.push(imp(&format!("(< {i} {len})"), &vv));
                 }
                 if *unique {
@@ -774,16 +984,15 @@ impl Smt {
 
     pub fn nav(&mut self, mut s: Slot, path: &[String], at: &str) -> R<Slot> {
         for p in path {
-            let Sv::Rec(m) = &s.v else {
-                return unsup(at, "path through non-record");
-            };
-            let c = match m.get(p) {
-                Some(c) => c.clone(),
-                None => Slot {
-                    pres: "false".into(),
-                    null: "false".into(),
-                    v: Sv::B("false".into()),
-                },
+            let c = match &s.v {
+                Sv::Rec(m) => m.get(p).cloned().unwrap_or_else(Self::missing),
+                // Only the discriminator is readable without `match_tag`.
+                Sv::Union { disc, id, .. } if disc == p => Self::present(Sv::S {
+                    id: id.clone(),
+                    len: format!("(slen {id})"),
+                }),
+                Sv::Union { .. } => return unsup(at, "path into a tagged union"),
+                _ => return unsup(at, "path through non-record"),
             };
             let pres = self.sb(and(&[
                 s.pres.clone(),
@@ -800,6 +1009,14 @@ impl Smt {
 
     fn bad(s: &Res) -> String {
         or(&[s.err.clone(), not(&s.slot.pres), s.slot.null.clone()])
+    }
+
+    fn missing() -> Slot {
+        Slot {
+            pres: "false".into(),
+            null: "false".into(),
+            v: Sv::B("false".into()),
+        }
     }
 
     fn present(v: Sv) -> Slot {
@@ -884,6 +1101,47 @@ impl Smt {
                     items,
                 }
             }
+            (
+                Sv::Union {
+                    disc: dx,
+                    id: x,
+                    cases: cx,
+                },
+                Sv::Union {
+                    disc: dy,
+                    id: y,
+                    cases: cy,
+                },
+            ) if dx == dy => {
+                // A case only one side has is active only when that side was chosen.
+                let mut cases = vec![];
+                for p in cx {
+                    let fields = match cy.iter().find(|q| q.tag == p.tag) {
+                        Some(q) => {
+                            let (a, b) = (Sv::Rec(p.fields.clone()), Sv::Rec(q.fields.clone()));
+                            match self.merge_v(c, &a, &b, at)? {
+                                Sv::Rec(m) => m,
+                                _ => return unsup(at, "union case is not a record"),
+                            }
+                        }
+                        None => p.fields.clone(),
+                    };
+                    cases.push(UnionSv {
+                        fields,
+                        ..p.clone()
+                    });
+                }
+                cases.extend(
+                    cy.iter()
+                        .filter(|q| !cx.iter().any(|p| p.tag == q.tag))
+                        .cloned(),
+                );
+                Sv::Union {
+                    disc: dx.clone(),
+                    id: self.si(ite(c, x, y)),
+                    cases,
+                }
+            }
             // A null literal branch carries no payload: reuse the other side's.
             (x, Sv::B(f)) if f == "false" => x.clone(),
             (Sv::B(f), y) if f == "false" => y.clone(),
@@ -905,11 +1163,11 @@ impl Smt {
             && let Sv::N { .. } = r.slot.v
         {
             let (v, mut e) = self.align(&r.slot.v, *scale);
-            // `if` and `coalesce` merge branches of different scales by rescaling the narrower
+            // `if`, `coalesce` and `match_tag` merge branches of different scales by rescaling the narrower
             // one (`merge_v`); the interpreter rescales the chosen branch in `conform` and
             // raises E_OVERFLOW when it leaves the signed 64-bit range. Every other value is
             // already within that range at its own scale, so the check is exact.
-            if matches!(n.op, Op::If | Op::Coalesce { .. })
+            if matches!(n.op, Op::If | Op::Coalesce { .. } | Op::MatchTag { .. })
                 && let Sv::N { t, .. } = &v
             {
                 e = or(&[e, out_i64(t)]);
@@ -917,8 +1175,95 @@ impl Smt {
             let ok = and(&[r.slot.pres.clone(), not(&r.slot.null)]);
             r.err = self.sb(or(&[r.err.clone(), and(&[ok, e])]));
             r.slot.v = v;
+        } else if matches!(
+            n.op,
+            Op::If | Op::Coalesce { .. } | Op::MatchTag { .. } | Op::Vector
+        ) && has_decimal(&n.ty)
+        {
+            // Decimals inside a merged record, union or vector are rescaled to the unified type
+            // too, with the same overflow check (`conform` recurses in the interpreter).
+            let (v, e) = self.conform_v(&r.slot.v, &n.ty);
+            let ok = and(&[r.slot.pres.clone(), not(&r.slot.null)]);
+            r.err = self.sb(or(&[r.err.clone(), and(&[ok, e])]));
+            r.slot.v = v;
         }
         Ok(r)
+    }
+
+    /// Mirror of the interpreter's `conform` for composite values: every decimal at the scale
+    /// of its static type, and the condition under which rescaling an active part overflows.
+    fn conform_v(&mut self, v: &Sv, ty: &Ty) -> (Sv, String) {
+        match (ty, v) {
+            (Ty::Nullable { of }, _) => self.conform_v(v, of),
+            (Ty::Decimal { scale, .. }, Sv::N { .. }) => {
+                let (v, e) = self.align(v, *scale);
+                let e = match &v {
+                    Sv::N { t, .. } => or(&[e, out_i64(t)]),
+                    _ => e,
+                };
+                (v, e)
+            }
+            (Ty::Record { fields, .. }, Sv::Rec(m)) => {
+                let (m, e) = self.conform_fields(m, fields);
+                (Sv::Rec(m), e)
+            }
+            (Ty::Vector { item, .. }, Sv::Vec { len, items }) => {
+                let mut errs = vec![];
+                let mut out = vec![];
+                for (i, it) in items.iter().enumerate() {
+                    let (v, e) = self.conform_v(&it.v, item);
+                    errs.push(and(&[format!("(< {i} {len})"), not(&it.null), e]));
+                    out.push(Slot { v, ..it.clone() });
+                }
+                let v = Sv::Vec {
+                    len: len.clone(),
+                    items: out,
+                };
+                (v, or(&errs))
+            }
+            (Ty::TaggedUnion { cases: ct, .. }, Sv::Union { disc, id, cases }) => {
+                let mut errs = vec![];
+                let mut out = vec![];
+                for c in cases {
+                    let fields = match ct.iter().find(|x| x.tag == c.tag).map(|x| &x.ty) {
+                        Some(Ty::Record { fields, .. }) => {
+                            let (m, e) = self.conform_fields(&c.fields, fields);
+                            errs.push(and(&[eq(id, &c.tid), e]));
+                            m
+                        }
+                        _ => c.fields.clone(),
+                    };
+                    out.push(UnionSv {
+                        fields,
+                        ..c.clone()
+                    });
+                }
+                let v = Sv::Union {
+                    disc: disc.clone(),
+                    id: id.clone(),
+                    cases: out,
+                };
+                (v, or(&errs))
+            }
+            _ => (v.clone(), "false".into()),
+        }
+    }
+
+    fn conform_fields(
+        &mut self,
+        m: &BTreeMap<String, Slot>,
+        fields: &[contractlens_core::schema::Field],
+    ) -> (BTreeMap<String, Slot>, String) {
+        let mut m = m.clone();
+        let mut errs = vec![];
+        for f in fields {
+            if let Some(s) = m.get(&f.name).cloned() {
+                let (v, e) = self.conform_v(&s.v, &f.ty);
+                errs.push(and(&[s.pres.clone(), not(&s.null), e]));
+                m.insert(f.name.clone(), Slot { v, ..s });
+            }
+        }
+        (m, or(&errs))
     }
 
     fn lifted(&mut self, a: &Res, v: Sv, extra_err: String) -> Res {
@@ -1337,7 +1682,8 @@ impl Smt {
             Op::Concat
             | Op::ParseInt
             | Op::ToString
-            | Op::TsDate
+            | Op::TsDate { .. }
+            | Op::Join { .. }
             | Op::Split { .. }
             | Op::Filter { .. }
             | Op::Fold { .. }
@@ -1367,8 +1713,8 @@ impl Smt {
                     return unsup(at, "index on non-vector");
                 };
                 let oob = format!("(<= {len} {index})");
-                let v = match items.get(*index as usize) {
-                    Some(it) => it.v.clone(),
+                let (v, item_null) = match items.get(*index as usize) {
+                    Some(it) => (it.v.clone(), it.null.clone()),
                     None => {
                         // Index beyond the profile bound: always out of range within the profile.
                         let e = "true".to_string();
@@ -1376,7 +1722,149 @@ impl Smt {
                         return Ok(r);
                     }
                 };
-                self.lifted(&a, v, oob)
+                let mut r = self.lifted(&a, v, oob);
+                if item_null != "false" {
+                    let null = or(&[a.slot.null.clone(), item_null]);
+                    r.slot.null = self.sb(and(&[a.slot.pres.clone(), null]));
+                }
+                r
+            }
+            Op::Lookup { key } => {
+                let a = self.encode(&n.args[0], env)?;
+                let f = self.encode(&n.args[1], env)?;
+                let Sv::Vec { len, items } = a.slot.v.clone() else {
+                    return unsup(at, "lookup on non-vector");
+                };
+                let mut errs = vec![Self::bad(&f)];
+                let mut hits: Vec<String> = vec![];
+                let mut out = Self::missing();
+                for (i, it) in items.iter().enumerate() {
+                    let live = format!("(< {i} {len})");
+                    let k = self.nav(it.clone(), key, at)?;
+                    errs.push(and(&[live.clone(), or(&[not(&k.pres), k.null.clone()])]));
+                    let same = self.eq_v(&k.v, &f.slot.v);
+                    let hit = self.sb(and(&[live, same]));
+                    // Two matching items exceed the declared bound of one.
+                    errs.extend(hits.iter().map(|h| and(&[h.clone(), hit.clone()])));
+                    out = match &out.v {
+                        Sv::B(x) if x == "false" && out.pres == "false" => Slot {
+                            pres: hit.clone(),
+                            ..it.clone()
+                        },
+                        _ => {
+                            let found = Self::present(it.v.clone());
+                            self.merge_slot(&hit, &found, &out, at)?
+                        }
+                    };
+                    hits.push(hit);
+                }
+                let e = or(&errs);
+                let r = self.lifted(&a, out.v.clone(), e);
+                Res {
+                    slot: Slot {
+                        pres: self.sb(and(&[
+                            a.slot.pres.clone(),
+                            or(&[a.slot.null.clone(), out.pres]),
+                        ])),
+                        ..r.slot
+                    },
+                    err: r.err,
+                }
+            }
+            Op::MatchTag {
+                tags, has_default, ..
+            } => {
+                let a = self.encode(&n.args[0], env)?;
+                let Sv::Union { disc, id, cases } = a.slot.v.clone() else {
+                    return unsup(at, "match_tag on a value that is not a tagged union");
+                };
+                // (condition, body result); the tag is always one of `cases`.
+                let mut branches: Vec<(String, Res)> = vec![];
+                let mut default: Option<(Vec<String>, Res)> = None;
+                let mut uncovered = vec![];
+                for c in &cases {
+                    let on = eq(&id, &c.tid);
+                    let (item, idx) = match tags.iter().position(|t| *t == c.tag) {
+                        Some(i) => (Self::case_rec(&disc, c), 1 + i),
+                        None if *has_default => {
+                            if let Some((conds, _)) = &mut default {
+                                conds.push(on);
+                                continue;
+                            }
+                            (a.slot.v.clone(), 1 + tags.len())
+                        }
+                        None => {
+                            uncovered.push(on);
+                            continue;
+                        }
+                    };
+                    let Some(body) = n.args.get(idx) else {
+                        return unsup(at, "match_tag without a body for a tag");
+                    };
+                    env.items.push(Self::present(item));
+                    let b = self.encode(body, env);
+                    env.items.pop();
+                    if idx == 1 + tags.len() {
+                        default = Some((vec![on], b?));
+                    } else {
+                        branches.push((on, b?));
+                    }
+                }
+                branches.extend(default.map(|(c, r)| (or(&c), r)));
+                let mut errs = uncovered;
+                errs.extend(
+                    branches
+                        .iter()
+                        .map(|(on, b)| and(&[on.clone(), b.err.clone()])),
+                );
+                let mut it = branches.into_iter().rev();
+                let Some((_, last)) = it.next() else {
+                    return unsup(at, "match_tag covers no tag of the value");
+                };
+                let mut out = last.slot;
+                for (on, b) in it {
+                    out = self.merge_slot(&on, &b.slot, &out, at)?;
+                }
+                let ok = and(&[a.slot.pres.clone(), not(&a.slot.null)]);
+                let null = or(&[a.slot.null.clone(), and(&[out.pres.clone(), out.null])]);
+                Res {
+                    slot: Slot {
+                        pres: self.sb(and(&[
+                            a.slot.pres.clone(),
+                            or(&[a.slot.null.clone(), out.pres]),
+                        ])),
+                        null: self.sb(and(&[a.slot.pres.clone(), null])),
+                        v: out.v,
+                    },
+                    err: self.sb(or(&[a.err.clone(), and(&[ok, or(&errs)])])),
+                }
+            }
+            Op::Tagged {
+                discriminator,
+                tag,
+                names,
+            } => {
+                let mut fields = BTreeMap::new();
+                let mut errs = vec![];
+                for (i, k) in names.iter().enumerate() {
+                    let c = self.encode(&n.args[i], env)?;
+                    errs.push(c.err.clone());
+                    fields.insert(k.clone(), c.slot);
+                }
+                let tid = self.strings.id(tag).expect("tag collected").to_string();
+                let v = Sv::Union {
+                    disc: discriminator.clone(),
+                    id: tid.clone(),
+                    cases: vec![UnionSv {
+                        tag: tag.clone(),
+                        tid,
+                        fields,
+                    }],
+                };
+                Res {
+                    slot: Self::present(v),
+                    err: self.sb(or(&errs)),
+                }
             }
             Op::Vmap => {
                 let a = self.encode(&n.args[0], env)?;

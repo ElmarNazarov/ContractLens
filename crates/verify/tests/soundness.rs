@@ -363,7 +363,7 @@ fn narrowed_profile_scope_is_not_verified() {
 #[test]
 fn timestamps_are_not_narrowed_to_canonical_form() {
     let s = solver();
-    let src = schema("ts", vec![req("t", Ty::Timestamp)]);
+    let src = schema("ts", vec![req("t", Ty::timestamp())]);
     let tgt = schema(
         "tt",
         vec![req(
@@ -373,6 +373,7 @@ fn timestamps_are_not_narrowed_to_canonical_form() {
                 max_len: Some(20),
                 pattern: None,
                 format: None,
+                charset: None,
             },
         )],
     );
@@ -593,7 +594,7 @@ fn chain_handoff_through_open_record_into_timestamp_is_not_proved() {
         "b",
         vec![req(
             "r",
-            open(vec![Field::new("t", Ty::Timestamp, false, false)]),
+            open(vec![Field::new("t", Ty::timestamp(), false, false)]),
         )],
     );
     let c = schema("c", vec![req("z", Ty::Bool)]);

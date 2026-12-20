@@ -7,12 +7,14 @@ use crate::decimal::{fmt_decimal, parse_decimal, rescale_exact};
 use crate::diag::{Diagnostic, Severity, has_errors};
 use crate::dsl::{ComplementMode, DomainRule, Expr, MappingSpec, Mode, ROOT_KEY};
 use crate::ir::{ComplementIr, Node, Op, Output, PreserveIr, TransformIr};
-use crate::schema::{Field, SchemaIr, Ty};
+use crate::schema::{Field, SchemaIr, Ty, UnionCase};
 use crate::value::path_of;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Upper bound on `split` parts (keeps the result a small bounded vector).
 pub const MAX_SPLIT_PARTS: u32 = 1024;
+/// Upper bound on the declared matches per left item of a `join`.
+pub const MAX_JOIN_MATCHES: u32 = 1024;
 
 pub fn dec_ty(scale: u32) -> Ty {
     Ty::Decimal {
@@ -47,6 +49,14 @@ fn n(op: Op, ty: Ty, mm: bool, mn: bool, at: &str, args: Vec<Node>) -> Node {
     }
 }
 
+/// The value type of a vector item type and whether the item may be null.
+fn peel(t: &Ty) -> (Ty, bool) {
+    match t {
+        Ty::Nullable { of } => (peel(of).0, true),
+        t => (t.clone(), false),
+    }
+}
+
 /// Least common type of two branch types.
 pub fn unify(a: &Ty, b: &Ty) -> Option<Ty> {
     use Ty::*;
@@ -62,7 +72,22 @@ pub fn unify(a: &Ty, b: &Ty) -> Option<Ty> {
                 values: s.into_iter().collect(),
             }
         }
-        (Timestamp, Timestamp) => Timestamp,
+        (Timestamp { .. }, Timestamp { .. }) => {
+            // The wider of the two profiles when one contains the other, else the default.
+            if a.timestamp_within(b) {
+                b.clone()
+            } else if b.timestamp_within(a) {
+                a.clone()
+            } else {
+                Ty::timestamp()
+            }
+        }
+        (Nullable { of: x }, Nullable { of: y }) => Nullable {
+            of: Box::new(unify(x, y)?),
+        },
+        (Nullable { of: x }, y) | (y, Nullable { of: x }) => Nullable {
+            of: Box::new(unify(x, y)?),
+        },
         (Date, Date) => Date,
         (Identifier { namespace: n1, .. }, Identifier { namespace: n2, .. }) if n1 == n2 => {
             Identifier {
@@ -115,6 +140,33 @@ pub fn unify(a: &Ty, b: &Ty) -> Option<Ty> {
             },
             unique: false,
         },
+        (
+            TaggedUnion {
+                discriminator: d1,
+                cases: c1,
+            },
+            TaggedUnion {
+                discriminator: d2,
+                cases: c2,
+            },
+        ) if d1 == d2 => {
+            let mut cases: BTreeMap<std::string::String, Ty> =
+                c1.iter().map(|c| (c.tag.clone(), c.ty.clone())).collect();
+            for c in c2 {
+                let t = match cases.get(&c.tag) {
+                    Some(t) => unify(t, &c.ty)?,
+                    None => c.ty.clone(),
+                };
+                cases.insert(c.tag.clone(), t);
+            }
+            TaggedUnion {
+                discriminator: d1.clone(),
+                cases: cases
+                    .into_iter()
+                    .map(|(tag, ty)| UnionCase { tag, ty })
+                    .collect(),
+            }
+        }
         _ => return None,
     })
 }
@@ -125,7 +177,14 @@ pub fn assignable(src: &Ty, tgt: &Ty) -> Result<(), String> {
     match (src, tgt) {
         (_, Opaque { .. }) => Ok(()),
         (Null, _) => Ok(()),
-        (Bool, Bool) | (Int { .. }, Int { .. }) | (Int { .. }, Decimal { .. }) | (Timestamp, Timestamp) | (Date, Date) => Ok(()),
+        (Bool, Bool) | (Int { .. }, Int { .. }) | (Int { .. }, Decimal { .. }) | (Date, Date) => Ok(()),
+        (Timestamp { .. }, Timestamp { .. }) => {
+            if src.timestamp_within(tgt) {
+                Ok(())
+            } else {
+                Err("the timestamp profile (fraction digits, offset policy) is wider than the target's; there is no implicit narrowing".into())
+            }
+        }
         (Decimal { scale: s, .. }, Decimal { scale: t, .. }) => {
             if s <= t {
                 Ok(())
@@ -144,7 +203,7 @@ pub fn assignable(src: &Ty, tgt: &Ty) -> Result<(), String> {
                 Err(format!("values {extra:?} are not accepted by the target enum {t:?}"))
             }
         }
-        (Enum { .. } | String { .. } | Identifier { .. } | Timestamp | Date, String { .. }) => Ok(()),
+        (Enum { .. } | String { .. } | Identifier { .. } | Timestamp { .. } | Date, String { .. }) => Ok(()),
         (Identifier { namespace: a, .. }, Identifier { namespace: b, .. })
             if !a.is_empty() && !b.is_empty() && a != b =>
         {
@@ -153,7 +212,7 @@ pub fn assignable(src: &Ty, tgt: &Ty) -> Result<(), String> {
             ))
         }
         (Identifier { .. } | Enum { .. }, Identifier { .. }) => Ok(()),
-        (String { .. }, Identifier { .. } | Enum { .. } | Timestamp | Date) => {
+        (String { .. }, Identifier { .. } | Enum { .. } | Timestamp { .. } | Date) => {
             Err("implicit string narrowing is not allowed; use cast_exact".into())
         }
         (Record { fields: sf, .. }, Record { fields: tf, closed }) => {
@@ -174,6 +233,43 @@ pub fn assignable(src: &Ty, tgt: &Ty) -> Result<(), String> {
             Ok(())
         }
         (Vector { item: a, .. }, Vector { item: b, .. }) => assignable(a, b),
+        (Nullable { of: a }, Nullable { of: b }) => assignable(a, b),
+        (a, Nullable { of: b }) => assignable(a, b),
+        (Nullable { .. }, _) => Err(
+            "items may be null but the target does not accept null items; handle them explicitly (vmap with coalesce on_null)"
+                .into(),
+        ),
+        (
+            TaggedUnion {
+                discriminator: ds,
+                cases: cs,
+            },
+            TaggedUnion {
+                discriminator: dt,
+                cases: ct,
+            },
+        ) => {
+            if ds != dt {
+                return Err(format!(
+                    "union discriminator '{ds}' is not the target's '{dt}'; rebuild the value with match_tag and tagged"
+                ));
+            }
+            for c in cs {
+                match ct.iter().find(|x| x.tag == c.tag) {
+                    Some(x) => assignable(&c.ty, &x.ty).map_err(|e| format!("<{}> {e}", c.tag))?,
+                    None => {
+                        return Err(format!(
+                            "union case '{}' is not accepted by the target union",
+                            c.tag
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        }
+        (Record { .. }, TaggedUnion { .. }) => {
+            Err("a record is not a tagged union; construct the case with tagged".into())
+        }
         (s, t) => Err(format!("{} cannot be assigned to {}", s.kind_name(), t.kind_name())),
     }
 }
@@ -200,6 +296,27 @@ impl<'a> Checker<'a> {
         let mut cur = root.clone();
         let (mut mm, mut mn) = (false, false);
         for p in path {
+            // The discriminator of a tagged union is readable; case fields need `match_tag`.
+            if let Ty::TaggedUnion {
+                discriminator,
+                cases,
+            } = &cur
+            {
+                if p != discriminator {
+                    self.err(
+                        "TYPE_UNION_FIELD",
+                        at,
+                        format!(
+                            "'{p}' is not the discriminator '{discriminator}' of the tagged union; read case fields inside match_tag"
+                        ),
+                    );
+                    return None;
+                }
+                cur = Ty::Enum {
+                    values: cases.iter().map(|c| c.tag.clone()).collect(),
+                };
+                continue;
+            }
             let Ty::Record { fields, .. } = &cur else {
                 self.err(
                     "TYPE_NOT_RECORD",
@@ -283,7 +400,8 @@ impl<'a> Checker<'a> {
                         } else {
                             Op::Item { depth }
                         };
-                        Some(n(op, self.scopes[i].0.clone(), false, false, at, vec![]))
+                        let (t, mn) = peel(&self.scopes[i].0);
+                        Some(n(op, t, false, mn, at, vec![]))
                     }
                     None if want_acc => self.err(
                         "DSL_ACC_CONTEXT",
@@ -293,7 +411,7 @@ impl<'a> Checker<'a> {
                     None => self.err(
                         "DSL_ITEM_CONTEXT",
                         at,
-                        "item is only valid inside a vmap/filter/fold body",
+                        "item is only valid inside a vmap/filter/fold/match_tag body",
                     ),
                 }
             }
@@ -678,11 +796,14 @@ impl<'a> Checker<'a> {
                     Ty::Enum { .. }
                     | Ty::String { .. }
                     | Ty::Identifier { .. }
-                    | Ty::Timestamp
+                    | Ty::Timestamp { .. }
                     | Ty::Date => a.ty.is_stringy(),
                     Ty::Bool => a.ty == Ty::Bool,
                     _ => false,
                 };
+                if let Some((_, m)) = to.structure_errors().first() {
+                    return self.err("SCHEMA_TYPE_INVALID", at, format!("cast target: {m}"));
+                }
                 if !ok {
                     let m = format!("cannot cast {} to {}", a.ty.kind_name(), to.kind_name());
                     return self.err("TYPE_MISMATCH", at, m);
@@ -723,18 +844,34 @@ impl<'a> Checker<'a> {
                         (Op::ParseInt, Ty::int())
                     }
                     E::ToString { .. } => {
-                        if matches!(a.ty, Ty::Record { .. } | Ty::Vector { .. }) {
+                        if matches!(
+                            a.ty,
+                            Ty::Record { .. } | Ty::Vector { .. } | Ty::TaggedUnion { .. }
+                        ) {
                             return self.err("TYPE_MISMATCH", at, "to_string requires a scalar");
                         }
                         (Op::ToString, Ty::string())
                     }
-                    E::TsDate { .. } => {
-                        let ok = a.ty == Ty::Timestamp
+                    E::TsDate { tz, .. } => {
+                        // `UTC` is the default and has one canonical form (absent).
+                        let tz = match tz.as_deref() {
+                            None | Some("UTC") => None,
+                            Some(z) if crate::interp::parse_fixed_offset(z).is_some() => {
+                                Some(z.to_string())
+                            }
+                            Some(z) => {
+                                let m = format!(
+                                    "time zone '{z}' is not UTC or a fixed offset +hh:mm/-hh:mm; named zones need a time zone database, which is not available"
+                                );
+                                return self.err("DSL_TIME_ZONE", at, m);
+                            }
+                        };
+                        let ok = matches!(a.ty, Ty::Timestamp { .. })
                             || matches!(&a.ty, Ty::String { format: Some(f), .. } if f == "date-time");
                         if !ok {
                             return self.err("TYPE_MISMATCH", at, "ts_date requires a timestamp");
                         }
-                        (Op::TsDate, Ty::Date)
+                        (Op::TsDate { tz }, Ty::Date)
                     }
                     E::Len { .. } => match &a.ty {
                         Ty::Vector {
@@ -749,7 +886,11 @@ impl<'a> Checker<'a> {
                         _ => return self.err("TYPE_MISMATCH", at, "len requires a vector"),
                     },
                     E::Index { index, .. } => match &a.ty {
-                        Ty::Vector { item, .. } => (Op::Index { index: *index }, (**item).clone()),
+                        Ty::Vector { item, .. } => {
+                            let (t, null_item) = peel(item);
+                            let (mm, mn) = (a.may_missing, a.may_null || null_item);
+                            return Some(n(Op::Index { index: *index }, t, mm, mn, at, vec![a]));
+                        }
                         _ => return self.err("TYPE_MISMATCH", at, "index requires a vector"),
                     },
                     _ => unreachable!(),
@@ -886,7 +1027,271 @@ impl<'a> Checker<'a> {
                 let op = Op::Fold { loss: loss.clone() };
                 Some(n(op, acc_ty, mm, mn, at, vec![v, i, b]))
             }
+            E::Join { .. } | E::Lookup { .. } => self.check_keyed(e, at),
+            E::MatchTag { .. } => self.check_match_tag(e, at),
+            E::Tagged {
+                discriminator,
+                tag,
+                fields,
+            } => {
+                if discriminator.is_empty() || tag.is_empty() {
+                    return self.err("DSL_TAGGED", at, "discriminator and tag must not be empty");
+                }
+                if fields.contains_key(discriminator) {
+                    let m = format!("'{discriminator}' is the discriminator and is set from 'tag'");
+                    return self.err("DSL_TAGGED", at, m);
+                }
+                let mut args = vec![];
+                let mut fs = vec![];
+                for (i, k) in fields.keys().enumerate() {
+                    let c = sub(self, i)?;
+                    fs.push(Field::new(k, c.ty.clone(), !c.may_missing, c.may_null));
+                    args.push(c);
+                }
+                let ty = Ty::TaggedUnion {
+                    discriminator: discriminator.clone(),
+                    cases: vec![UnionCase {
+                        tag: tag.clone(),
+                        ty: Ty::Record {
+                            fields: fs,
+                            closed: true,
+                        },
+                    }],
+                };
+                let op = Op::Tagged {
+                    discriminator: discriminator.clone(),
+                    tag: tag.clone(),
+                    names: fields.keys().cloned().collect(),
+                };
+                Some(n(op, ty, false, false, at, args))
+            }
         }
+    }
+
+    /// `join` and `lookup`: bounded key matching between vectors of records.
+    fn check_keyed(&mut self, e: &Expr, at: &str) -> Option<Node> {
+        match e {
+            Expr::Join {
+                left,
+                right,
+                on,
+                max_matches,
+                keep_unmatched,
+                loss,
+            } => {
+                let l = self.check(left, &format!("{at}/left"))?;
+                let r = self.check(right, &format!("{at}/right"))?;
+                self.declared_loss(loss, "join", at)?;
+                if *max_matches == 0 || *max_matches > MAX_JOIN_MATCHES {
+                    let m = format!("max_matches must be between 1 and {MAX_JOIN_MATCHES}");
+                    return self.err("DSL_JOIN", at, m);
+                }
+                let (left_key, right_key) = (path_of(&on.left), path_of(&on.right));
+                let (li, lk) = self.key_type(&l.ty, &left_key, "left", at)?;
+                let (ri, rk) = self.key_type(&r.ty, &right_key, "right", at)?;
+                self.comparable_keys(&lk, &rk, at)?;
+                let (lmin, lmax) = match &l.ty {
+                    Ty::Vector {
+                        min_len, max_len, ..
+                    } => (*min_len, *max_len),
+                    _ => (0, None),
+                };
+                let t = Ty::Vector {
+                    item: Box::new(Ty::Record {
+                        fields: vec![
+                            Field::new("left", li, true, false),
+                            Field::new("right", ri, !keep_unmatched, false),
+                        ],
+                        closed: true,
+                    }),
+                    min_len: if *keep_unmatched { lmin } else { 0 },
+                    max_len: lmax.and_then(|m| m.checked_mul(*max_matches)),
+                    unique: false,
+                };
+                let op = Op::Join {
+                    left_key,
+                    right_key,
+                    max_matches: *max_matches,
+                    keep_unmatched: *keep_unmatched,
+                    loss: loss.clone(),
+                };
+                let (mm, mn) = (l.may_missing || r.may_missing, l.may_null || r.may_null);
+                Some(n(op, t, mm, mn, at, vec![l, r]))
+            }
+            Expr::Lookup { value, key, find } => {
+                let v = self.check(value, &format!("{at}/value"))?;
+                let f = self.check(find, &format!("{at}/find"))?;
+                let key = path_of(key);
+                let (item, k) = self.key_type(&v.ty, &key, "item", at)?;
+                self.comparable_keys(&k, &f.ty, at)?;
+                self.absent_warn(&f, "lookup key", at);
+                let mn = v.may_null;
+                // No matching item is missing, so the result is always optional.
+                Some(n(Op::Lookup { key }, item, true, mn, at, vec![v, f]))
+            }
+            _ => self.err("TYPE_INTERNAL", at, "not a keyed operation"),
+        }
+    }
+
+    /// `match_tag`: exhaustive case analysis of a closed tagged union.
+    fn check_match_tag(&mut self, e: &Expr, at: &str) -> Option<Node> {
+        let Expr::MatchTag {
+            value,
+            cases,
+            default,
+        } = e
+        else {
+            return self.err("TYPE_INTERNAL", at, "not a match_tag");
+        };
+        let v = self.check(value, &format!("{at}/value"))?;
+        let Ty::TaggedUnion {
+            discriminator,
+            cases: tcases,
+        } = v.ty.clone()
+        else {
+            let m = format!("match_tag expects a tagged union, got {}", v.ty.kind_name());
+            return self.err("TYPE_MISMATCH", at, m);
+        };
+        for k in cases.keys() {
+            if !tcases.iter().any(|c| &c.tag == k) {
+                let known: Vec<&String> = tcases.iter().map(|c| &c.tag).collect();
+                let m = format!("case '{k}' is not a tag of the union {known:?}");
+                return self.err("DSL_ENUM_CASE_UNKNOWN", at, m);
+            }
+        }
+        let uncovered: Vec<UnionCase> = tcases
+            .iter()
+            .filter(|c| !cases.contains_key(&c.tag))
+            .cloned()
+            .collect();
+        if !uncovered.is_empty() && default.is_none() {
+            let names: Vec<&String> = uncovered.iter().map(|c| &c.tag).collect();
+            let m = format!("match_tag does not cover {names:?} and has no default");
+            return self.err("TYPE_NON_EXHAUSTIVE", at, m);
+        }
+        if uncovered.is_empty() && default.is_some() {
+            self.warn(
+                "DSL_UNREACHABLE_DEFAULT",
+                at,
+                "default is unreachable: all tags are covered",
+            );
+        }
+        // (body expression, its location, the type of `item` in it)
+        let mut bodies: Vec<(&Expr, String, Ty)> = vec![];
+        for (tag, body) in cases {
+            let case = tcases.iter().find(|c| &c.tag == tag)?;
+            let Some(t) = Ty::union_case_record(&discriminator, case) else {
+                let m = format!("union case '{tag}' has an unsupported type");
+                return self.err("TYPE_OPAQUE", at, m);
+            };
+            let seg = tag.replace('~', "~0").replace('/', "~1");
+            bodies.push((body, format!("{at}/cases/{seg}"), t));
+        }
+        if let Some(d) = default {
+            let rest = if uncovered.is_empty() {
+                tcases
+            } else {
+                uncovered
+            };
+            let t = Ty::TaggedUnion {
+                discriminator: discriminator.clone(),
+                cases: rest,
+            };
+            bodies.push((d.as_ref(), format!("{at}/default"), t));
+        }
+        let (mut mm, mut mn) = (v.may_missing, v.may_null);
+        let mut ty: Option<Ty> = None;
+        let mut args = vec![v];
+        for (body, bat, item) in bodies {
+            self.scopes.push((item, false));
+            let b = self.check(body, &bat);
+            self.scopes.pop();
+            let b = b?;
+            mm |= b.may_missing;
+            mn |= b.may_null;
+            let u = match &ty {
+                None => Some(b.ty.clone()),
+                Some(t) => unify(t, &b.ty),
+            };
+            if u.is_none() {
+                return self.err(
+                    "TYPE_MISMATCH",
+                    at,
+                    "match_tag cases have incompatible result types",
+                );
+            }
+            ty = u;
+            args.push(b);
+        }
+        let Some(ty) = ty else {
+            return self.err("DSL_ARITY", at, "match_tag needs at least one case");
+        };
+        let op = Op::MatchTag {
+            discriminator,
+            tags: cases.keys().cloned().collect(),
+            has_default: default.is_some(),
+        };
+        Some(n(op, ty, mm, mn, at, args))
+    }
+
+    /// Item type of vector type `t` and the type of the scalar key at `path` inside it.
+    fn key_type(&mut self, t: &Ty, path: &[String], side: &str, at: &str) -> Option<(Ty, Ty)> {
+        let mut bad = |m: String| {
+            self.diags.push(Diagnostic::error("TYPE_MISMATCH", at, m));
+            None
+        };
+        let Ty::Vector { item, .. } = t else {
+            return bad(format!(
+                "{side} operand must be a vector, got {}",
+                t.kind_name()
+            ));
+        };
+        if !matches!(**item, Ty::Record { .. }) {
+            return bad(format!(
+                "{side} items must be records, got {}",
+                item.kind_name()
+            ));
+        }
+        if path.is_empty() {
+            return bad(format!("{side} key path is empty"));
+        }
+        let (k, mm, mn) = self.walk_path(item, path, at)?;
+        if mm || mn {
+            let m = format!(
+                "{side} key '{}' may be missing/null; evaluation then fails (checked by the totality obligation)",
+                path.join(".")
+            );
+            self.warn("TYPE_OPERAND_MAY_BE_ABSENT", at, m);
+        }
+        Some(((**item).clone(), k))
+    }
+
+    /// Keys of a `join`/`lookup` are scalars of the same kind; identifiers of different
+    /// declared namespaces never match implicitly.
+    fn comparable_keys(&mut self, a: &Ty, b: &Ty, at: &str) -> Option<()> {
+        let ok = (a.is_numeric() && b.is_numeric())
+            || (a.is_stringy() && b.is_stringy())
+            || (*a == Ty::Bool && *b == Ty::Bool);
+        let m = if !ok {
+            format!(
+                "cannot match keys of type {} and {}",
+                a.kind_name(),
+                b.kind_name()
+            )
+        } else if let (Ty::Identifier { namespace: x, .. }, Ty::Identifier { namespace: y, .. }) =
+            (a, b)
+            && !x.is_empty()
+            && !y.is_empty()
+            && x != y
+        {
+            format!(
+                "key namespace '{x}' is not namespace '{y}'; an explicit cast_exact (reviewed identity relation) is required"
+            )
+        } else {
+            return Some(());
+        };
+        self.diags.push(Diagnostic::error("TYPE_MISMATCH", at, m));
+        None
     }
 
     fn declared_loss(&mut self, loss: &str, op: &str, at: &str) -> Option<()> {
@@ -947,10 +1352,18 @@ impl<'a> Checker<'a> {
                 Ty::Date
             }
             (J::String(s), Some("timestamp")) => {
-                if crate::schema::parse_timestamp(s).is_none() {
+                // The literal's own profile, so a narrower target profile stays assignable.
+                let Some((digits, utc)) = crate::schema::timestamp_profile_of(s) else {
                     return self.err("TYPE_LITERAL", at, "invalid timestamp literal");
+                };
+                Ty::Timestamp {
+                    precision: Some(digits),
+                    offset: if utc {
+                        crate::schema::TsOffset::Utc
+                    } else {
+                        crate::schema::TsOffset::Required
+                    },
                 }
-                Ty::Timestamp
             }
             (J::String(s), Some("decimal")) => match parse_decimal(s) {
                 Ok((u, _)) if !crate::decimal::in_i64(u) => {
@@ -1099,6 +1512,8 @@ fn nested_annotated(t: &Ty) -> bool {
                 || nested_annotated(&f.ty)
         }),
         Ty::Vector { item, .. } => nested_annotated(item),
+        Ty::Nullable { of } => nested_annotated(of),
+        Ty::TaggedUnion { cases, .. } => cases.iter().any(|c| nested_annotated(&c.ty)),
         _ => false,
     }
 }
@@ -1159,7 +1574,9 @@ impl Checker<'_> {
     fn traced(&self, n: &Node) -> bool {
         match &n.op {
             Op::Field { .. } | Op::Complement { .. } | Op::Lit { .. } => true,
-            Op::Get { .. } | Op::Index { .. } | Op::Filter { .. } => self.traced(&n.args[0]),
+            Op::Get { .. } | Op::Index { .. } | Op::Filter { .. } | Op::Lookup { .. } => {
+                self.traced(&n.args[0])
+            }
             Op::Item { depth } => self.unit_scopes.get(*depth as usize).is_some_and(|s| s.1),
             _ => false,
         }
@@ -1258,6 +1675,11 @@ impl Checker<'_> {
                 self.unit_scopes.pop();
                 self.join_units(i, b, &n.at)
             }
+            Op::Lookup { .. } => {
+                self.units(&n.args[1]);
+                self.units(&n.args[0])
+            }
+            Op::MatchTag { .. } => self.case_units(n, &mut |ck, b| ck.units(b)),
             Op::Neg | Op::Rescale { .. } | Op::CastExact { .. } => self.units(&n.args[0]),
             // Explicit conversions: the unit changes as written by the author, the physical
             // dimension and the currency do not.
@@ -1294,6 +1716,27 @@ impl Checker<'_> {
                 UnitTag::default()
             }
         }
+    }
+
+    /// Unit tag of a `match_tag` node: `f` infers (or checks) each body with the case value in
+    /// scope. A currency that lives inside the case value has no location outside the body: it
+    /// is reported as unchecked instead of being compared with the wrong field.
+    fn case_units(&mut self, n: &Node, f: &mut dyn FnMut(&mut Self, &Node) -> UnitTag) -> UnitTag {
+        self.units(&n.args[0]);
+        let tr = self.traced(&n.args[0]);
+        let depth = self.unit_scopes.len() as u32;
+        let mut acc = UnitTag::default();
+        for a in &n.args[1..] {
+            self.unit_scopes.push((UnitTag::default(), tr));
+            let mut b = f(self, a);
+            self.unit_scopes.pop();
+            if matches!(&b.currency, Some((Some(d), _)) if *d == depth) {
+                b.currency = None;
+                self.unchecked(&a.at);
+            }
+            acc = self.join_units(acc, b, &n.at);
+        }
+        acc
     }
 
     /// Compare the inferred unit of an output with the target field's annotations, including
@@ -1340,9 +1783,31 @@ impl Checker<'_> {
         ty: &Ty,
         at: &str,
     ) -> UnitTag {
-        let structured = matches!(ty, Ty::Record { .. } | Ty::Vector { .. });
+        let ty = match ty {
+            Ty::Nullable { of } => of,
+            t => t,
+        };
+        let structured = matches!(
+            ty,
+            Ty::Record { .. } | Ty::Vector { .. } | Ty::TaggedUnion { .. }
+        );
+        // A constructed union case is checked like a record of that case.
+        let as_record = match (&n.op, ty) {
+            (Op::Record { names }, Ty::Record { fields, .. }) => Some((names, fields)),
+            (Op::Tagged { tag, names, .. }, Ty::TaggedUnion { cases, .. }) => {
+                match cases.iter().find(|c| &c.tag == tag).map(|c| &c.ty) {
+                    Some(Ty::Record { fields, .. }) => Some((names, fields)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         match (&n.op, ty) {
-            (Op::Record { names }, Ty::Record { fields, .. }) => {
+            (Op::MatchTag { .. }, _) if structured => {
+                return self.case_units(n, &mut |ck, b| ck.check_units_ty(b, ann, ty, at));
+            }
+            _ if as_record.is_some() => {
+                let (names, fields) = as_record.expect("checked");
                 let mut tags = vec![];
                 for (name, a) in names.iter().zip(&n.args) {
                     match fields.iter().find(|x| &x.name == name) {
@@ -1448,6 +1913,15 @@ impl Checker<'_> {
             }
             (Ty::Vector { item: a, .. }, Ty::Vector { item: b, .. }) => {
                 self.compare_nested(a, b, &format!("{at}/*"));
+            }
+            (Ty::Nullable { of }, t) => self.compare_nested(of, t, at),
+            (s, Ty::Nullable { of }) => self.compare_nested(s, of, at),
+            (Ty::TaggedUnion { cases: a, .. }, Ty::TaggedUnion { cases: b, .. }) => {
+                for x in b {
+                    if let Some(c) = a.iter().find(|c| c.tag == x.tag) {
+                        self.compare_nested(&c.ty, &x.ty, &format!("{at}/<{}>", x.tag));
+                    }
+                }
             }
             _ => {}
         }
@@ -1766,6 +2240,8 @@ pub fn type_nodes(t: &Ty) -> usize {
     1 + match t {
         Ty::Record { fields, .. } => fields.iter().map(|f| type_nodes(&f.ty)).sum(),
         Ty::Vector { item, .. } => type_nodes(item),
+        Ty::Nullable { of } => type_nodes(of),
+        Ty::TaggedUnion { cases, .. } => cases.iter().map(|c| type_nodes(&c.ty)).sum(),
         _ => 0,
     }
 }
@@ -1794,6 +2270,12 @@ fn open_records(t: &Ty) -> Vec<(String, Option<String>)> {
                 }
             }
             Ty::Vector { item, .. } => go(item, &format!("{p}[]"), false, out),
+            Ty::Nullable { of } => go(of, p, false, out),
+            Ty::TaggedUnion { cases, .. } => {
+                for c in cases {
+                    go(&c.ty, &format!("{p}<{}>", c.tag), false, out);
+                }
+            }
             _ => {}
         }
     }
@@ -1817,6 +2299,12 @@ fn pii_paths(f: &Field, p: &str) -> Vec<String> {
                 }
             }
             Ty::Vector { item, .. } => go(item, &format!("{p}[]"), out),
+            Ty::Nullable { of } => go(of, p, out),
+            Ty::TaggedUnion { cases, .. } => {
+                for c in cases {
+                    go(&c.ty, &format!("{p}<{}>", c.tag), out);
+                }
+            }
             _ => {}
         }
     }
@@ -1869,6 +2357,12 @@ fn narrowed_numbers(t: &Ty) -> (Vec<String>, Vec<(String, u32)>) {
                 }
             }
             Ty::Vector { item, .. } => go(item, &format!("{p}[]"), ints, decs),
+            Ty::Nullable { of } => go(of, p, ints, decs),
+            Ty::TaggedUnion { cases, .. } => {
+                for c in cases {
+                    go(&c.ty, &format!("{p}<{}>", c.tag), ints, decs);
+                }
+            }
             _ => {}
         }
     }
@@ -1903,6 +2397,12 @@ fn equality_relations(t: &Ty) -> Vec<(String, String)> {
                 }
             }
             Ty::Vector { item, .. } => go(item, &format!("{p}[]"), out),
+            Ty::Nullable { of } => go(of, p, out),
+            Ty::TaggedUnion { cases, .. } => {
+                for c in cases {
+                    go(&c.ty, &format!("{p}<{}>", c.tag), out);
+                }
+            }
             _ => {}
         }
     }
@@ -1935,6 +2435,15 @@ pub fn compile_with(
         Err(m) => return (None, vec![Diagnostic::error("SCHEMA_ENTITY", "/target", m)]),
     };
     for (side, t) in [("source", &src), ("target", &tgt)] {
+        // A type the runtime cannot honour (malformed union, pattern outside the certified
+        // regex subset) is refused, never given an approximate meaning.
+        for (p, m) in t.structure_errors() {
+            diags.push(Diagnostic::error(
+                "SCHEMA_TYPE_INVALID",
+                format!("/{side}/{p}"),
+                m,
+            ));
+        }
         let n = type_nodes(t);
         if n > limits.max_type_nodes {
             diags.push(Diagnostic::error(
@@ -2507,7 +3016,7 @@ pub fn compile_with(
         .map(|o| &o.node);
     for node in all_nodes {
         node.walk(&mut |x| {
-            if let Op::Filter { loss } | Op::Fold { loss } = &x.op {
+            if let Op::Filter { loss } | Op::Fold { loss } | Op::Join { loss, .. } = &x.op {
                 assumptions.push(format!("declared information loss at {}: {loss}", x.at));
             }
         });

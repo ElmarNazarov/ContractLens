@@ -1,11 +1,13 @@
 //! GraphQL SDL typed objects/enums (CL-FR-04). Object, input and enum types are modeled, and
 //! `extend type|input|enum` definitions are merged into them. Input fields that are nullable or
 //! have a default value may be omitted (not required); output fields are always present.
-//! Interfaces, unions, `Float` and unknown custom scalars are retained as opaque.
+//! A union of object types is a tagged union whose discriminator is `__typename` (the field a
+//! client selects to tell the members apart) with the member type names as tags. Interfaces,
+//! `Float` and unknown custom scalars are retained as opaque.
 //! Recursive object references are flagged (no implicit unrolling).
 use crate::ImportOptions;
 use contractlens_core::diag::Diagnostic;
-use contractlens_core::schema::{Field, OpaqueConstraint, SchemaIr, SourceLoc, Ty};
+use contractlens_core::schema::{Field, OpaqueConstraint, SchemaIr, SourceLoc, Ty, UnionCase};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Tok {
@@ -222,7 +224,7 @@ fn to_ty(t: &TRef, enums: &[String], objects: &[String], scalars: &[String]) -> 
             "Float" => Ty::Opaque {
                 reason: "GraphQL Float is binary floating point".into(),
             },
-            "DateTime" | "Timestamp" => Ty::Timestamp,
+            "DateTime" | "Timestamp" => Ty::timestamp(),
             "Date" => Ty::Date,
             other if enums.iter().any(|e| e == other) || objects.iter().any(|e| e == other) => {
                 Ty::Ref { name: other.into() }
@@ -313,6 +315,20 @@ fn enum_body(p: &mut P, extension: bool) -> Result<Vec<String>, Diagnostic> {
     Ok(vals)
 }
 
+/// Parse `[@dirs] [= A | B]` after a union name.
+fn union_body(p: &mut P) -> Result<Vec<String>, Diagnostic> {
+    p.directives()?;
+    let mut members = vec![];
+    if p.eat('=') {
+        p.eat('|');
+        members.push(p.name()?);
+        while p.eat('|') {
+            members.push(p.name()?);
+        }
+    }
+    Ok(members)
+}
+
 pub fn import(
     name: &str,
     text: &str,
@@ -333,6 +349,8 @@ pub fn import(
     // `extend type|input|enum` definitions, merged into their base once everything is parsed.
     let mut ext_objs: Vec<(String, Vec<FieldDef>, usize)> = vec![];
     let mut ext_enums: Vec<(String, Vec<String>, usize)> = vec![];
+    let mut unions: Vec<(String, Vec<String>)> = vec![];
+    let mut ext_unions: Vec<(String, Vec<String>, usize)> = vec![];
     while p.peek().is_some() {
         p.skip_desc();
         let line = p.line();
@@ -356,13 +374,16 @@ pub fn import(
                     });
                 }
             }
-            "extend" if matches!(p.peek(), Some(Tok::Name(k)) if ["type", "input", "enum"].contains(&k.as_str())) =>
+            "extend" if matches!(p.peek(), Some(Tok::Name(k)) if ["type", "input", "enum", "union"].contains(&k.as_str())) =>
             {
                 let sub = p.name().map_err(|d| vec![d])?;
                 let n = p.name().map_err(|d| vec![d])?;
                 if sub == "enum" {
                     let vals = enum_body(&mut p, true).map_err(|d| vec![d])?;
                     ext_enums.push((n, vals, line));
+                } else if sub == "union" {
+                    let members = union_body(&mut p).map_err(|d| vec![d])?;
+                    ext_unions.push((n, members, line));
                 } else {
                     let fields = type_body(&mut p, &mut s, &n).map_err(|d| vec![d])?;
                     ext_objs.push((n, fields, line));
@@ -380,23 +401,12 @@ pub fn import(
             }
             "union" => {
                 let n = p.name().map_err(|d| vec![d])?;
-                p.directives().map_err(|d| vec![d])?;
-                p.expect('=').map_err(|d| vec![d])?;
-                p.eat('|');
-                p.name().map_err(|d| vec![d])?;
-                while p.eat('|') {
-                    p.name().map_err(|d| vec![d])?;
-                }
-                s.entities.insert(
-                    n,
-                    Ty::Opaque {
-                        reason: "union types are not in the certified subset".into(),
-                    },
-                );
+                let members = union_body(&mut p).map_err(|d| vec![d])?;
+                unions.push((n, members));
             }
             "schema" | "extend" | "directive" => {
                 // Not part of the data shape (schema/directive definitions, or extensions of
-                // interfaces, unions and scalars, which are opaque anyway). Skip to the end of
+                // interfaces and scalars, which are opaque anyway). Skip to the end of
                 // the definition.
                 s.diagnostics.push(Diagnostic::info(
                     "GRAPHQL_SKIPPED",
@@ -430,7 +440,7 @@ pub fn import(
         let mut d = Diagnostic::warning(
             "GRAPHQL_EXTENSION_UNRESOLVED",
             n,
-            format!("extension of '{n}' has no matching object, input or enum definition"),
+            format!("extension of '{n}' has no matching object, input, enum or union definition"),
         );
         d.span = Some(contractlens_core::diag::Span { line, col: 1 });
         s.diagnostics.push(d);
@@ -451,8 +461,42 @@ pub fn import(
             None => orphan(&mut s, &n, line),
         }
     }
+    for (n, members, line) in ext_unions {
+        match unions.iter_mut().find(|u| u.0 == n) {
+            Some(u) => u.1.extend(members),
+            None => orphan(&mut s, &n, line),
+        }
+    }
     let enum_names: Vec<String> = enums.iter().map(|e| e.0.clone()).collect();
-    let obj_names: Vec<String> = objs.iter().map(|o| o.name.clone()).collect();
+    let mut obj_names: Vec<String> = objs.iter().map(|o| o.name.clone()).collect();
+    for (n, mut members) in unions {
+        members.sort();
+        members.dedup();
+        let is_object = |m: &String| objs.iter().any(|o| &o.name == m && !o.input);
+        let ty = if !members.is_empty() && members.iter().all(is_object) {
+            Ty::TaggedUnion {
+                discriminator: "__typename".into(),
+                cases: members
+                    .into_iter()
+                    .map(|m| UnionCase {
+                        ty: Ty::Ref { name: m.clone() },
+                        tag: m,
+                    })
+                    .collect(),
+            }
+        } else {
+            s.diagnostics.push(Diagnostic::warning(
+                "UNION_NOT_TAGGED",
+                n.clone(),
+                "union is kept opaque: not every member is an object type of this document",
+            ));
+            Ty::Opaque {
+                reason: "union with members that are not modeled object types".into(),
+            }
+        };
+        obj_names.push(n.clone());
+        s.entities.insert(n, ty);
+    }
     for (n, v) in enums {
         s.entities.insert(n, Ty::Enum { values: v });
     }

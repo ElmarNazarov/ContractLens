@@ -227,6 +227,10 @@ fn has_opaque(ty: &Ty) -> bool {
         Ty::Opaque { .. } | Ty::Ref { .. } => true,
         Ty::Record { fields, .. } => fields.iter().any(|f| has_opaque(&f.ty)),
         Ty::Vector { item, .. } => has_opaque(item),
+        Ty::Nullable { of } => has_opaque(of),
+        Ty::TaggedUnion { cases, .. } => cases
+            .iter()
+            .any(|c| !matches!(c.ty, Ty::Record { .. }) || has_opaque(&c.ty)),
         _ => false,
     }
 }
@@ -729,8 +733,27 @@ pub fn proj_eq(p: &PreserveIr, a: &Value, b: &Value) -> bool {
 /// would make that trust unsound, so it is outside the fragment.
 fn handoff_types_ok(prev: &Ty, next: &Ty) -> bool {
     match (prev, next) {
-        (Ty::Timestamp, Ty::Timestamp) | (Ty::Date, Ty::Date) => true,
-        (_, Ty::Timestamp | Ty::Date) => false,
+        (Ty::Timestamp { .. }, Ty::Timestamp { .. }) => prev.timestamp_within(next),
+        (Ty::Date, Ty::Date) => true,
+        (_, Ty::Timestamp { .. } | Ty::Date) => false,
+        (Ty::Nullable { of }, next) => handoff_types_ok(of, next),
+        (prev, Ty::Nullable { of }) => handoff_types_ok(prev, of),
+        // A case the next hop does not have is rejected by the encoded guard; one the previous
+        // hop does not have never arrives.
+        (
+            Ty::TaggedUnion {
+                discriminator: dp,
+                cases: pc,
+            },
+            Ty::TaggedUnion {
+                discriminator: dn,
+                cases: nc,
+            },
+        ) if dp == dn => nc.iter().all(|n| {
+            pc.iter()
+                .find(|p| p.tag == n.tag)
+                .is_none_or(|p| handoff_types_ok(&p.ty, &n.ty))
+        }),
         // A field the previous hop's record does not declare is absent if that record is
         // closed, but an open record may carry it with any value: then a temporal field of
         // the next source is not known to hold a parsed timestamp/date.
@@ -742,16 +765,18 @@ fn handoff_types_ok(prev: &Ty, next: &Ty) -> bool {
                 })
         }
         (Ty::Vector { item: pi, .. }, Ty::Vector { item: ni, .. }) => handoff_types_ok(pi, ni),
-        (_, Ty::Record { .. } | Ty::Vector { .. }) => !has_temporal(next),
+        (_, Ty::Record { .. } | Ty::Vector { .. } | Ty::TaggedUnion { .. }) => !has_temporal(next),
         _ => true,
     }
 }
 
 fn has_temporal(ty: &Ty) -> bool {
     match ty {
-        Ty::Timestamp | Ty::Date => true,
+        Ty::Timestamp { .. } | Ty::Date => true,
         Ty::Record { fields, .. } => fields.iter().any(|f| has_temporal(&f.ty)),
         Ty::Vector { item, .. } => has_temporal(item),
+        Ty::Nullable { of } => has_temporal(of),
+        Ty::TaggedUnion { cases, .. } => cases.iter().any(|c| has_temporal(&c.ty)),
         _ => false,
     }
 }
@@ -776,6 +801,10 @@ fn numeric_vars(v: &Sv, out: &mut Vec<String>) {
         Sv::N { t, .. } if t.starts_with('v') => out.push(t.clone()),
         Sv::Rec(m) => m.values().for_each(|s| numeric_vars(&s.v, out)),
         Sv::Vec { items, .. } => items.iter().for_each(|s| numeric_vars(&s.v, out)),
+        Sv::Union { cases, .. } => cases
+            .iter()
+            .flat_map(|c| c.fields.values())
+            .for_each(|s| numeric_vars(&s.v, out)),
         _ => {}
     }
 }
