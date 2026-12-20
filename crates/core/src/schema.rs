@@ -497,15 +497,17 @@ impl Ty {
         let mut hi = p - 1;
         lo = lo.max(crate::decimal::I64_MIN);
         hi = hi.min(crate::decimal::I64_MAX);
+        // A bound too large for exact arithmetic at this scale lies beyond every value of the
+        // type: on the excluding side it leaves an empty range, it is never ignored.
         if let Some(m) = min
             && let Ok((u, s)) = parse_decimal(m)
-            && let Some(v) = ceil_rescale(u, s, *scale)
+            && let Some(v) = ceil_rescale(u, s, *scale).or((u > 0).then_some(p))
         {
             lo = lo.max(v);
         }
         if let Some(m) = max
             && let Ok((u, s)) = parse_decimal(m)
-            && let Some(v) = floor_rescale(u, s, *scale)
+            && let Some(v) = floor_rescale(u, s, *scale).or((u < 0).then_some(-p))
         {
             hi = hi.min(v);
         }
