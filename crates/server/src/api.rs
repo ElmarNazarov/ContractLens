@@ -277,7 +277,45 @@ async fn guard(State(st): State<St>, req: Request, next: Next) -> Response {
         )
         .into_response();
     }
-    next.run(req).await
+    let api = req.uri().path().starts_with("/v1/");
+    let resp = next.run(req).await;
+    if api { as_problem(resp) } else { resp }
+}
+
+/// Every /v1 error is a problem document (§17.1). The router and the extractors answer an
+/// unknown route or method, a malformed query string or an oversized body with plain text;
+/// the status and headers (`Allow`) are kept, the body is replaced.
+fn as_problem(resp: Response) -> Response {
+    let status = resp.status();
+    if !(status.is_client_error() || status.is_server_error())
+        || resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|v| v.as_bytes().starts_with(b"application/problem+json"))
+    {
+        return resp;
+    }
+    let p = match status {
+        StatusCode::NOT_FOUND => Problem::not_found(),
+        StatusCode::METHOD_NOT_ALLOWED => Problem::new(
+            status,
+            "INVALID_INPUT",
+            "this resource does not support the request method",
+        ),
+        StatusCode::PAYLOAD_TOO_LARGE => Problem::new(
+            status,
+            "RESOURCE_LIMIT",
+            "the request body is larger than this server accepts",
+        ),
+        s if s.is_server_error() => Problem::new(s, "INTERNAL_ERROR", "internal error"),
+        s => Problem::new(s, "INVALID_INPUT", "malformed request path, query or body"),
+    };
+    let allow = resp.headers().get(header::ALLOW).cloned();
+    let mut out = p.into_response();
+    if let Some(a) = allow {
+        out.headers_mut().insert(header::ALLOW, a);
+    }
+    out
 }
 
 // ------------------------------------------------------------------ helpers

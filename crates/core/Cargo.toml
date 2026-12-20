@@ -16,6 +16,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
 serde_path_to_error = "0.1.20"
 sha2 = "0.11.3"
+schemars = { version = "1", default-features = false, features = ["derive", "std"], optional = true }
 yaml-rust2 = { version = "0.13.2", optional = true }
 
 [dev-dependencies]
@@ -24,3 +25,5 @@ proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 [features]
 default = ["yaml"]
 yaml = ["dep:yaml-rust2"]
+# JSON Schema derivation for the published contracts in schemas/ (SD-04); never in shipped builds.
+json-schema = ["dep:schemars"]

@@ -188,6 +188,13 @@ fn failure(code: &str, message: impl std::fmt::Display) -> Value {
     json!({"code": code, "message": message.to_string()})
 }
 
+/// An engine failure as a job error. The engine has codes of its own (the CLI's), so they go
+/// through the same mapping as API problems: job errors use the stable codes only (§17.1).
+fn engine_failure(f: contractlens_engine::Failure) -> Value {
+    let p = crate::problem::Problem::from(f);
+    failure(p.code, p.message)
+}
+
 /// Load the mapping versions of a job, re-checking at run time that their approval still
 /// stands (a revocation after enqueueing stops the job) and that the stored IR is intact.
 async fn load_irs(st: &St, ids: &[Value]) -> Result<Vec<(TransformIr, Value)>, Value> {
@@ -498,14 +505,14 @@ async fn compile(st: &St, _id: &str, job: &Value) -> Result<Value, Value> {
     })
     .await
     .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e.to_string()}))?
-    .map_err(|f| json!({"code": f.code, "message": f.message}))?;
+    .map_err(engine_failure)?;
     // Self-test the compiled module against the reference interpreter before publishing.
     let ir3 = ir.clone();
     let test =
         tokio::task::spawn_blocking(move || contractlens_engine::run_tests(&ir3, &[], 200, &[]))
             .await
             .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e.to_string()}))?
-            .map_err(|f| json!({"code": f.code, "message": f.message}))?;
+            .map_err(engine_failure)?;
     if !test.differential_mismatches.is_empty() {
         return Err(
             json!({"code": "UNSUPPORTED", "message": "compiled artifact disagrees with the reference interpreter; nothing published", "mismatches": test.differential_mismatches}),

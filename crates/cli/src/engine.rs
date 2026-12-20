@@ -401,6 +401,7 @@ pub fn write_files(out: &Path, files: &[(String, Vec<u8>)]) -> Res<()> {
 /// input and get of that result gives the same view (lens only); `invariant`: forward
 /// succeeds (target validation included) on `input`.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FixtureKind {
     #[default]
@@ -418,6 +419,7 @@ impl FixtureKind {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Fixture {
     pub name: String,
@@ -434,6 +436,7 @@ pub struct Fixture {
 pub const FIXTURES_FORMAT: &str = "contractlens.io/v1 Fixtures";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FixtureFile {
     /// Format tag ([`FIXTURES_FORMAT`]); absent in files written before it existed.

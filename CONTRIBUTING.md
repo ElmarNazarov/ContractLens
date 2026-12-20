@@ -12,8 +12,8 @@ ContractLens follows spec-driven development (Master spec §16). The short versi
    runtime or the wrappers do must match it (differential tests).
 4. **Update evidence.** Add the test to `docs/specifications/traceability.yaml`; run
    `python scripts/spec/check.py` (after a Master spec change, rerun the evidence, then
-   `python scripts/spec/check.py --stamp`). Public contract changes regenerate `schemas/openapi.json`
-   (`python scripts/gen-openapi.py`) in the same change (SD-04).
+   `python scripts/spec/check.py --stamp`). Changes of the API, the document formats or the MCP tools
+   regenerate `schemas/` (`just contracts`) in the same change; review that diff (SD-04).
 5. **Open a pull request** with the template filled in. CI must pass; a maintainer reviews the
    semantics. Agents and CI never stand in for that review (SD-08).
 

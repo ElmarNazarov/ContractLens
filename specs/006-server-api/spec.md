@@ -36,6 +36,6 @@ Governance surface (all project-scoped; non-members get 404, missing permission 
 - CL-NFR-15: Latency under 50 concurrent clients not load-tested.
 - CL-NFR-16: Worker crash recovery is tested in one process; killing a worker container of a running stack is not automated.
 - CL-T-33: Worker recovery is tested in one process, not by killing a container of a running stack.
-- SD-04: crates/server/tests/openapi.rs checks live responses for a subset of the documented operations only; the JSON Schemas listed in spec §10 (schema-ir, mapping, loss, obligation, result, bundle) are not published under schemas/.
+- SD-04: The previous release's contracts are not compared automatically for breaking changes: v1 stays additive by review of the schemas/ diff.
 
 Non-goals and decisions are recorded in `decisions.md`.

@@ -1,6 +1,8 @@
 //! Shared harness of the server integration tests (an in-process router over a temporary
 //! data directory, called without a network).
 #![allow(dead_code)]
+pub mod contract;
+
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use contractlens_server::{api, auth, state};
@@ -23,6 +25,8 @@ pub struct T {
     pub app: axum::Router,
     pub st: state::St,
     pub dir: std::path::PathBuf,
+    /// Operations answered so far, with success and with a problem.
+    pub seen: std::sync::Mutex<std::collections::BTreeSet<contract::Checked>>,
 }
 
 pub fn tmp(name: &str) -> std::path::PathBuf {
@@ -54,6 +58,7 @@ pub async fn app_idle_in(d: std::path::PathBuf, extra: Value) -> T {
             .layer(axum::middleware::from_fn(contractlens_server::middleware)),
         st,
         dir: d,
+        seen: Default::default(),
     }
 }
 
@@ -102,6 +107,20 @@ impl T {
         let status = r.status();
         let h = r.headers().clone();
         let bytes = r.into_body().collect().await.unwrap().to_bytes();
+        // Every response of every test is checked against the published contract (SD-04).
+        let path = uri.split('?').next().unwrap();
+        if path.starts_with("/v1/") && path != "/v1/openapi.json" {
+            let media = h
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            let checked = contract::contract()
+                .response(method, path, status.as_u16(), media, &bytes)
+                .unwrap_or_else(|e| panic!("response breaks schemas/openapi.json: {e}"));
+            if let Some(c) = checked {
+                self.seen.lock().unwrap().insert(c);
+            }
+        }
         (status, bytes.to_vec(), h)
     }
 

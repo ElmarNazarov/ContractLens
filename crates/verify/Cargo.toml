@@ -12,7 +12,12 @@ workspace = true
 contractlens-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
+schemars = { version = "1", default-features = false, features = ["derive", "std"], optional = true }
 
 # OS resource limits for the solver child process (CL-NFR-13, ADR-0002).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[features]
+# JSON Schema derivation for the published contracts in schemas/ (SD-04); never in shipped builds.
+json-schema = ["dep:schemars", "contractlens-core/json-schema"]

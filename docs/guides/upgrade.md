@@ -10,7 +10,7 @@ verification results. Treat an upgrade as a reviewed change, and follow the step
 | Solver or encoder | Results record the solver identity. The strict gate flags a result as stale (exit 4) when the mapping or schemas change. It does not flag a toolchain change. | Re-run verification after every upgrade, before gating. |
 | WASM runtime | Adapters pin the runtime digest. A new runtime has a new digest. | Recompile adapters. Bundles keep the digest they were built with. |
 | DSL `apiVersion` | Only `contractlens.io/v1` exists. A future version would be listed in the release notes. | Mappings with an unsupported `apiVersion` are rejected, never reinterpreted. |
-| REST API | v1 is additive-only. Breaking changes need a new version (spec §9). | Check `schemas/openapi.json` in the release diff. |
+| REST API | v1 is additive-only. Breaking changes need a new version (spec §9). | Check `schemas/openapi.json` in the release diff; the other files in `schemas/` do the same for documents and MCP tools. |
 | PostgreSQL schema | Migrations are additive (`CREATE ... IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`). The applied version is recorded in `cl_schema_version`. | Back up first. Migrations run when the API starts. |
 | Signed bundles | The manifest format is v1. Older bundles keep verifying with their trusted key. | Keep the trusted public keys of past releases. |
 

@@ -1,0 +1,79 @@
+{
+  "$id": "https://contractlens.io/schemas/result/result.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Identity of a stored verification result and the digests it is bound to: `results --json`, and `meta.json` of a stored result.",
+  "properties": {
+    "createdAt": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "id": {
+      "type": "string"
+    },
+    "irDigests": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "kind": {
+      "description": "`verification` or `composition`.",
+      "enum": [
+        "verification",
+        "composition"
+      ],
+      "type": "string"
+    },
+    "mappingDigests": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "mappingPaths": {
+      "description": "Mapping files relative to the project root (used for staleness checks).",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "name": {
+      "type": "string"
+    },
+    "sourceSchemaDigests": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "targetSchemaDigests": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "verdict": {
+      "enum": [
+        "verified",
+        "rejected",
+        "inconclusive"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "kind",
+    "name",
+    "createdAt",
+    "mappingPaths",
+    "mappingDigests",
+    "irDigests",
+    "sourceSchemaDigests",
+    "targetSchemaDigests",
+    "verdict"
+  ],
+  "title": "ContractLens stored result v1",
+  "type": "object"
+}

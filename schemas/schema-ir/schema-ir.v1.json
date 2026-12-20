@@ -1,0 +1,590 @@
+{
+  "$defs": {
+    "Annotations": {
+      "additionalProperties": false,
+      "properties": {
+        "authority": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "currencyField": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dimension": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "equality": {
+          "description": "Approved equality relation name (e.g. \"exact\", \"case-insensitive\" — only \"exact\" is certified).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identity": {
+          "type": "boolean"
+        },
+        "meaning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pii": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Diagnostic": {
+      "description": "A diagnostic with a stable machine code, a JSON-pointer like location inside the\nsource document, and a line/column span when the front-end tracked one.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "default": "",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "span": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Span"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "message",
+        "path"
+      ],
+      "type": "object"
+    },
+    "Field": {
+      "properties": {
+        "annotations": {
+          "$ref": "#/$defs/Annotations"
+        },
+        "default": true,
+        "deprecated": {
+          "description": "Declared deprecated by the source schema (JSON Schema/OpenAPI `deprecated`, GraphQL\n`@deprecated`, OData `Core.Revisions`). Informational: it never changes the domain, but\nschema drift reports a change of it (CL-FR-26).",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nullable": {
+          "default": false,
+          "type": "boolean"
+        },
+        "required": {
+          "default": false,
+          "type": "boolean"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceLoc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/Ty"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "required",
+        "nullable"
+      ],
+      "type": "object"
+    },
+    "OpaqueConstraint": {
+      "description": "A source constraint the importer did not model. Retained with its location so that\nit is never silently removed (CL-FR-03, §11 \"Schema unsupported but ignored\").",
+      "properties": {
+        "keyword": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "value": true
+      },
+      "required": [
+        "path",
+        "keyword",
+        "value",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ],
+      "type": "string"
+    },
+    "SourceLoc": {
+      "properties": {
+        "line": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pointer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pointer"
+      ],
+      "type": "object"
+    },
+    "Span": {
+      "properties": {
+        "col": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line",
+        "col"
+      ],
+      "type": "object"
+    },
+    "Ty": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bool",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "int",
+              "type": "string"
+            },
+            "max": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "min": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Exact decimal represented as scaled integer `units * 10^-scale`.",
+          "properties": {
+            "kind": {
+              "const": "decimal",
+              "type": "string"
+            },
+            "max": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxFractionDigits": {
+              "description": "Domain narrowing: at most this many fraction digits are significant.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "min": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "precision": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "scale": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "precision",
+            "scale"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "enum",
+              "type": "string"
+            },
+            "values": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "format": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "string",
+              "type": "string"
+            },
+            "maxLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pattern": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "External identifier; compared as exact strings (leading zeros significant).",
+          "properties": {
+            "kind": {
+              "const": "identifier",
+              "type": "string"
+            },
+            "maxLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "namespace": {
+              "default": "",
+              "type": "string"
+            },
+            "pattern": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "namespace"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "RFC 3339 timestamp with explicit offset.",
+          "properties": {
+            "kind": {
+              "const": "timestamp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ISO calendar date YYYY-MM-DD.",
+          "properties": {
+            "kind": {
+              "const": "date",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "closed": {
+              "type": "boolean"
+            },
+            "fields": {
+              "items": {
+                "$ref": "#/$defs/Field"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "record",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "fields"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/Ty"
+            },
+            "kind": {
+              "const": "vector",
+              "type": "string"
+            },
+            "maxLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minLen": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unique": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Type of the `null` literal (internal).",
+          "properties": {
+            "kind": {
+              "const": "null",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "ref",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Construct that the importer could not represent. Never silently dropped.",
+          "properties": {
+            "kind": {
+              "const": "opaque",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$id": "https://contractlens.io/schemas/schema-ir/schema-ir.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Canonical form of an imported schema (CL-FR-07), as `schema inspect --json`, the REST API and bundles carry it. Constructs the importer cannot represent are kept in `unsupported` or as `opaque` types.",
+  "properties": {
+    "deprecatedValues": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "description": "Enum values declared deprecated, by enum entity name (GraphQL `@deprecated` on a value,\nOData `Core.Revisions` on a member). Informational, like [`Field::deprecated`].",
+      "type": "object"
+    },
+    "diagnostics": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "type": "array"
+    },
+    "entities": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Ty"
+      },
+      "type": "object"
+    },
+    "format": {
+      "type": "string"
+    },
+    "formatVersion": {
+      "default": "",
+      "type": "string"
+    },
+    "kind": {
+      "const": "contractlens.schema-ir/v1",
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "root": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sourceDigest": {
+      "type": "string"
+    },
+    "unsupported": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/OpaqueConstraint"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "kind",
+    "name",
+    "format",
+    "formatVersion",
+    "sourceDigest",
+    "entities",
+    "unsupported",
+    "diagnostics"
+  ],
+  "title": "ContractLens schema IR v1",
+  "type": "object"
+}

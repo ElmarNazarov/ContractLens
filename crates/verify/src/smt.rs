@@ -344,6 +344,7 @@ pub struct VarInfo {
 
 /// Proof profile bounds (CL-NFR-03).
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub max_vector_items: u32,

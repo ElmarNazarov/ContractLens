@@ -25,6 +25,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 clap = { version = "4.6.10", features = ["derive"] }
 hex = "0.4"
+schemars = { version = "1", default-features = false, features = ["derive", "std"], optional = true }
+
+[features]
+# JSON Schema derivation for the published contracts in schemas/ (SD-04); never in shipped builds.
+json-schema = ["dep:schemars", "contractlens-core/json-schema", "contractlens-verify/json-schema"]
 
 # Cancellation by signal (src/cancel.rs).
 [target.'cfg(unix)'.dependencies]
@@ -44,3 +49,7 @@ path = "src/bin/perf/main.rs"
 
 [dev-dependencies]
 wat = "1"
+# JSON Schema 2020-12 validator; 0.6.1 adds a dependency outside the licence policy (deny.toml).
+boon = "=0.6.0"
+# Tests and the gen-schemas example build this crate with the schema derivation enabled.
+contractlens-cli = { path = ".", features = ["json-schema"] }
