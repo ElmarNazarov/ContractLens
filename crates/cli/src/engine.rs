@@ -1417,7 +1417,7 @@ pub fn export_bundle_with(
     if let Some(p) = opts.project {
         let pol = serde_json::to_value(p.policy()).expect("policy");
         policy_refs.push(json!({"name": "project-policy", "digest": contractlens_core::digest::sha256(canonical_json(&pol).as_bytes())}));
-        let g = gate(p, stored, false);
+        let g = gate(p, stored, false, solver.map(|s| &s.info));
         if g.stale {
             stale = true;
             stale_reason = Some(g.reasons.join("; "));

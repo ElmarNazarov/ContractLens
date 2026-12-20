@@ -152,6 +152,8 @@ impl Plugin {
         s.entities = entities;
         s.root = root;
         s.diagnostics = diags;
+        // The entity graph gets the same cycle, depth and expansion checks as built-in importers.
+        let mut s = contractlens_import::finish(s);
         s.diagnostics.push(Diagnostic::warning(
             "PLUGIN_IMPORT",
             "",

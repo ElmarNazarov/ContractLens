@@ -8,8 +8,8 @@ Plugins are import-free WASM modules pinned by SHA-256 in the project file, run 
 
 | ID | Requirement | Status |
 |---|---|---|
-| CL-FR-35 | Plugin/certification — typed schema import/runtime adapters pinned; unproved plugin op in proof yields UNKNOWN | partial |
-| CL-T-31 | provider opt-in policy, unapproved plugin op UNKNOWN and malicious install deny (FR34/35) | covered |
+| CL-FR-35 | Plugin/certification — typed schema import/runtime adapters pinned; unproved plugin op in proof yields UNKNOWN | implemented |
+| CL-T-31 | provider opt-in policy, unapproved plugin op UNKNOWN and malicious install deny (FR34/35) | verified |
 
 ## Known gaps
 

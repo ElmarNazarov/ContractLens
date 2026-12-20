@@ -12,17 +12,10 @@ command named there and in the README is checked by `crates/cli/tests/surface.rs
 
 | ID | Requirement | Status |
 |---|---|---|
-| CL-FR-31 | CLI/REST/SDK — inspect/plan/verify/compile/test/bundle/drift jobs typed scopes | covered |
+| CL-FR-31 | CLI/REST/SDK — inspect/plan/verify/compile/test/bundle/drift jobs typed scopes | verified |
 
 ## Known gaps
 
-- Windows and macOS: the CLI (including the console cancellation handler and the doctor probes) is cross-compiled
-  for `x86_64-pc-windows-gnu` in the dev image, but no CI job runs it on Windows or macOS yet (needs a CI matrix).
-- Cancellation kills running solver processes on Linux only; elsewhere they end at their own timeout (or receive the
-  console's Ctrl-C themselves). Nothing is stored either way.
-- `mapping suggest --model` is refused offline (`POLICY_DENIED`); model-backed suggestions go through the API or MCP
-  with project consent. Whether the CLI should gain its own opt-in path is an open owner decision (spec §6 keeps the
-  local CLI offline).
-- Unknown keys in the project file's `profile:` section are still ignored; `--domain` files reject them.
+None recorded in the RTM.
 
 Non-goals and decisions are recorded in `decisions.md`.

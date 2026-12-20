@@ -6,15 +6,15 @@
 
 ## Strategy
 
-- Node tests in `web/tests/` for the i18n catalogues and mapping helpers; `npx next build` in CI.
+- Vitest in `web/tests/unit` (catalogues, view models, components), Playwright with axe in `web/tests/e2e`, and the production build.
 - Accessibility and keyboard tests are planned (Playwright + axe) and tracked by the web stream.
 
 ## Requirements and their acceptance tests
 
 | Requirement | Kind | Acceptance tests (spec §19) | Where the tests live |
 |---|---|---|---|
-| CL-FR-32 | acceptance | CL-T-30 | `web/tests/i18n.test.mjs`; `web/app/jobs/[id]/page.tsx`; `web/tests/mapping.test.mjs` |
-| CL-NFR-19 | gate / measurement | — | `web/tests/i18n.test.mjs` |
+| CL-FR-32 | acceptance | CL-T-30 | `web/tests/unit/components.test.tsx`; `web/tests/unit/verdict.test.ts`; `web/tests/e2e/screens.spec.ts`; `web/tests/e2e/walkthrough.spec.ts` |
+| CL-NFR-19 | gate / measurement | — | `web/tests/unit/i18n.test.ts`; `web/tests/e2e/screens.spec.ts` |
 
 Acceptance tests owned by another feature folder but required here: CL-T-30 (specs/007-mcp).
 

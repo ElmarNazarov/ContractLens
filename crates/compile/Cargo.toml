@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 contractlens-core = { path = "../core" }
+contractlens-import = { path = "../import" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "runtime", "std"] }

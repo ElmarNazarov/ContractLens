@@ -186,8 +186,9 @@ pub fn sandbox_self_test(rt: &[u8]) -> Result<String, String> {
     let limits = host::Limits {
         fuel: 50_000_000,
         memory_bytes: 32 * 1024 * 1024,
+        ..host::Limits::default()
     };
-    let mut a = host::Artifact::load(rt, &limits)?;
+    let a = host::Artifact::load(rt, &limits)?;
     a.info()?;
     Ok(format!(
         "runtime instantiated without imports and answered under fuel {} and memory {}",

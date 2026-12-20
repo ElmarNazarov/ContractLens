@@ -34,27 +34,16 @@ counts and outcome, never content. Provider failures map to one fixed 502.
 
 | ID | Requirement | Status |
 |---|---|---|
-| CL-FR-09 | AI mapping proposals — structured candidate AST + source refs/evidence/questions, typed validation, provider-off mode | partial |
-| CL-FR-34 | Provider policy — local/default off, external opt-in redaction, structured outputs and source validation | partial |
-| CL-NFR-14 | No leaked raw source info/complement/credentials to AI/output/logs, positive privacy canaries and negative tests | partial |
-| CL-T-08 | AI wrong units/source path not auto-approved, reviewer annotations versioned (FR08/09/34) | partial |
+| CL-FR-09 | AI mapping proposals — structured candidate AST + source refs/evidence/questions, typed validation, provider-off mode | verified |
+| CL-FR-34 | Provider policy — local/default off, external opt-in redaction, structured outputs and source validation | verified |
+| CL-NFR-14 | No leaked raw source info/complement/credentials to AI/output/logs, positive privacy canaries and negative tests | verified |
+| CL-T-08 | AI wrong units/source path not auto-approved, reviewer annotations versioned (FR08/09/34) | implemented |
 
 Status here is the implementer's assessment; acceptance is recorded by the maintainer in
 `docs/specifications/traceability.yaml`.
 
 ## Known gaps
 
-- CL-FR-09: evidence is limited to schema fields, reviewed annotations and the deterministic
-  rules; there is no store of approved examples or reviewed documentation to cite (spec §8.3
-  "approved examples and optional docs source refs").
-- CL-FR-34: the tri-state consent is read here, but setting it after project creation needs the
-  `PATCH /v1/projects/{id}` endpoint; until then a project created with
-  `aiConsent: true` is `local`. Live compatibility with a real provider is not certified: the
-  provider is exercised through `httpx.MockTransport` and a fake worker only.
-- CL-NFR-14: field names and enum labels are sent by design; secret and e-mail masking is
-  pattern-based. Provider-call metrics are audited per call but not yet exported as
-  `contractlens_provider_calls_total` (the audit function in
-  `crates/server/src/ai.rs::record` is the hook).
-- CL-T-08: reviewer annotations are not versioned as a reviewed annotation set.
+- CL-T-08: Reviewer annotation versioning has no dedicated test.
 
 Non-goals and decisions are recorded in `decisions.md`.

@@ -10,9 +10,10 @@
 //! malformed result).
 use crate::abi::ABI_VERSION;
 use serde_json::Value as J;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use wasmtime::{Config, Engine, Instance, Module, ResourceLimiter, Store, Trap};
+use wasmtime::{Config, Engine, Instance, Module, ResourceLimiter, Store, Trap, UpdateDeadline};
 
 /// Epoch tick of the shared engine: wall-clock deadlines have this granularity.
 const TICK: Duration = Duration::from_millis(10);
@@ -69,6 +70,8 @@ pub enum HostError {
     Trap(String),
     /// The module violates the artifact ABI or the sandbox rules (`E_ABI`).
     Abi(String),
+    /// The caller cancelled the call (`E_CANCELLED`); checked at every epoch tick.
+    Cancelled,
 }
 
 impl HostError {
@@ -77,6 +80,7 @@ impl HostError {
             HostError::Limit { .. } => "E_LIMIT",
             HostError::Trap(_) => "E_TRAP",
             HostError::Abi(_) => "E_ABI",
+            HostError::Cancelled => "E_CANCELLED",
         }
     }
     pub fn is_limit(&self) -> bool {
@@ -98,6 +102,7 @@ impl std::fmt::Display for HostError {
             }
             HostError::Trap(m) => write!(f, "E_TRAP: guest trapped: {m}"),
             HostError::Abi(m) => write!(f, "E_ABI: {m}"),
+            HostError::Cancelled => write!(f, "E_CANCELLED: the call was cancelled"),
         }
     }
 }
@@ -174,6 +179,10 @@ pub fn compile(wasm: &[u8]) -> Result<Module, HostError> {
 struct Guard {
     memory_limit: usize,
     memory_denied: bool,
+    /// Epoch ticks left before the wall-clock budget is exhausted.
+    ticks_left: u64,
+    cancel: Option<Arc<AtomicBool>>,
+    cancelled: bool,
 }
 
 impl ResourceLimiter for Guard {
@@ -212,6 +221,7 @@ impl ResourceLimiter for Guard {
 
 fn classify(store: &Store<Guard>, e: wasmtime::Error, limits: &Limits) -> HostError {
     match e.downcast_ref::<Trap>() {
+        Some(Trap::Interrupt) if store.data().cancelled => HostError::Cancelled,
         Some(Trap::OutOfFuel) => HostError::limit(
             LimitKind::Fuel,
             format!("fuel budget {} exhausted", limits.fuel),
@@ -244,6 +254,21 @@ pub fn run_export(
     export: &str,
     input: Option<&[u8]>,
 ) -> Result<Vec<u8>, HostError> {
+    run_export_cancellable(module, limits, export, input, None)
+}
+
+/// [`run_export`] with a cancellation flag: setting it stops the guest at the next epoch tick
+/// ([`TICK`]) with [`HostError::Cancelled`]; a flag already set refuses the call.
+pub fn run_export_cancellable(
+    module: &Module,
+    limits: &Limits,
+    export: &str,
+    input: Option<&[u8]>,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<Vec<u8>, HostError> {
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Err(HostError::Cancelled);
+    }
     if let Some(b) = input
         && (b.len() > limits.memory_bytes || u32::try_from(b.len()).is_err())
     {
@@ -261,14 +286,29 @@ pub fn run_export(
         Guard {
             memory_limit: limits.memory_bytes,
             memory_denied: false,
+            ticks_left: limits.timeout_ms.div_ceil(TICK.as_millis() as u64).max(1),
+            cancel: cancel.cloned(),
+            cancelled: false,
         },
     );
     store.limiter(|g| g);
     store
         .set_fuel(limits.fuel)
         .map_err(|e| HostError::Abi(e.to_string()))?;
-    store.set_epoch_deadline(limits.timeout_ms.div_ceil(TICK.as_millis() as u64).max(1) + 1);
-    store.epoch_deadline_trap();
+    // One tick at a time: every tick checks the cancellation flag, then the time budget.
+    store.set_epoch_deadline(1);
+    store.epoch_deadline_callback(|mut s| {
+        let g = s.data_mut();
+        if g.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+            g.cancelled = true;
+            return Ok(UpdateDeadline::Interrupt);
+        }
+        if g.ticks_left == 0 {
+            return Ok(UpdateDeadline::Interrupt);
+        }
+        g.ticks_left -= 1;
+        Ok(UpdateDeadline::Continue(1))
+    });
     let inst = Instance::new(&mut store, module, &[]).map_err(|e| classify(&store, e, limits))?;
     let memory = inst
         .get_memory(&mut store, "memory")
