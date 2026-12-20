@@ -472,20 +472,24 @@ pub async fn http_layer(req: Request, next: Next) -> Response {
 
 // ------------------------------------------------------------------ exposition
 
-/// Bytes in the local content-addressed store, recomputed at most once a minute.
+/// Bytes in the local content-addressed store, recomputed at most once a minute (0 when the
+/// objects live in an S3 bucket: measure the bucket there).
 fn cas_bytes(st: &St) -> u64 {
+    let Some(dir) = st.cas.dir() else {
+        return 0;
+    };
     static CACHE: Mutex<Option<(std::time::Instant, std::path::PathBuf, u64)>> = Mutex::new(None);
     let mut c = match CACHE.lock() {
         Ok(c) => c,
         Err(_) => return 0,
     };
     if let Some((at, p, n)) = c.as_ref()
-        && *p == st.cas
+        && *p == dir
         && at.elapsed() < std::time::Duration::from_secs(60)
     {
         return *n;
     }
-    let n = std::fs::read_dir(&st.cas)
+    let n = std::fs::read_dir(dir)
         .map(|rd| {
             rd.flatten()
                 .filter_map(|e| e.metadata().ok())
@@ -494,7 +498,7 @@ fn cas_bytes(st: &St) -> u64 {
                 .sum()
         })
         .unwrap_or(0);
-    *c = Some((std::time::Instant::now(), st.cas.clone(), n));
+    *c = Some((std::time::Instant::now(), dir.to_path_buf(), n));
     n
 }
 

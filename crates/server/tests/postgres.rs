@@ -5,7 +5,7 @@
 //! CONTRACTLENS_TEST_DATABASE_URL; without it the tests are skipped.
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use contractlens_server::{api, db, quota, state};
+use contractlens_server::{api, db, migrate, quota, state};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -72,7 +72,7 @@ async fn v1_databases_upgrade_once_even_when_replicas_start_together() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(v, db::known_schema_version());
+    assert_eq!(v, migrate::SCHEMA_VERSION);
     assert!(v >= 2);
     let (rows,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM cl_schema_version")
         .fetch_one(&pool)
@@ -104,7 +104,7 @@ async fn a_schema_newer_than_the_binary_is_refused() {
     db::PgDb::connect(&url, None).await.unwrap();
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
     sqlx::query("INSERT INTO cl_schema_version (version) VALUES ($1)")
-        .bind(db::known_schema_version() + 1)
+        .bind(migrate::SCHEMA_VERSION + 1)
         .execute(&pool)
         .await
         .unwrap();
@@ -115,7 +115,7 @@ async fn a_schema_newer_than_the_binary_is_refused() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(v, db::known_schema_version() + 1);
+    assert_eq!(v, migrate::SCHEMA_VERSION + 1);
     pool.close().await;
 }
 

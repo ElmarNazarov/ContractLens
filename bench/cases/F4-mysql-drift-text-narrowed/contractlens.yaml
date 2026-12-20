@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F4-mysql-drift-text-narrowed",
+ "schemas": {
+  "old": {
+   "file": "old.sql"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

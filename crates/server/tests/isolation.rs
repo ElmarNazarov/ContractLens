@@ -134,14 +134,16 @@ async fn objects(t: &T, a: &str) -> BTreeMap<&'static str, String> {
 }
 
 /// Routes not scoped to a project: discovery, the project list and creation, and the
-/// signature-authenticated webhook receiver.
-const UNSCOPED: [&str; 6] = [
+/// signature-authenticated webhook receiver, and the maintenance run for instance operators
+/// (403 for everyone else: `retention.rs`).
+const UNSCOPED: [&str; 7] = [
     "/v1/capabilities",
     "/v1/toolchains",
     "/v1/worker-pools",
     "/v1/projects",
     "/v1/webhooks/{provider}",
     "/v1/health",
+    "/v1/maintenance/run",
 ];
 
 /// Every scoped operation of the API document with project A's ids substituted. A route

@@ -1,0 +1,16 @@
+{
+ "id": "F3-mysql-invalid-complement",
+ "category": "formats_lens_or_approved_loss",
+ "kind": "verify",
+ "expect": {
+  "check": "error"
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the complement names a column that does not exist",
+ "formats": [
+  "mysql"
+ ],
+ "holdout": true
+}

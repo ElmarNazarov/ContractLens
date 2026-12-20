@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+name: null-default
+source: src#Item
+target: tgt#T
+mode: preserve_selected
+preserve: [id, memo]
+mapping:
+  id: {op: field, path: id}
+  text: {op: coalesce, value: {op: field, path: memo}, on_missing: {op: lit, value: none}, on_null: {op: lit, value: none}}

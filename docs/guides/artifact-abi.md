@@ -100,6 +100,8 @@ sources against `abi::ERROR_CODES`).
 | `E_COMPLEMENT_CONFLICT` | wrapper store: the compare-and-set precondition failed (concurrent update) |
 | `E_RUNTIME` | the runtime module has no (valid) transform IR patched in |
 | `E_LIMIT` | a fuel, memory, time or input-size limit stopped the call |
+| `E_IR_INVALID` | the IR failed structural validation |
+| `E_CANCELLED` | the caller cancelled the call |
 | `E_TRAP` | the guest trapped for another reason |
 | `E_ABI` | the module violates the artifact ABI (imports, exports, ABI version, IR digest, result bounds) |
 

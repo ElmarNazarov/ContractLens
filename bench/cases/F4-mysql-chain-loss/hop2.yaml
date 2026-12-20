@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+name: hop2
+source: b#Item
+target: c#C
+mode: preserve_selected
+preserve: [id]
+mapping:
+  ref: {op: field, path: id}
+  code: {op: map_enum, value: {op: field, path: status}, cases: {new: p, paid: p, void: r}}

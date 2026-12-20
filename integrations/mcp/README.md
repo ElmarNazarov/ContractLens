@@ -60,7 +60,8 @@ contractlens-mcp --transport streamable-http --api https://contractlens.internal
 - stdio: the server process uses `CONTRACTLENS_API_TOKEN` for every call (none against a personal server on loopback).
 - Streamable HTTP: every request must carry `Authorization: Bearer <ContractLens API token>`. The MCP server checks the
   token against the API and forwards the caller's own token, so project scopes and roles apply per caller; a missing or
-  rejected token gets 401.
+  rejected token gets 401, and so does any token while the API cannot be reached. An MCP session can only be continued
+  with the token that opened it.
 - The supported flow is a static, per-user ContractLens API token (team mode `auth.tokens`, or a token from your identity
   provider that the API accepts). OAuth discovery, authorization-server metadata and dynamic client registration are not
   supported: no protected-resource metadata is served. (`issuer_url` is a required field of the SDK's auth settings; it is

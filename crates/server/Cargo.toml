@@ -10,8 +10,10 @@ name = "contractlens-server"
 path = "src/main.rs"
 
 [features]
-default = ["postgres"]
+default = ["postgres", "s3"]
 postgres = ["dep:sqlx"]
+# S3-compatible content-addressed store (team profile); the filesystem store is always built.
+s3 = ["dep:object_store"]
 
 [lints]
 workspace = true
@@ -36,6 +38,7 @@ uuid = { version = "1.29.3", features = ["v4"] }
 jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "json"], optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
+object_store = { version = "0.13.2", default-features = false, features = ["aws"], optional = true }
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "json", "env-filter"] }

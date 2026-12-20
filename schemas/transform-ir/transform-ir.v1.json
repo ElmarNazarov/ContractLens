@@ -144,6 +144,35 @@
       ],
       "type": "object"
     },
+    "InvariantIr": {
+      "description": "A declared semantic invariant or preserved relation R(x, f(x)) (CL-FR-10, spec §8.1).",
+      "properties": {
+        "at": {
+          "description": "JSON pointer of the DSL element it came from (`/invariants/0`, `/preserve/2`).",
+          "type": "string"
+        },
+        "id": {
+          "description": "Obligation id: `invariant:<name>` or `relation:<source path>`.",
+          "type": "string"
+        },
+        "node": {
+          "$ref": "#/$defs/Node",
+          "description": "Boolean expression over the record `{src: <source value>, out: <mapping output>}`.\nThe invariant holds for an input when it evaluates, without error, to `true`."
+        },
+        "rationale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "node"
+      ],
+      "type": "object"
+    },
     "Mode": {
       "oneOf": [
         {
@@ -1302,6 +1331,13 @@
           "type": "null"
         }
       ]
+    },
+    "invariants": {
+      "description": "Declared invariants and preserved relations R(x, f(x)), each a verifier obligation.",
+      "items": {
+        "$ref": "#/$defs/InvariantIr"
+      },
+      "type": "array"
     },
     "inverse": {
       "items": {

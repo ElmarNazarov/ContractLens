@@ -43,6 +43,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 name = "contractlens-bench"
 path = "src/bin/bench.rs"
 
+[[bin]]
+name = "contractlens-perf"
+path = "src/bin/perf/main.rs"
+
 [dev-dependencies]
 wat = "1"
 # JSON Schema 2020-12 validator; 0.6.1 adds a dependency outside the licence policy (deny.toml).

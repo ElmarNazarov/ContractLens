@@ -1,0 +1,20 @@
+{
+ "id": "F4-openapi-drift-enum-widened",
+ "category": "formats_drift_multihop",
+ "kind": "drift",
+ "expect": {
+  "exit": 3
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "drift": {
+  "old": "old.openapi.json",
+  "new": "new.openapi.json"
+ },
+ "note": "the new source value has no case",
+ "formats": [
+  "openapi"
+ ],
+ "holdout": true
+}

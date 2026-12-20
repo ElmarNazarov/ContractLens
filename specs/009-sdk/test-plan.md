@@ -8,6 +8,8 @@
 
 - `sdk/python/tests/test_sdk.py` and `sdk/typescript/test/sdk.test.mjs` run against a real server binary; CI fails if any test is skipped.
 - Negative cases: typed errors per problem code, idempotency replays.
+- `sdk/python/tests/test_client.py` covers, without a server, typed errors for every code and for answers that are not
+  problem documents, retries with the caller's idempotency key, paging, and polling with backoff and timeout.
 
 This folder owns no requirement ID; its behaviour is verified through the IDs listed in its spec.md scope.
 

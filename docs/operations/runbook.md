@@ -127,15 +127,16 @@ variables, so `docker inspect` and `/proc/<pid>/environ` do not reveal them.
 
 ## Backup and restore check
 
-Compose: `scripts/backup.sh [out-dir]` writes a PostgreSQL dump, an archive of the
-content-addressed store and `SHA256SUMS`; `scripts/backup.sh --restore <dir>` replaces the
-database and the store with a backup (api and worker are stopped meanwhile). Nothing leaves the
-machine. For Kubernetes, back up the PostgreSQL database and the `<release>-cas` volume with
-your platform's tools.
+Backups, restore, the drill, migrations and point-in-time recovery are described in
+[backup.md](backup.md). In short: `scripts/backup.sh` writes a verified backup of the database,
+the content-addressed store and the configuration; `scripts/backup.sh --verify <dir>` checks one
+and `--restore <dir>` verifies it, then swaps it in and keeps the previous state. The Compose
+`backup` profile and the Helm value `backup.enabled` run backups on a schedule. Nothing leaves
+the machine.
 
 Check a backup by restoring it into a scratch copy of the stack, never into production:
 
-1. `sha256sum -c SHA256SUMS` in the backup directory.
+1. `scripts/backup.sh --verify <dir>`.
 2. Start a second Compose project (`docker compose -p contractlens-check ...`) with fresh
    secrets, run `scripts/backup.sh --restore <dir>` against it.
 3. `/ready` is 200; `GET /v1/projects` lists the expected projects; download one bundle and
@@ -144,10 +145,14 @@ Check a backup by restoring it into a scratch copy of the stack, never into prod
 
 ## Retention and legal hold
 
-This version has no automated retention or legal hold: verification results, events, audit
-records, bundles and stored artifacts are kept until deleted. The audit log of a project can be
+Workers expire evidence, raw schema texts and audit records by the periods of each project's
+policy and collect content-addressed objects nothing references any more
+(`contractlens_retention_purged_total`, audit action `retention.expire`). Operators run it on
+demand with `POST /v1/maintenance/run` (`{"dryRun": true}` only counts). An Owner places a legal
+hold with `POST /v1/projects/{id}/legal-hold`: expiry skips the project and deletion is refused.
+Classes, periods and deletion: [backup.md](backup.md). The audit log of a project can be
 exported with `GET /v1/projects/{id}/audit/export` (NDJSON). Storage per project is bounded by
-`quotas.maxStorageBytesPerProject`.
+`quotas.maxStorageBytesPerProject`; expired texts and deleted revisions give their space back.
 
 ## Capacity
 

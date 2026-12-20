@@ -498,5 +498,965 @@
   "id": "E4-target-pattern-violated",
   "category": "unsupported_empty",
   "holdout": false
+ },
+ {
+  "id": "F1-openapi-rename-enum",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F1-openapi-native-int",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F1-openapi-minor-units",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F1-openapi-into-enum",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F1-openapi-into-numbers",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F1-openapi-nullable-kept",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F1-graphql-native-int",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F1-graphql-minor-units",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F1-graphql-into-enum",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F1-graphql-into-numbers",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F1-graphql-nullable-kept",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F1-graphql-rename-enum",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F1-postgresql-minor-units",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F1-postgresql-into-enum",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F1-postgresql-into-numbers",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F1-postgresql-nullable-kept",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F1-postgresql-rename-enum",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F1-postgresql-native-int",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F1-mysql-into-enum",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F1-mysql-into-numbers",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F1-mysql-nullable-kept",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F1-mysql-rename-enum",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F1-mysql-native-int",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F1-mysql-minor-units",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F1-odata-into-numbers",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F1-odata-nullable-kept",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F1-odata-rename-enum",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F1-odata-native-int",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F1-odata-minor-units",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F1-odata-into-enum",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F1-csv-nullable-kept",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F1-csv-rename-enum",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F1-csv-native-int",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F1-csv-minor-units",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F1-csv-into-enum",
+  "category": "formats_valid",
+  "holdout": true,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F1-csv-into-numbers",
+  "category": "formats_valid",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F2-openapi-enum-merge",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F2-openapi-int-overflow",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F2-openapi-text-narrow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F2-openapi-native-overflow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F2-openapi-null-default",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F2-openapi-inexact-minor-units",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F2-openapi-sum-into-column",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F2-graphql-int-overflow",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F2-graphql-text-narrow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F2-graphql-native-overflow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F2-graphql-null-default",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F2-graphql-first-item",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F2-graphql-sum-into-column",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F2-graphql-enum-merge",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F2-postgresql-text-narrow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F2-postgresql-native-overflow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F2-postgresql-null-default",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F2-postgresql-inexact-minor-units",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F2-postgresql-sum-into-column",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F2-postgresql-enum-merge",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F2-postgresql-int-overflow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F2-mysql-native-overflow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F2-mysql-null-default",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F2-mysql-inexact-minor-units",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F2-mysql-sum-into-column",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F2-mysql-enum-merge",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F2-mysql-int-overflow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F2-mysql-text-narrow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F2-odata-null-default",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F2-odata-inexact-minor-units",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F2-odata-sum-into-column",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F2-odata-enum-merge",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F2-odata-int-overflow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F2-odata-text-narrow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F2-odata-native-overflow",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F2-csv-inexact-minor-units",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F2-csv-sum-into-column",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F2-csv-enum-merge",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F2-csv-int-overflow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F2-csv-text-narrow",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F2-csv-native-overflow",
+  "category": "formats_counterexample",
+  "holdout": true,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F2-csv-null-default",
+  "category": "formats_counterexample",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F3-openapi-approved-merge",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F3-openapi-wrong-approval",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": true,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F3-openapi-lens",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F3-graphql-invalid-complement",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F3-graphql-lens",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": true,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F3-graphql-approved-merge",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F3-postgresql-lens",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F3-postgresql-approved-merge",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": true,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F3-postgresql-wrong-approval",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F3-mysql-approved-merge",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F3-mysql-invalid-complement",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": true,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F3-mysql-lens",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F3-odata-wrong-approval",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F3-odata-lens",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": true,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F3-odata-approved-merge",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F3-csv-lens",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F3-csv-approved-merge",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": true,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F3-csv-invalid-complement",
+  "category": "formats_lens_or_approved_loss",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F4-openapi-chain-ok",
+  "category": "formats_drift_multihop",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F4-openapi-drift-enum-widened",
+  "category": "formats_drift_multihop",
+  "holdout": true,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F4-graphql-drift-comment-only",
+  "category": "formats_drift_multihop",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F4-graphql-chain-loss",
+  "category": "formats_drift_multihop",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F4-postgresql-chain-ok",
+  "category": "formats_drift_multihop",
+  "holdout": true,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F4-postgresql-drift-precision-widened",
+  "category": "formats_drift_multihop",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F4-mysql-drift-text-narrowed",
+  "category": "formats_drift_multihop",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F4-mysql-chain-loss",
+  "category": "formats_drift_multihop",
+  "holdout": true,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F4-odata-chain-ok",
+  "category": "formats_drift_multihop",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F4-odata-drift-text-widened",
+  "category": "formats_drift_multihop",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F4-csv-drift-precision-narrowed",
+  "category": "formats_drift_multihop",
+  "holdout": true,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F4-csv-chain-loss",
+  "category": "formats_drift_multihop",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F5-openapi-unmodeled-constraint",
+  "category": "formats_unsupported_empty",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F5-openapi-empty-domain",
+  "category": "formats_unsupported_empty",
+  "holdout": true,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "F5-graphql-empty-domain",
+  "category": "formats_unsupported_empty",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F5-graphql-unmodeled-constraint",
+  "category": "formats_unsupported_empty",
+  "holdout": false,
+  "formats": [
+   "graphql"
+  ]
+ },
+ {
+  "id": "F5-postgresql-unmodeled-constraint",
+  "category": "formats_unsupported_empty",
+  "holdout": true,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F5-postgresql-empty-domain",
+  "category": "formats_unsupported_empty",
+  "holdout": false,
+  "formats": [
+   "postgresql"
+  ]
+ },
+ {
+  "id": "F5-mysql-empty-domain",
+  "category": "formats_unsupported_empty",
+  "holdout": false,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F5-mysql-unmodeled-constraint",
+  "category": "formats_unsupported_empty",
+  "holdout": true,
+  "formats": [
+   "mysql"
+  ]
+ },
+ {
+  "id": "F5-odata-unmodeled-constraint",
+  "category": "formats_unsupported_empty",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F5-odata-empty-domain",
+  "category": "formats_unsupported_empty",
+  "holdout": false,
+  "formats": [
+   "odata"
+  ]
+ },
+ {
+  "id": "F5-csv-empty-domain",
+  "category": "formats_unsupported_empty",
+  "holdout": true,
+  "formats": [
+   "csv"
+  ]
+ },
+ {
+  "id": "F5-csv-number-to-text",
+  "category": "formats_unsupported_empty",
+  "holdout": false,
+  "formats": [
+   "csv"
+  ]
  }
 ]
