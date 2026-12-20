@@ -13,5 +13,5 @@
     "build": "tsc -p .",
     "test": "tsc -p . && node --test test/*.test.mjs"
   },
-  "devDependencies": { "typescript": "5.9.3", "@types/node": "^22.0.0" }
+  "devDependencies": { "typescript": "7.0.2", "@types/node": "^22.0.0" }
 }
