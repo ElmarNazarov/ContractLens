@@ -218,7 +218,12 @@ impl Solver {
                         }
                         Ok(())
                     };
+                    // macOS refuses RLIMIT_AS with EINVAL and does not enforce it; there the
+                    // memory ceiling passed to the solver itself (-memory / --memory-mb) applies.
+                    #[cfg(not(target_os = "macos"))]
                     set(libc::RLIMIT_AS, bytes, bytes)?;
+                    #[cfg(target_os = "macos")]
+                    let _ = bytes;
                     set(libc::RLIMIT_CPU, cpu, cpu.saturating_add(5))?;
                     Ok(())
                 });
