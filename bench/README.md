@@ -33,3 +33,23 @@ solver) for comparison.
 See [`results/results.md`](results/results.md) and `results/results.json` (solver, profile and
 wall time included). AI suggestion quality is not part of the run: the provider is off by default
 and the benchmark is offline.
+
+## Artifact benchmarks
+
+```sh
+just bench-parity     # contractlens-bench --runtime-parity examples bench/cases --out bench/results
+just bench-compile    # contractlens-bench --compile examples --out bench/results
+```
+
+`--runtime-parity` compiles every example mapping and bench case, replays a generated corpus
+(legal samples, rule-derived edges, invalid payloads, lens snapshot cases) through the Rust WASM
+host, the generated Python package (`python -m unittest`) and the generated JS package
+(`node --test`), and writes `results/runtime-parity.json` with `runtimeParity` per backend. It exits
+3 unless every backend ran and agreed with the interpreter on 100% of the cases; the release gate
+uses that exit code. A backend that cannot run (no wasmtime for Python, no Node) fails the gate
+rather than being skipped.
+
+`--compile` times a cold compile plus self-test (first load of the artifact) and a warm one per
+example mapping and writes `results/compile.json` with hardware, versions and the 10 s threshold of
+CL-NFR-10. Runs on other hardware record `referencePlatform: false` and do not assess the NFR; only
+a run on the reference platform with `CONTRACTLENS_REFERENCE_PLATFORM=1` does.

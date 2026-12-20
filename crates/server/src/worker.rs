@@ -485,11 +485,19 @@ async fn compile(st: &St, _id: &str, job: &Value) -> Result<Value, Value> {
         })
         .unwrap_or_default();
     let ir2 = ir.clone();
-    let compiled =
-        tokio::task::spawn_blocking(move || contractlens_engine::compile_artifacts(&ir2, &name))
-            .await
-            .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e.to_string()}))?
-            .map_err(|f| json!({"code": f.code, "message": f.message}))?;
+    let opts = contractlens_compile::ArtifactOptions {
+        proof: match job["input"]["verificationJobId"].as_str() {
+            Some(vj) => contractlens_compile::ProofStatus::verified(vj),
+            None => contractlens_compile::ProofStatus::unverified(),
+        },
+        ..Default::default()
+    };
+    let compiled = tokio::task::spawn_blocking(move || {
+        contractlens_engine::compile_artifacts(&ir2, &name, &opts)
+    })
+    .await
+    .map_err(|e| json!({"code": "INTERNAL_ERROR", "message": e.to_string()}))?
+    .map_err(|f| json!({"code": f.code, "message": f.message}))?;
     // Self-test the compiled module against the reference interpreter before publishing.
     let ir3 = ir.clone();
     let test =
@@ -499,7 +507,7 @@ async fn compile(st: &St, _id: &str, job: &Value) -> Result<Value, Value> {
             .map_err(|f| json!({"code": f.code, "message": f.message}))?;
     if !test.differential_mismatches.is_empty() {
         return Err(
-            json!({"code": "INTERNAL_ERROR", "message": "compiled artifact disagrees with the reference interpreter", "mismatches": test.differential_mismatches}),
+            json!({"code": "UNSUPPORTED", "message": "compiled artifact disagrees with the reference interpreter; nothing published", "mismatches": test.differential_mismatches}),
         );
     }
     let mut artifacts = vec![];

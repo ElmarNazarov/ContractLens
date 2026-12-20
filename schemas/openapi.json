@@ -889,6 +889,16 @@
           "name": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "forward",
+              "backward",
+              "roundtrip",
+              "lens_put_get",
+              "invariant"
+            ]
+          },
           "input": {},
           "expect": {
             "anyOf": [
