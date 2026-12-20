@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F3-odata-lens",
+ "schemas": {
+  "src": {
+   "file": "src.xml"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

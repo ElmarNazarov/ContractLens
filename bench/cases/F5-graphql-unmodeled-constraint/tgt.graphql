@@ -1,0 +1,5 @@
+"Synthetic benchmark schema"
+type Item {
+  code: String! @constraint(pattern: "^[A-Z]+$")
+}
+directive @constraint(pattern: String) on FIELD_DEFINITION

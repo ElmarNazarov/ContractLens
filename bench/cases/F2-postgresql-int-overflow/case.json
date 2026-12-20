@@ -1,0 +1,19 @@
+{
+ "id": "F2-postgresql-int-overflow",
+ "category": "formats_counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "target_validity": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the native integer type has values above the target maximum",
+ "formats": [
+  "postgresql"
+ ],
+ "holdout": false
+}

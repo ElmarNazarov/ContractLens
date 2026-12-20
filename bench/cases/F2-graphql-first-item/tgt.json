@@ -1,0 +1,19 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "T",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "id",
+  "serial"
+ ],
+ "properties": {
+  "id": {
+   "type": "string",
+   "minLength": 1
+  },
+  "serial": {
+   "type": "string"
+  }
+ }
+}

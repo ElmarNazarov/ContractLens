@@ -1,0 +1,12 @@
+apiVersion: contractlens.io/v1
+name: wrong-approval
+source: src#S
+target: tgt#Item
+mode: preserve_selected
+preserve:
+  - id
+  - {path: state, equiv: [[A, C]]}
+lossPolicy: {reviewer: domain-owner}
+mapping:
+  id: {op: field, path: id}
+  status: {op: map_enum, value: {op: field, path: state}, cases: {A: open, B: open, C: closed}}

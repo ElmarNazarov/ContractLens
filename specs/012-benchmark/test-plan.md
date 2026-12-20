@@ -7,6 +7,8 @@
 ## Strategy
 
 - `contractlens-bench` over `bench/cases` with the locked holdout; the run fails on any false PROVED or unreplayed counterexample.
+- Every supported schema format has positive and negative cases (`formats_*` groups, 20 per format).
+- `cargo test -p contractlens-cli --bin contractlens-bench` covers the rename baseline and the suggestion comparison, including rejection of untrusted provider output.
 - Negative controls are part of the corpus (labels from construction, not from running ContractLens).
 
 ## Requirements and their acceptance tests

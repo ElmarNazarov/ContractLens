@@ -1,0 +1,33 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "Bench",
+  "version": "1",
+  "description": "Synthetic benchmark schema"
+ },
+ "paths": {},
+ "components": {
+  "schemas": {
+   "Item": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "amount",
+     "n"
+    ],
+    "properties": {
+     "amount": {
+      "type": "number",
+      "multipleOf": 0.01,
+      "minimum": -999999,
+      "maximum": 999999
+     },
+     "n": {
+      "type": "integer",
+      "format": "int32"
+     }
+    }
+   }
+  }
+ }
+}

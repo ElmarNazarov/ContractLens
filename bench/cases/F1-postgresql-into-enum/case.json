@@ -1,0 +1,20 @@
+{
+ "id": "F1-postgresql-into-enum",
+ "category": "formats_valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "target_validity": "PROVED",
+   "collision:state": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "JSON values fit the native text and enum columns",
+ "formats": [
+  "postgresql"
+ ],
+ "holdout": true
+}

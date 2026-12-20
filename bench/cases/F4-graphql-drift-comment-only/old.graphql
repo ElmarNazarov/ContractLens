@@ -1,0 +1,7 @@
+"Synthetic benchmark schema"
+type Item {
+  id: ID!
+  status: StatusKind!
+  memo: String!
+}
+enum StatusKind { new paid void }

@@ -1,0 +1,16 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F4-odata-chain-ok",
+ "schemas": {
+  "a": {
+   "file": "a.json"
+  },
+  "b": {
+   "file": "b.xml"
+  },
+  "c": {
+   "file": "c.json"
+  }
+ }
+}

@@ -1,0 +1,19 @@
+{
+ "id": "F2-openapi-enum-merge",
+ "category": "formats_counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "collision:status": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "new and paid both become open",
+ "formats": [
+  "openapi"
+ ],
+ "holdout": false
+}
