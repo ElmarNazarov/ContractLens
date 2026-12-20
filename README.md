@@ -123,5 +123,4 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md) and
 
 ## License
 
-Apache-2.0 is proposed in the Master spec and declared in the crate manifests. The license file is
-added once the owner approves the choice (a D2 decision, spec §16.4).
+Apache-2.0, see [`LICENSE`](LICENSE).
