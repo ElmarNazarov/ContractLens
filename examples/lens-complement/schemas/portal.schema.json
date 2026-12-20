@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OrderView",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "status"],
+  "properties": {
+    "id": {"type": "string", "maxLength": 20},
+    "status": {"type": "string", "enum": ["open", "shipped", "cancelled"]}
+  }
+}

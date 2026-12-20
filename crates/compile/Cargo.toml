@@ -12,7 +12,7 @@ workspace = true
 contractlens-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
-wasmi = "2.0.6"
+wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "runtime", "std"] }
 ed25519-dalek = "3.0.0"
 getrandom = "0.4.4"
 hex = "0.4"
@@ -20,3 +20,9 @@ sha2 = "0.11"
 
 [dev-dependencies]
 contractlens-verify = { path = "../verify" }
+wat = "1"
+
+[features]
+# Release images: refuse to load a WASM runtime unless its digest is pinned (baked in with
+# CONTRACTLENS_RUNTIME_SHA256 at build time, or given at run time). Development builds warn.
+require-runtime-pin = []
