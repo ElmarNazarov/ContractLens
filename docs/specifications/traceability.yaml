@@ -72,15 +72,14 @@ CL-FR-07:
   tests: [CL-T-07]
   status: implemented
   evidence: [crates/core/tests/semantics.rs::null_missing_and_empty_are_distinct, crates/core/src/decimal.rs::parse_and_format, crates/core/tests/semantics.rs::rounding_and_overflow_are_exact, crates/core/tests/soundness.rs::decimal_string_literals_are_never_dropped, crates/core/tests/soundness.rs::identifiers_do_not_cross_namespaces_implicitly, crates/core/tests/soundness.rs::nested_opaque_parts_count_as_opaque, crates/core/tests/language.rs::a_tagged_union_is_decoded_by_its_discriminator, crates/core/tests/language.rs::malformed_types_are_refused_not_approximated, crates/core/tests/language.rs::policies_see_inside_union_cases, crates/core/tests/language.rs::nullable_items_are_handled_explicitly, crates/core/tests/language.rs::charsets_and_patterns_have_one_documented_meaning, crates/core/tests/language.rs::timestamp_profiles_narrow_only_explicitly, crates/core/src/regex_subset.rs::constructs_outside_the_subset_are_rejected, crates/core/src/regex_subset.rs::perl_classes_have_ecma_ascii_meaning]
-  gap: "UnitValue is modelled as a Decimal plus a unit/dimension annotation, not a distinct type. Nullable items, charsets and timestamp profiles have no importer."
+  gap: "UnitValue is a number with a checked unit, dimension and currency annotation, not a distinct type (ADR-0005, proposed). Nullable items, charsets and timestamp profiles exist in the type system but no importer produces them."
   textSha256: e103fe73150a5c22
 CL-FR-08:
   feature: specs/001-core-semantics
   stage: 5
   tests: [CL-T-08]
-  status: implemented
-  evidence: [crates/cli/src/project.rs, examples/decimal-units, crates/core/tests/soundness.rs::domain_rules_that_do_not_apply_to_the_field_type_are_rejected]
-  gap: "Annotation sets are applied only when their schema digest matches; there is no dedicated automated test for annotation versioning."
+  status: verified
+  evidence: [crates/cli/src/project.rs, examples/decimal-units, crates/core/tests/soundness.rs::domain_rules_that_do_not_apply_to_the_field_type_are_rejected, crates/core/tests/policy.rs::annotation_sets_apply_only_when_approved_reviewed_current_and_supported, crates/server/tests/provenance.rs::annotation_review_marks_dependent_proofs_stale]
   textSha256: 2a6d1b77c09f7741
 CL-FR-09:
   feature: specs/008-ai-provider
@@ -128,9 +127,8 @@ CL-FR-15:
   feature: specs/001-core-semantics
   stage: 7
   tests: [CL-T-14]
-  status: implemented
-  evidence: [crates/verify/tests/verify.rs::null_and_missing_collapse_is_detected, examples/serial-cardinality, bench/cases/B5-first-item-3, crates/core/tests/bounded_ops.rs::fold_filter_and_split_evaluate_with_declared_loss, crates/core/tests/bounded_ops.rs::bounded_ops_are_typed_and_require_declared_loss, crates/core/tests/language.rs::a_join_matches_in_order_within_its_declared_bound, crates/core/tests/language.rs::a_lookup_finds_the_single_matching_item]
-  gap: "keys/join with declared bounds (spec §2 support matrix, DSL row) is not implemented; the DSL offers vmap, split, filter and fold only."
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::null_and_missing_collapse_is_detected, examples/serial-cardinality, bench/cases/B5-first-item-3, crates/core/tests/bounded_ops.rs::fold_filter_and_split_evaluate_with_declared_loss, crates/core/tests/bounded_ops.rs::bounded_ops_are_typed_and_require_declared_loss, crates/core/tests/language.rs::a_join_matches_in_order_within_its_declared_bound, crates/core/tests/language.rs::a_lookup_finds_the_single_matching_item, crates/core/tests/language.rs::joins_need_a_bound_a_declared_loss_and_comparable_keys, crates/verify/tests/language.rs::lookup_totality_depends_on_unique_keys, crates/verify/tests/language.rs::what_the_encoding_does_not_model_is_unknown]
   textSha256: b60351f9e47fd349
 CL-FR-16:
   feature: specs/001-core-semantics
@@ -227,9 +225,8 @@ CL-FR-29:
   feature: specs/004-compiler-bundles
   stage: 13
   tests: [CL-T-28]
-  status: implemented
-  evidence: [scripts/e2e.sh, crates/compile/tests/artifacts.rs::ts_wrapper_is_exact_for_64_bit_integers_and_bounded, crates/compile/tests/artifacts.rs::python_wrapper_is_exact_for_64_bit_integers, crates/compile/tests/artifacts.rs::lens_wrappers_enforce_ttl_by_default, crates/compile/src/runtime.rs::digest_pin_is_enforced, crates/compile/src/runtime.rs::unpinned_runtime_is_reported]
-  gap: "The WASM runtime digest pin is opt-in: it is enforced only when CONTRACTLENS_RUNTIME_SHA256 is set at run or build time; release builds do not set it, so an unpinned runtime only produces a warning."
+  status: verified
+  evidence: [scripts/e2e.sh, crates/compile/tests/artifacts.rs::ts_wrapper_is_exact_for_64_bit_integers_and_bounded, crates/compile/tests/artifacts.rs::python_wrapper_is_exact_for_64_bit_integers, crates/compile/tests/artifacts.rs::lens_wrappers_enforce_ttl_by_default, crates/compile/src/runtime.rs::digest_pin_is_enforced, crates/compile/src/runtime.rs::unpinned_runtime_is_reported, crates/compile/src/runtime.rs::pin_policy_fails_closed_when_required]
   textSha256: 9e0fa2ea7b4a0e20
 CL-FR-30:
   feature: specs/004-compiler-bundles
@@ -250,8 +247,8 @@ CL-FR-32:
   stage: 18
   tests: [CL-T-30]
   status: implemented
-  evidence: [web/tests/unit/components.test.tsx, web/tests/unit/verdict.test.ts, web/tests/unit/witness.test.ts, web/tests/e2e/screens.spec.ts, web/tests/e2e/walkthrough.spec.ts]
-  gap: "The keyboard-only walkthrough against a real server (web/tests/e2e/walkthrough.spec.ts) is not a CI step yet."
+  evidence: [web/tests/unit/components.test.tsx, web/tests/unit/verdict.test.ts, web/tests/unit/witness.test.ts, web/tests/e2e/screens.spec.ts, web/tests/e2e/walkthrough.spec.ts, web/tests/e2e/gov.screens.spec.ts, web/tests/e2e/flow.screens.spec.ts]
+  gap: "The keyboard walkthrough runs against a real server; the governance, drift, composition and field graph screens are tested with recorded responses only."
   textSha256: 14bd75c2fbf7b692
 CL-FR-33:
   feature: specs/007-mcp
@@ -271,9 +268,8 @@ CL-FR-35:
   feature: specs/013-plugins
   stage: 18
   tests: [CL-T-31]
-  status: implemented
-  evidence: [crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, plugins/avro, plugins/avro/src/lib.rs::arrays_with_nullable_items_stay_opaque, plugins/avro/src/lib.rs::same_short_name_in_two_namespaces_stays_distinct, plugins/avro/src/lib.rs::decimals_beyond_the_canonical_range_are_opaque, crates/compile/tests/plugin_avro.rs::annotations_apply_to_namespaced_avro_entities, crates/compile/src/plugin.rs::plugin_types_are_revalidated, crates/compile/src/plugin.rs::pins_accept_bare_or_prefixed_hex]
-  gap: "Schema-import plugins only (sandboxed, digest-pinned). Runtime-adapter plugins and the timeout/cancel/retry parts of the plugin contract suite are not implemented."
+  status: verified
+  evidence: [crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, plugins/avro, plugins/avro/src/lib.rs::arrays_with_nullable_items_stay_opaque, plugins/avro/src/lib.rs::same_short_name_in_two_namespaces_stays_distinct, plugins/avro/src/lib.rs::decimals_beyond_the_canonical_range_are_opaque, crates/compile/tests/plugin_avro.rs::annotations_apply_to_namespaced_avro_entities, crates/compile/src/plugin.rs::plugin_types_are_revalidated, crates/compile/src/plugin.rs::pins_accept_bare_or_prefixed_hex, crates/compile/tests/plugin_adapter.rs::reference_plugins_pass_the_contract_suite, crates/compile/tests/plugin_adapter.rs::limits_cancel_and_budget_are_typed, crates/compile/tests/plugin_adapter.rs::the_suite_fails_bad_plugins, crates/verify/tests/plugin_ops.rs::a_correct_plugin_is_tested_but_never_proved, crates/cli/tests/plugin_adapter.rs::a_plugin_operation_is_unknown_and_blocks_verified_gates, crates/server/tests/plugins.rs::an_installed_plugin_imports_with_provenance_limits_and_audit]
   textSha256: 7b9a21aabcc12f4a
 CL-FR-36:
   feature: specs/011-deploy-ci
@@ -296,8 +292,8 @@ CL-FR-38:
   stage: 19
   tests: [CL-T-33]
   status: implemented
-  evidence: [crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/server/tests/api.rs::postgres_backend_lifecycle, deploy/helm/contractlens, scripts/backup.sh, crates/server/tests/api.rs::a_worker_that_lost_its_lease_cannot_finish_the_job, crates/server/tests/api.rs::concurrent_retries_with_one_idempotency_key_create_one_object, crates/server/tests/api.rs::in_flight_idempotency_reservations_are_not_taken_over, crates/server/tests/api.rs::stale_idempotency_reservations_are_taken_over, crates/server/tests/api.rs::failed_creation_does_not_burn_the_idempotency_key, crates/server/tests/storage.rs::collection_never_loses_an_object_written_during_it, crates/server/tests/storage.rs::split_roles_need_postgres_and_one_process_owns_a_file_store, crates/server/tests/migrations.rs::concurrent_startups_on_an_empty_database_migrate_once, crates/server/tests/s3.rs::the_s3_store_verifies_digests_and_is_idempotent, scripts/restore-drill.sh]
-  gap: "OIDC (pinned JWKS) has no automated test against a real IdP; the S3 store test needs an S3 server (scripts/test-s3.sh) and does not run in CI; restore times on reference hardware are not published."
+  evidence: [crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/server/tests/api.rs::postgres_backend_lifecycle, deploy/helm/contractlens, scripts/backup.sh, crates/server/tests/api.rs::a_worker_that_lost_its_lease_cannot_finish_the_job, crates/server/tests/api.rs::concurrent_retries_with_one_idempotency_key_create_one_object, crates/server/tests/api.rs::in_flight_idempotency_reservations_are_not_taken_over, crates/server/tests/api.rs::stale_idempotency_reservations_are_taken_over, crates/server/tests/api.rs::failed_creation_does_not_burn_the_idempotency_key, crates/server/tests/storage.rs::collection_never_loses_an_object_written_during_it, crates/server/tests/storage.rs::split_roles_need_postgres_and_one_process_owns_a_file_store, crates/server/tests/migrations.rs::concurrent_startups_on_an_empty_database_migrate_once, crates/server/tests/s3.rs::the_s3_store_verifies_digests_and_is_idempotent, scripts/restore-drill.sh, scripts/oidc-keycloak-test.sh, scripts/ops/helm-kind-smoke.sh, scripts/test-s3.sh]
+  gap: "The tests against a real identity provider, an S3 server and a kind cluster run in the nightly workflow, not on every change; restore times on reference hardware are not published."
   textSha256: 6cbeb05f3309d7db
 CL-FR-39:
   feature: specs/012-benchmark
@@ -360,9 +356,8 @@ CL-NFR-08:
 CL-NFR-09:
   feature: specs/004-compiler-bundles
   stage: 20
-  status: implemented
-  evidence: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, scripts/e2e.sh, crates/compile/tests/artifacts.rs::ts_wrapper_is_exact_for_64_bit_integers_and_bounded, crates/compile/tests/artifacts.rs::python_wrapper_is_exact_for_64_bit_integers, crates/compile/src/runtime.rs::digest_pin_is_enforced, crates/compile/src/runtime.rs::unpinned_runtime_is_reported]
-  gap: "The WASM runtime digest pin is opt-in: it is enforced only when CONTRACTLENS_RUNTIME_SHA256 is set at run or build time; release builds do not set it, so an unpinned runtime only produces a warning."
+  status: verified
+  evidence: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, scripts/e2e.sh, crates/compile/tests/artifacts.rs::ts_wrapper_is_exact_for_64_bit_integers_and_bounded, crates/compile/tests/artifacts.rs::python_wrapper_is_exact_for_64_bit_integers, crates/compile/src/runtime.rs::digest_pin_is_enforced, crates/compile/src/runtime.rs::unpinned_runtime_is_reported, crates/compile/src/runtime.rs::pin_policy_fails_closed_when_required]
   textSha256: 7b0462f85fefe3f9
 CL-NFR-10:
   feature: specs/004-compiler-bundles
@@ -430,16 +425,15 @@ CL-NFR-18:
 CL-NFR-19:
   feature: specs/010-web-ui
   stage: 20
-  status: implemented
-  evidence: [web/tests/unit/i18n.test.ts, web/tests/e2e/screens.spec.ts, web/tests/e2e/walkthrough.spec.ts]
-  gap: "The keyboard-only walkthrough against a real server is not a CI step yet."
+  status: verified
+  evidence: [web/tests/unit/i18n.test.ts, web/tests/e2e/screens.spec.ts, web/tests/e2e/walkthrough.spec.ts, web/tests/e2e/gov.screens.spec.ts, web/tests/e2e/flow.screens.spec.ts]
   textSha256: 7c50465a0f753bcb
 CL-NFR-20:
   feature: specs/011-deploy-ci
   stage: 20
   status: implemented
   evidence: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, SECURITY.md, deny.toml, .github/scripts/test-deny-policy.sh, scripts/ops/sbom.sh]
-  gap: "No SBOM, license scan or dependency audit step in CI yet. Update: the CI supply-chain job now runs cargo deny (deny.toml, with negative controls), cargo audit, pip-audit, npm audit, gitleaks over the full history and SBOM generation, and the deploy job scans the images with trivy and writes image SBOMs. A local run found no advisory, license or source violation (cargo deny), no vulnerable crate among 250 (cargo audit) and no known vulnerability in the locked Python and npm sets. Open: trivy finds fixable HIGH/CRITICAL advisories in the base-image pip and npm copies of the MCP, AI-worker (5 each) and web (35) images; deep YAML nesting aborts the CLI and server (stack overflow), reproduced with a 20 KB schema. None of these jobs has run in CI yet."
+  gap: "The images of the web UI, MCP server and AI worker have no known fixable high or critical finding, but some findings in the Debian base have no fix yet. Keyless signing of a release has not been exercised."
   textSha256: 754925603e55be5f
 CL-NFR-21:
   feature: specs/011-deploy-ci
@@ -509,9 +503,8 @@ CL-T-08:
   feature: specs/008-ai-provider
   stage: 5
   validates: [CL-FR-08, CL-FR-09, CL-FR-34]
-  status: implemented
-  evidence: [services/ai-worker/tests/test_worker.py::test_heuristic_draft_is_reviewable]
-  gap: "Reviewer annotation versioning has no dedicated test."
+  status: verified
+  evidence: [services/ai-worker/tests/test_worker.py::test_heuristic_draft_is_reviewable, crates/core/tests/policy.rs::annotation_sets_apply_only_when_approved_reviewed_current_and_supported, crates/server/tests/provenance.rs::annotation_review_marks_dependent_proofs_stale]
   textSha256: 8f6b91f57301380c
 CL-T-09:
   feature: specs/006-server-api
@@ -665,8 +658,8 @@ CL-T-30:
   stage: 17
   validates: [CL-FR-31, CL-FR-32, CL-FR-33]
   status: implemented
-  evidence: [integrations/mcp/tests/test_tools.py::test_tools_lifecycle, sdk/python/tests/test_sdk.py::test_sdk_lifecycle, scripts/e2e.sh]
-  gap: "UI keyboard check is manual."
+  evidence: [integrations/mcp/tests/test_tools.py::test_tools_lifecycle, sdk/python/tests/test_sdk.py::test_sdk_lifecycle, scripts/e2e.sh, scripts/conformance.py, crates/server/tests/openapi.rs]
+  gap: "The newer web screens are tested with recorded responses, not against a live server."
   textSha256: 2585a74b103d7634
 CL-T-31:
   feature: specs/013-plugins
@@ -776,7 +769,7 @@ SD-12:
   stage: 1
   status: implemented
   evidence: [Cargo.lock, deploy/docker/dev.Dockerfile, .github/workflows/ci.yml, uv.lock, rust-toolchain.toml, .github/dependabot.yml]
-  gap: "uv.lock, rust-toolchain.toml, SHA-pinned actions and digest-pinned CI images make CI repeatable, and Dependabot proposes updates. Base images in deploy/docker are still pinned by tag, not digest, and no maintainer approval of a Master/Constitution revision is recorded in docs/specifications/approvals.md."
+  gap: "Lockfiles, the toolchain, actions and base images are pinned and updates arrive as reviewed proposals. No maintainer approval of a Master spec revision is recorded yet."
   textSha256: f5cb4351d449f21a
 # Public protocol contracts (spec §19: every public protocol spec is part of the RTM): contract schema
 # or defining source, the conformance suite, and status in the same vocabulary as above.

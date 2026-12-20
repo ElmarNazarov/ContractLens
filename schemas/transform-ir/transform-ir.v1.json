@@ -723,10 +723,17 @@
           "type": "object"
         },
         {
+          "description": "`tz`: `None` for UTC, else a fixed offset `+hh:mm` / `-hh:mm`.",
           "properties": {
             "op": {
               "const": "ts_date",
               "type": "string"
+            },
+            "tz": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -848,6 +855,146 @@
           "required": [
             "op",
             "depth"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "args: [left vector, right vector]. Result items are records `{left, right}`.",
+          "properties": {
+            "keep_unmatched": {
+              "type": "boolean"
+            },
+            "left_key": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "loss": {
+              "type": "string"
+            },
+            "max_matches": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "join",
+              "type": "string"
+            },
+            "right_key": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "left_key",
+            "right_key",
+            "max_matches",
+            "loss"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "args: [vector, key to find].",
+          "properties": {
+            "key": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "lookup",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "args: [union value, one body per tag in `tags` order, default body if `has_default`].\nEvery body sees one extra `item` scope (the value).",
+          "properties": {
+            "discriminator": {
+              "type": "string"
+            },
+            "has_default": {
+              "type": "boolean"
+            },
+            "op": {
+              "const": "match_tag",
+              "type": "string"
+            },
+            "tags": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "discriminator",
+            "tags"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "args: one per field in `names` order.",
+          "properties": {
+            "discriminator": {
+              "type": "string"
+            },
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "tagged",
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "discriminator",
+            "tag",
+            "names"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "args: [value]. The node type is the declared result type.",
+          "properties": {
+            "digest": {
+              "type": "string"
+            },
+            "op": {
+              "const": "plugin",
+              "type": "string"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "plugin": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "plugin",
+            "operation",
+            "digest"
           ],
           "type": "object"
         }
@@ -995,6 +1142,21 @@
       ],
       "type": "object"
     },
+    "TsOffset": {
+      "description": "Offset policy of a timestamp profile.",
+      "oneOf": [
+        {
+          "const": "required",
+          "description": "Any RFC 3339 offset (`Z` or `+hh:mm`/`-hh:mm`) must be present.",
+          "type": "string"
+        },
+        {
+          "const": "utc",
+          "description": "The timestamp must be in UTC: offset `Z` (either case) or `+00:00`.",
+          "type": "string"
+        }
+      ]
+    },
     "Ty": {
       "oneOf": [
         {
@@ -1107,6 +1269,13 @@
         {
           "additionalProperties": false,
           "properties": {
+            "charset": {
+              "description": "Alphabet of the string: one character class of the certified regex subset\n([`crate::regex_subset`]), e.g. `[A-Z0-9]`. Every character must belong to it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "format": {
               "type": [
                 "string",
@@ -1177,11 +1346,22 @@
         },
         {
           "additionalProperties": false,
-          "description": "RFC 3339 timestamp with explicit offset.",
+          "description": "RFC 3339 timestamp with an explicit profile (spec 7.1 \"Timestamp(profile explicit)\"):\nat most `precision` fraction-of-second digits (any of 0..=9 when absent) and an offset\npolicy. The default profile (`{\"kind\":\"timestamp\"}`) is RFC 3339 with any offset.",
           "properties": {
             "kind": {
               "const": "timestamp",
               "type": "string"
+            },
+            "offset": {
+              "$ref": "#/$defs/TsOffset"
+            },
+            "precision": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -1261,6 +1441,49 @@
         },
         {
           "additionalProperties": false,
+          "description": "`Nullable<T>` (spec 7.1): `null` or a value of `of`. Used for vector items, which have\nno field flags; record fields keep their `nullable` flag (D-001-11).",
+          "properties": {
+            "kind": {
+              "const": "nullable",
+              "type": "string"
+            },
+            "of": {
+              "$ref": "#/$defs/Ty"
+            }
+          },
+          "required": [
+            "kind",
+            "of"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`TaggedUnion(discriminator, cases)` (spec 7.1): an object whose `discriminator` property\nis a string naming one case; the other properties are those of that case's record. The\nset of cases is closed: any other tag is outside the domain (D-001-11).",
+          "properties": {
+            "cases": {
+              "items": {
+                "$ref": "#/$defs/UnionCase"
+              },
+              "type": "array"
+            },
+            "discriminator": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "tagged_union",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "discriminator",
+            "cases"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Type of the `null` literal (internal).",
           "properties": {
             "kind": {
@@ -1309,6 +1532,23 @@
           "type": "object"
         }
       ]
+    },
+    "UnionCase": {
+      "additionalProperties": false,
+      "description": "One case of a [`Ty::TaggedUnion`]: the tag value and the record of the other properties.",
+      "properties": {
+        "tag": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/Ty"
+        }
+      },
+      "required": [
+        "tag",
+        "type"
+      ],
+      "type": "object"
     }
   },
   "$id": "https://contractlens.io/schemas/transform-ir/transform-ir.v1.json",

@@ -201,6 +201,21 @@
       ],
       "type": "object"
     },
+    "TsOffset": {
+      "description": "Offset policy of a timestamp profile.",
+      "oneOf": [
+        {
+          "const": "required",
+          "description": "Any RFC 3339 offset (`Z` or `+hh:mm`/`-hh:mm`) must be present.",
+          "type": "string"
+        },
+        {
+          "const": "utc",
+          "description": "The timestamp must be in UTC: offset `Z` (either case) or `+00:00`.",
+          "type": "string"
+        }
+      ]
+    },
     "Ty": {
       "oneOf": [
         {
@@ -313,6 +328,13 @@
         {
           "additionalProperties": false,
           "properties": {
+            "charset": {
+              "description": "Alphabet of the string: one character class of the certified regex subset\n([`crate::regex_subset`]), e.g. `[A-Z0-9]`. Every character must belong to it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "format": {
               "type": [
                 "string",
@@ -383,11 +405,22 @@
         },
         {
           "additionalProperties": false,
-          "description": "RFC 3339 timestamp with explicit offset.",
+          "description": "RFC 3339 timestamp with an explicit profile (spec 7.1 \"Timestamp(profile explicit)\"):\nat most `precision` fraction-of-second digits (any of 0..=9 when absent) and an offset\npolicy. The default profile (`{\"kind\":\"timestamp\"}`) is RFC 3339 with any offset.",
           "properties": {
             "kind": {
               "const": "timestamp",
               "type": "string"
+            },
+            "offset": {
+              "$ref": "#/$defs/TsOffset"
+            },
+            "precision": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -467,6 +500,49 @@
         },
         {
           "additionalProperties": false,
+          "description": "`Nullable<T>` (spec 7.1): `null` or a value of `of`. Used for vector items, which have\nno field flags; record fields keep their `nullable` flag (D-001-11).",
+          "properties": {
+            "kind": {
+              "const": "nullable",
+              "type": "string"
+            },
+            "of": {
+              "$ref": "#/$defs/Ty"
+            }
+          },
+          "required": [
+            "kind",
+            "of"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`TaggedUnion(discriminator, cases)` (spec 7.1): an object whose `discriminator` property\nis a string naming one case; the other properties are those of that case's record. The\nset of cases is closed: any other tag is outside the domain (D-001-11).",
+          "properties": {
+            "cases": {
+              "items": {
+                "$ref": "#/$defs/UnionCase"
+              },
+              "type": "array"
+            },
+            "discriminator": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "tagged_union",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "discriminator",
+            "cases"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Type of the `null` literal (internal).",
           "properties": {
             "kind": {
@@ -515,6 +591,23 @@
           "type": "object"
         }
       ]
+    },
+    "UnionCase": {
+      "additionalProperties": false,
+      "description": "One case of a [`Ty::TaggedUnion`]: the tag value and the record of the other properties.",
+      "properties": {
+        "tag": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/Ty"
+        }
+      },
+      "required": [
+        "tag",
+        "type"
+      ],
+      "type": "object"
     }
   },
   "$id": "https://contractlens.io/schemas/schema-ir/schema-ir.v1.json",

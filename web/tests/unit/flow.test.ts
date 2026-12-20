@@ -84,6 +84,18 @@ describe("field graph: structure", () => {
     expect(t["lines[].label"].written).toBe(false);
   });
 
+  test("fields read inside the cases of a union count as reads", () => {
+    const w = writesOf({
+      mapping: {
+        tail: { op: "match_tag", value: field("pay"), cases: { card: { op: "get", value: { op: "item" }, path: "last4" } }, default: field("note") },
+      },
+    });
+    const reads = w[0].reads.map((r) => `${r.path.join(".")} ${r.ops.join(",")}`);
+    expect(reads).toContain("pay match_tag");
+    expect(reads).toContain("pay.last4 match_tag");
+    expect(reads).toContain("note match_tag");
+  });
+
   test("operators are listed from the source to the target, and predicates count as reads", () => {
     const w = writesOf({
       mapping: {
