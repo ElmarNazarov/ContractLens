@@ -18,4 +18,6 @@ command named there and in the README is checked by `crates/cli/tests/surface.rs
 
 None recorded in the RTM.
 
+None recorded in the RTM.
+
 Non-goals and decisions are recorded in `decisions.md`.

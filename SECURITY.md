@@ -78,6 +78,6 @@ commit SHA, CI images by digest, and dependencies by lockfile. Exceptions in `de
   environment.
 - Base images in `deploy/docker` are pinned by tag, not digest.
 - OIDC has not been tested against a live identity provider. Secret rotation is manual.
-- Retention expiry of complements and evidence is not automated (CL-FR-37).
+- Expired or deleted data stays in backups until they rotate out (CL-FR-37).
 
 `python scripts/spec/check.py --report` lists every open gap.

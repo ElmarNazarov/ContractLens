@@ -33,6 +33,8 @@ Each property is a separate obligation (domain_sat, totality, target_validity, c
 
 None recorded in the RTM.
 
+None recorded in the RTM.
+
 None recorded.
 
 Non-goals and decisions are recorded in `decisions.md`.

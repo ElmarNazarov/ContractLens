@@ -19,6 +19,10 @@ use crate::auth::{
 use crate::db::{new_id, now_ms};
 use crate::problem::{ApiResult, Problem};
 use crate::quota::{get_quota, put_quota};
+use crate::retention::{
+    delete_bundle, delete_project, delete_schema, get_retention, run_maintenance, set_legal_hold,
+    set_retention,
+};
 use crate::state::{AppState, St};
 use axum::body::{Bytes, HttpBody};
 use axum::extract::{Path, Query, Request, State};
@@ -26,7 +30,7 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
 use contractlens_core::dsl::parse_mapping;
@@ -173,6 +177,16 @@ pub fn router(st: St) -> Router {
         .route("/bundles/{id}/download", get(bundle_download))
         .route("/bundles/{id}/verify", post(bundle_verify))
         .route("/webhooks/{provider}", post(webhook))
+        // Retention, legal hold and deletion (CL-FR-37); handlers in retention.rs.
+        .route("/projects/{id}", delete(delete_project))
+        .route(
+            "/projects/{id}/retention",
+            get(get_retention).put(set_retention),
+        )
+        .route("/projects/{id}/legal-hold", post(set_legal_hold))
+        .route("/schemas/{id}", delete(delete_schema))
+        .route("/bundles/{id}", delete(delete_bundle))
+        .route("/maintenance/run", post(run_maintenance))
         .route("/openapi.json", get(openapi));
     Router::new()
         .route("/health", get(|| async { Json(json!({"status": "ok"})) }))
@@ -577,7 +591,7 @@ async fn create_project(State(st): State<St>, h: HeaderMap, raw: Bytes) -> ApiRe
     };
     let mut doc = json!({"id": id, "projectId": id, "name": b.name, "createdAt": now_ms(), "createdBy": p.id, "members": {p.id.clone(): "Owner"},
                      "aiConsent": consent.as_str(), "allowSelfApproval": b.allow_self_approval});
-    crate::api_policy::init_policy(&mut doc);
+    crate::api_policy::init_policy(&mut doc, &st.cfg.retention.defaults);
     if let Err(e) = save(&st, "project", &doc).await {
         idem_release(&st, key).await;
         return Err(e);
@@ -637,6 +651,7 @@ async fn set_member(
         }
         None => None,
     };
+    let before = proj["members"].clone();
     let current = proj["members"][&m.principal].as_str().and_then(Role::parse);
     let manager = |r: Option<Role>| matches!(r, Some(Role::Owner | Role::Admin));
     if (manager(current) || manager(new)) && caller != Role::Owner {
@@ -664,7 +679,20 @@ async fn set_member(
             "a project keeps at least one Owner; make someone else Owner first",
         ));
     }
-    save(&st, "project", &proj).await?;
+    // Only the membership is written: a policy change or legal hold made meanwhile is kept.
+    let members = proj["members"].clone();
+    let proj = st
+        .db
+        .update("project", &id, |v| {
+            if v["members"] != before {
+                return false;
+            }
+            v["members"] = members;
+            true
+        })
+        .await
+        .map_err(Problem::internal)?
+        .ok_or_else(|| Problem::conflict("the membership changed meanwhile; reload and retry"))?;
     st.audit(
         &id,
         &p,
@@ -896,7 +924,7 @@ async fn new_schema_revision(
     let doc = json!({
         "id": id, "projectId": pid, "schemaId": schema["id"], "revision": rev, "createdAt": now_ms(), "createdBy": p.id,
         "format": ir.format, "formatVersion": ir.format_version, "digest": ir.digest(), "sourceDigest": ir.source_digest,
-        "textRef": st.cas_put(b.text.as_bytes())?, "sourceUri": b.source_uri, "namespace": schema["namespace"],
+        "textRef": st.cas_put(b.text.as_bytes()).await?, "sourceUri": b.source_uri, "namespace": schema["namespace"],
         "limits": opts.limits, "csvInfer": b.csv_infer,
         "importerVersion": contractlens_core::COMPILER_VERSION, "schemaIrVersion": contractlens_core::SCHEMA_IR_VERSION,
         "approvedRefs": crate::api_annotations::used_refs(&ir, &refs),
@@ -1664,21 +1692,18 @@ async fn create_job(
                      "attempts": 0, "cancelRequested": false, "result": null, "error": null,
                      "policyVersion": policy["version"], "policyHash": policy["hash"],
                      "traceparent": crate::telemetry::current_traceparent()});
-    // Admission is atomic: concurrent requests cannot exceed the project's queue limit.
+    // Admission is atomic (concurrent requests cannot exceed the project's queue limit), and
+    // the job, its `queued` event and the outbox entry are stored in the same transaction.
     let max = crate::quota::max_active_jobs(st, pid).await?;
     if !st
         .db
-        .insert_job_if_below(&doc, max)
+        .insert_job_if_below(&doc, max, vec![json!({"type": "queued", "at": now_ms()})])
         .await
         .map_err(Problem::internal)?
     {
         crate::metrics::quota_rejected("queued_jobs");
         return Err(Problem::limit("too many queued jobs for this project"));
     }
-    st.db
-        .append_event(id, json!({"type": "queued", "at": now_ms()}))
-        .await
-        .map_err(Problem::internal)?;
     st.audit(pid, p, "job.create", id, json!({"kind": kind}))
         .await?;
     Ok(doc)
@@ -2107,40 +2132,40 @@ async fn cancel_job(
 ) -> ApiResult<Json<Value>> {
     let p = who(&st, &h)?;
     let (_, proj) = scoped(&st, &p, "job", &id, Perm::Operate).await?;
-    // Atomic against the worker: a job that finished meanwhile stays finished.
+    // Atomic against the worker: a job that finished meanwhile stays finished. The state
+    // change and its events are stored in one transaction.
+    let by = p.id.clone();
     let updated = st
         .db
-        .update("job", &id, |j| match j["state"].as_str().unwrap_or("") {
-            "queued" => {
-                j["state"] = json!("cancelled");
-                j["finishedAt"] = now_ms().into();
-                true
-            }
-            "running" if j["cancelRequested"] != json!(true) => {
-                j["cancelRequested"] = json!(true);
-                true
-            }
-            _ => false, // idempotent on terminal and already cancelled jobs
-        })
+        .update_with_events(
+            "job",
+            &id,
+            |j| match j["state"].as_str().unwrap_or("") {
+                "queued" => {
+                    j["state"] = json!("cancelled");
+                    j["finishedAt"] = now_ms().into();
+                    true
+                }
+                "running" if j["cancelRequested"] != json!(true) => {
+                    j["cancelRequested"] = json!(true);
+                    true
+                }
+                _ => false, // idempotent on terminal and already cancelled jobs
+            },
+            |j| {
+                let mut evs = vec![json!({"type": "cancel_requested", "at": now_ms(), "by": by})];
+                if j["state"] == "cancelled" {
+                    evs.push(json!({"type": "cancelled", "at": now_ms()}));
+                }
+                evs
+            },
+        )
         .await
         .map_err(Problem::internal)?;
     let j = match updated {
-        Some(j) => {
+        Some((j, _)) => {
             if let Some(flag) = st.cancels.lock().await.get(&id) {
                 flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            }
-            st.db
-                .append_event(
-                    &id,
-                    json!({"type": "cancel_requested", "at": now_ms(), "by": p.id}),
-                )
-                .await
-                .map_err(Problem::internal)?;
-            if j["state"] == "cancelled" {
-                st.db
-                    .append_event(&id, json!({"type": "cancelled", "at": now_ms()}))
-                    .await
-                    .map_err(Problem::internal)?;
             }
             st.audit(
                 j["projectId"].as_str().unwrap_or(""),
@@ -2200,7 +2225,7 @@ async fn download_artifact(
     let a = j["result"]["artifacts"]
         .get(n)
         .ok_or_else(Problem::not_found)?;
-    let bytes = st.cas_get(a["sha256"].as_str().unwrap_or(""))?;
+    let bytes = st.cas_get(a["sha256"].as_str().unwrap_or("")).await?;
     let status = crate::api_artifacts::compile_status(&st, &j).await;
     st.audit(
         j["projectId"].as_str().unwrap_or(""),
@@ -2684,7 +2709,7 @@ async fn create_bundle(
     let verified =
         contractlens_compile::bundle::verify(&zip, &[], false).map_err(Problem::internal)?;
     let bid = new_id("bdl");
-    let digest = st.cas_put(&zip)?;
+    let digest = st.cas_put(&zip).await?;
     let doc = json!({"id": bid, "projectId": pid, "mappingVersionId": id, "verificationJobId": job["id"], "sha256": digest, "size": zip.len(),
                      "signed": st.signing_key.is_some(), "manifest": verified.manifest, "createdAt": now_ms(), "createdBy": p.id,
                      "unverified": !unverified.is_null(), "unverifiedAuthorization": unverified,
@@ -2737,7 +2762,7 @@ async fn bundle_download(
 ) -> ApiResult<Response> {
     let p = who(&st, &h)?;
     let (b, _) = scoped(&st, &p, "bundle", &id, Perm::Read).await?;
-    let bytes = st.cas_get(b["sha256"].as_str().unwrap_or(""))?;
+    let bytes = st.cas_get(b["sha256"].as_str().unwrap_or("")).await?;
     let status = crate::api_artifacts::bundle_status(&st, &b).await;
     st.audit(
         b["projectId"].as_str().unwrap_or(""),
@@ -2787,6 +2812,10 @@ async fn bundle_verify(
     } else {
         body(&raw)?
     };
+    // Retention expired the bundle: nothing is left to verify or replay.
+    if b["sha256"].as_str().is_none() {
+        return Err(Problem::not_found());
+    }
     let mut keys = vec![];
     for k in &req.trusted_keys {
         keys.push(
@@ -2824,7 +2853,7 @@ async fn bundle_verify(
             }
         }
     }
-    let zip = st.cas_get(b["sha256"].as_str().unwrap_or(""))?;
+    let zip = st.cas_get(b["sha256"].as_str().unwrap_or("")).await?;
     Ok(Json(
         match contractlens_compile::bundle::verify(&zip, &keys, require_sig) {
             Ok(v) => {

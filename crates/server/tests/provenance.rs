@@ -420,7 +420,11 @@ async fn approved_refs_resolve_remote_refs_and_are_recorded_with_provenance() {
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Tampered stored text no longer matches its pinned digest.
-    let cas = t.st.cas.join(&aref["textRef"].as_str().unwrap()[7..]);
+    let cas =
+        t.st.cas
+            .dir()
+            .expect("filesystem CAS")
+            .join(&aref["textRef"].as_str().unwrap()[7..]);
     std::fs::write(&cas, COMMON.replace("40", "4000")).unwrap();
     let r3 = t
         .ok(

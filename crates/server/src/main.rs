@@ -2,10 +2,10 @@
 //!
 //! ```text
 //! contractlens-server [--config server.yaml] [--bind ADDR] [--data DIR] [--role api|worker|all]
+//! contractlens-server migrate [--check] [--config server.yaml]
 //! contractlens-server hash-token <TOKEN>
 //! contractlens-server probe [--ready] [--max-age SECONDS] [HEARTBEAT_FILE]
 //! contractlens-server probe --http HOST:PORT/PATH
-//! contractlens-server migrate [--config server.yaml]
 //! ```
 //!
 //! Configuration: the `--config` file (or `CONTRACTLENS_SERVER_CONFIG`), then environment
@@ -17,7 +17,7 @@ use std::time::Duration;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: contractlens-server [--config FILE] [--bind ADDR] [--data DIR] [--role api|worker|all]\n       contractlens-server hash-token TOKEN\n       contractlens-server probe [--ready] [--max-age SECONDS] [FILE]\n       contractlens-server probe --http HOST:PORT/PATH\n       contractlens-server migrate [--config FILE]"
+        "usage: contractlens-server [--config FILE] [--bind ADDR] [--data DIR] [--role api|worker|all]\n       contractlens-server hash-token TOKEN\n       contractlens-server probe [--ready] [--max-age SECONDS] [FILE]\n       contractlens-server probe --http HOST:PORT/PATH\n       contractlens-server migrate [--check] [--config FILE]"
     );
     std::process::exit(2)
 }
@@ -39,6 +39,15 @@ const ENV_STRINGS: &[(&str, &str)] = &[
     ("CONTRACTLENS_WEBHOOK_SECRETS_DIR", "webhookSecretsDir"),
     ("CONTRACTLENS_HEARTBEAT_FILE", "heartbeatFile"),
     ("CONTRACTLENS_TOKENS_FILE", "auth.tokensFile"),
+    // Content-addressed store location. S3 credentials come only from the file named here,
+    // never from the environment itself.
+    ("CONTRACTLENS_CAS_KIND", "cas.kind"),
+    ("CONTRACTLENS_CAS_DIR", "cas.dir"),
+    ("CONTRACTLENS_CAS_BUCKET", "cas.bucket"),
+    ("CONTRACTLENS_CAS_ENDPOINT", "cas.endpoint"),
+    ("CONTRACTLENS_CAS_REGION", "cas.region"),
+    ("CONTRACTLENS_CAS_PREFIX", "cas.prefix"),
+    ("CONTRACTLENS_CAS_CREDENTIALS_FILE", "cas.credentialsFile"),
     ("CONTRACTLENS_TLS_CERT_FILE", "tls.certFile"),
     ("CONTRACTLENS_TLS_KEY_FILE", "tls.keyFile"),
     ("CONTRACTLENS_TLS_TERMINATED_BY", "tls.terminatedBy"),
@@ -155,6 +164,9 @@ fn load_config(args: &[String]) -> state::Config {
             set_path(&mut cfg, key, v.into());
         }
     }
+    if env("CONTRACTLENS_CAS_ALLOW_HTTP").as_deref() == Some("true") {
+        set_path(&mut cfg, "cas.allowHttp", true.into());
+    }
     for (var, key) in ENV_NUMBERS {
         if let Some(v) = env(var) {
             match v.parse::<u64>() {
@@ -207,18 +219,15 @@ async fn main() {
         }
         Some("probe") => std::process::exit(lifecycle::probe(&args[1..])),
         Some("migrate") => {
-            let cfg = load_config(&args[1..]);
+            // Apply (or with --check only report) PostgreSQL schema migrations and exit.
+            let mut rest = args[1..].to_vec();
+            let check = rest
+                .iter()
+                .position(|a| a == "--check")
+                .map(|i| rest.remove(i));
+            let cfg = load_config(&rest);
             telemetry::init(&cfg.telemetry, &cfg.mode);
-            match migrate_only(&cfg).await {
-                Ok(()) => {
-                    tracing::info!("metadata schema is up to date");
-                    return;
-                }
-                Err(e) => {
-                    tracing::error!(error = %e, "migration failed");
-                    std::process::exit(5)
-                }
-            }
+            std::process::exit(contractlens_server::migrate::cli(&cfg, check.is_some()).await)
         }
         _ => {}
     }
@@ -284,13 +293,24 @@ async fn main() {
         tokio::spawn(metrics::serve_metrics(st.clone(), mb));
     }
 
-    let workers = (role == "worker" || role == "all").then(|| worker::spawn(st.clone()));
+    let workers = (role == "worker" || role == "all").then(|| {
+        // Scheduled retention expiry and reaper (one run at a time across processes).
+        let maintenance = contractlens_server::retention::spawn(st.clone());
+        (worker::spawn(st.clone()), maintenance)
+    });
     let drain_workers = {
         let st = st.clone();
         async move {
-            if let Some(w) = workers {
+            if let Some((w, maintenance)) = workers {
                 st.lifecycle.drained().await;
-                w.drain(grace).await;
+                // A maintenance run in progress gets the same grace period as running jobs;
+                // cut short, it is repeated by the next scheduled run.
+                let finish = async {
+                    if let Some(m) = maintenance {
+                        let _ = tokio::time::timeout(grace, m).await;
+                    }
+                };
+                tokio::join!(w.drain(grace), finish);
                 tracing::info!("workers drained");
             }
         }
@@ -351,19 +371,4 @@ async fn main() {
     };
     tokio::join!(serve, drain_workers);
     tracing::info!("shutdown complete");
-}
-
-/// `migrate`: apply the metadata migrations and exit (Helm pre-upgrade hook).
-async fn migrate_only(cfg: &state::Config) -> Result<(), String> {
-    #[cfg(feature = "postgres")]
-    if let Some(u) = &cfg.database_url {
-        let pw = cfg
-            .database_password_file
-            .as_deref()
-            .map(|f| read_secret_file("databasePasswordFile", f));
-        contractlens_server::db::PgDb::connect(u, pw.as_deref()).await?;
-        return Ok(());
-    }
-    let _ = cfg;
-    Err("migrate needs a PostgreSQL databaseUrl (the file store has no migrations)".into())
 }
