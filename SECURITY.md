@@ -68,16 +68,15 @@ commit SHA, CI images by digest, and dependencies by lockfile. Exceptions in `de
 
 ## Known gaps
 
-- The runtime images still carry the package managers of their base images. A trivy scan on
-  2026-12-20 found fixable HIGH advisories in the copies of pip, setuptools, msgpack and urllib3 in
-  the MCP and AI-worker images (5 each) and 35 fixable CRITICAL/HIGH advisories in the npm bundled
-  with Node.js in the web image (`tar`, `cross-spawn`, `brace-expansion` and others). The server image
-  had none. The CI `deploy` job fails until `deploy/docker` removes or updates them.
+- The web, MCP and AI-worker images carry no package manager and had no fixable high or critical finding
+  in the last trivy scan; findings in the Debian base without a fix remain.
+- Two entries in `deny.toml` await maintainer review: the unmaintained `chrono` crate, which comes with the
+  S3 client and has no replacement release, and the data license of the bundled CA certificate list.
 - Release signing and provenance are wired into `.github/workflows/release.yml`, but the workflow is a dry
   run until the maintainer sets the signing identity, the registry and the protected `release`
   environment.
-- Base images in `deploy/docker` are pinned by tag, not digest.
-- OIDC has not been tested against a live identity provider. Secret rotation is manual.
+- The test against a live identity provider runs in the nightly workflow, not on every change. Secret
+  rotation is manual.
 - Expired or deleted data stays in backups until they rotate out (CL-FR-37).
 
 `python scripts/spec/check.py --report` lists every open gap.
