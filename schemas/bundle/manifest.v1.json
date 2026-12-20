@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contractlens.io/schemas/bundle/manifest.v1.json",
+  "title": "ContractLens bundle manifest v1",
+  "description": "manifest.json of a contractlens.bundle/v1 ZIP (CL-FR-25). bundle verify validates the manifest against this schema before reading anything else. The manifest is canonical JSON; manifest.sig is an Ed25519 signature over its exact bytes. Schema text, samples and fixture values never appear here: schemas are referenced by digest, user fixtures by digest and count.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "name", "compiler", "semantics", "irDigest", "versions", "schemas", "policyRefs", "approvals", "tests", "backendChecks", "stale", "unverified", "files"],
+  "properties": {
+    "kind": {"const": "contractlens.bundle/v1"},
+    "name": {"type": "string", "minLength": 1},
+    "compiler": {"type": "string", "minLength": 1},
+    "semantics": {"type": "string", "minLength": 1},
+    "irDigest": {"type": "string", "minLength": 1},
+    "verdict": {"type": "string"},
+    "stale": {"type": "boolean", "description": "The result was stale (schemas, policy or toolchain changed since verification) when exported."},
+    "staleReason": {"type": ["string", "null"]},
+    "unverified": {"type": "boolean", "description": "Exported without a verified result (--allow-unverified)."},
+    "provenance": {"type": "object", "additionalProperties": {"type": "string"}},
+    "versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["product", "compiler", "semantics", "ir", "abi", "runtime", "solver"],
+      "properties": {
+        "product": {"type": "string"},
+        "compiler": {"type": "string"},
+        "semantics": {"type": "string"},
+        "ir": {"type": "string"},
+        "abi": {"type": "integer", "minimum": 1},
+        "runtime": {"type": ["string", "null"], "description": "SHA-256 of the unpatched WASM runtime, null when no artifact is included."},
+        "solver": {"type": ["string", "null"], "description": "name version (mode) of the solver that produced the evidence."}
+      }
+    },
+    "schemas": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "digest", "license"],
+        "properties": {
+          "role": {"type": "string", "minLength": 1, "description": "source or target, prefixed with stageN/ in compositions."},
+          "digest": {"type": "string", "minLength": 1},
+          "license": {"type": ["string", "null"], "description": "Licence of the schema as declared in the project config (schemas.<name>.license)."}
+        }
+      }
+    },
+    "policyRefs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "digest"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "digest": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "approvals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "digest"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "digest": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["witnessFixtures", "userFixtures", "differential"],
+      "properties": {
+        "witnessFixtures": {"type": "integer", "minimum": 0, "description": "Fixtures derived from validated witnesses, included as tests/witness-fixtures.json."},
+        "userFixtures": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["digest", "count"],
+          "properties": {
+            "digest": {"type": "string"},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "differential": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["backend", "cases", "mismatches", "seed"],
+          "properties": {
+            "backend": {"type": "string"},
+            "cases": {"type": "integer", "minimum": 0},
+            "mismatches": {"type": "integer", "minimum": 0},
+            "seed": {"type": "integer", "minimum": 0}
+          }
+        }
+      }
+    },
+    "backendChecks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target", "status", "detail"],
+        "properties": {
+          "target": {"type": "string"},
+          "status": {"enum": ["passed", "failed", "unsupported", "skipped"]},
+          "detail": {"type": "string"}
+        }
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256", "size"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "minLength": 1},
+          "size": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "signer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alg", "publicKey", "keyId"],
+      "properties": {
+        "alg": {"const": "ed25519"},
+        "publicKey": {"type": "string"},
+        "keyId": {"type": "string"}
+      }
+    }
+  }
+}
