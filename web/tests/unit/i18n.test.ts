@@ -58,7 +58,7 @@ const ENUMS: Record<string, string[]> = {
   kind: KINDS,
   kindHelp: KINDS,
   ty: [...tyKinds(), "other"],
-  policy: Object.keys(openapi.components.schemas.RetentionReq.properties),
+  policy: Object.keys(openapi.components.schemas.RetentionPolicy.properties),
   quota: Object.keys(openapi.components.schemas.QuotaReq.properties),
 };
 /** Prefixes whose keys are optional: the UI checks `hasKey` and falls back to the code. */
