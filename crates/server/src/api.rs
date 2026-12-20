@@ -1092,6 +1092,10 @@ struct NewMapping {
     /// Pin schema revisions by schema name (default: latest revision of each schema).
     #[serde(default)]
     schema_revisions: BTreeMap<String, String>,
+    /// The suggestion this text came from: the server derives the revision's origin from it
+    /// (see `api_provenance`); clients never state an origin.
+    #[serde(default)]
+    suggestion_id: Option<String>,
 }
 
 /// Type-check mapping text against the project's schema revisions.
@@ -1156,6 +1160,8 @@ async fn new_mapping_revision(
     b: &NewMapping,
 ) -> ApiResult<Value> {
     let pid = m["projectId"].as_str().unwrap_or("").to_string();
+    let provenance =
+        crate::api_provenance::attest(st, m, b.suggestion_id.as_deref(), &b.text).await?;
     let checked = check_text(st, &pid, &b.text, &b.schema_revisions).await?;
     let rev = m["latestRevision"].as_u64().unwrap_or(0) + 1;
     let id = new_id("mrev");
@@ -1167,6 +1173,9 @@ async fn new_mapping_revision(
     doc["text"] = json!(b.text);
     doc["createdAt"] = now_ms().into();
     doc["createdBy"] = json!(p.id);
+    for (k, v) in provenance.as_object().into_iter().flatten() {
+        doc[k] = v.clone();
+    }
     let bytes = serde_json::to_vec(&doc).map_or(0, |v| v.len());
     crate::quota::reserve_storage(st, &pid, bytes as u64).await?;
     save(st, "mapping_revision", &doc).await?;
@@ -1195,6 +1204,11 @@ async fn create_mapping(
     let p = who(&st, &h)?;
     project_with(&st, &p, &pid, Perm::Write).await?;
     let b: NewMapping = body(&raw)?;
+    if b.suggestion_id.is_some() {
+        return Err(Problem::invalid(
+            "a suggestion belongs to an existing mapping: save it as a revision of that mapping",
+        ));
+    }
     let (spec, _) = parse_mapping(&b.text, &Limits::for_mappings()).map_err(|d| {
         Problem::invalid("invalid mapping").with_fields(
             d.iter()
@@ -1291,7 +1305,7 @@ async fn add_mapping_revision(
         &p,
         "mapping.revision",
         &id,
-        json!({"revision": rev["id"], "irDigest": rev["irDigest"]}),
+        json!({"revision": rev["id"], "irDigest": rev["irDigest"], "origin": rev["origin"], "suggestionId": rev["suggestionId"]}),
     )
     .await?;
     Ok(created(mrev_view(&rev)))
@@ -1449,6 +1463,7 @@ async fn approve_mapping(
         "sourceSchemaRevisionId": rev["sourceSchemaRevisionId"], "targetSchemaRevisionId": rev["targetSchemaRevisionId"],
         "annotationSets": rev["annotationSets"],
         "approvedBy": p.id, "approvedAt": now_ms(), "note": b.note, "immutable": true,
+        "origin": rev["origin"], "suggestionId": rev["suggestionId"], "revisionAuthor": rev["createdBy"],
         "baseVersionId": base, "weakenings": weakenings, "domainReview": review,
     });
     save(&st, "mapping_version", &doc).await?;
@@ -1462,7 +1477,7 @@ async fn approve_mapping(
         &p,
         "mapping.approve",
         &vid,
-        json!({"revisionId": b.revision_id, "irDigest": rev["irDigest"], "weakenings": listed,
+        json!({"revisionId": b.revision_id, "irDigest": rev["irDigest"], "weakenings": listed, "origin": rev["origin"],
                "domainReview": review, "baseVersionId": doc["baseVersionId"]}),
     )
     .await?;

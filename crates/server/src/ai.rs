@@ -1025,9 +1025,20 @@ pub(crate) async fn suggest_mapping(
     }
     weakened.sort();
     weakened.dedup();
+    let origin = if b.use_model {
+        "model"
+    } else {
+        "deterministic"
+    };
+    // Provenance: the draft's digest is recorded so that a revision citing this suggestion
+    // gets its origin from the server, never from the client.
+    let draft_digest =
+        crate::api_provenance::record_suggestion(&st, &p, &m, &sid, origin, &draft, &provider)
+            .await?;
     Ok(Json(json!({
         "suggestionId": sid,
-        "origin": if b.use_model { "model" } else { "deterministic" },
+        "draftDigest": draft_digest,
+        "origin": origin,
         "provider": provider,
         "locality": locality,
         "redactions": redactions,

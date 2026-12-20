@@ -1004,6 +1004,7 @@ pub fn kind_prefix(kind: &str) -> &str {
         "webhook_binding" => "whb",
         "project_quota" => "pq",
         "service_principal" => "svp",
+        "suggestion" => "sug",
         other => other,
     }
 }

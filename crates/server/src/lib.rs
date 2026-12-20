@@ -5,6 +5,7 @@ pub mod api_annotations;
 pub mod api_artifacts;
 pub mod api_lists;
 pub mod api_policy;
+pub mod api_provenance;
 pub mod auth;
 pub mod db;
 pub mod lifecycle;
