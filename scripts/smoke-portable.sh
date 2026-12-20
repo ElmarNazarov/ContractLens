@@ -8,6 +8,9 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CL="${1:-$ROOT/target/release/contractlens}"
+[ -x "$CL" ] || { echo "contractlens binary not found: $CL" >&2; exit 2; }
+# The smoke runs in a temporary copy of the example, so a relative path must be resolved first.
+CL="$(cd "$(dirname "$CL")" && pwd)/$(basename "$CL")"
 PY="${PYTHON:-python3}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cl-smoke.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
