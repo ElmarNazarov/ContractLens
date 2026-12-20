@@ -12,6 +12,9 @@ IMAGE=${CONTRACTLENS_S3_TEST_IMAGE:-chrislusf/seaweedfs:3.80}
 NET=cl-s3-test-$$
 NAME=cl-s3-$$
 work=$(mktemp -d)
+# Docker Desktop needs a Windows path for files that Git Bash keeps under /tmp.
+host_work=$work
+if command -v cygpath >/dev/null 2>&1; then host_work=$(cygpath -m "$work"); fi
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
 
@@ -22,20 +25,24 @@ printf '{"accessKeyId":"%s","secretAccessKey":"%s"}\n' "$key" "$secret" > "$work
 chmod 0644 "$work/s3.json" "$work/credentials.json"
 
 docker network create --internal "$NET" >/dev/null
-docker run -d --name "$NAME" --network "$NET" -v "$work/s3.json:/etc/seaweedfs/s3.json:ro" \
+MSYS_NO_PATHCONV=1 docker run -d --name "$NAME" --network "$NET" -v "$host_work/s3.json:/etc/seaweedfs/s3.json:ro" \
   "$IMAGE" server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json >/dev/null
+ready=0
 for _ in $(seq 1 60); do
   if docker exec "$NAME" sh -c 'echo "s3.bucket.create -name contractlens-test" | weed shell' >/dev/null 2>&1 \
     && docker exec "$NAME" sh -c 'echo "s3.bucket.list" | weed shell' 2>/dev/null | grep -q contractlens-test; then
+    ready=1
     break
   fi
   sleep 1
 done
 
+[ "$ready" = 1 ] || { echo "the S3 test server did not become ready" >&2; docker logs --tail 20 "$NAME" >&2; exit 1; }
+
 root=$(pwd)
 MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" \
   -v "$root:/src" -v cl-cargo:/usr/local/cargo/registry -v "${CL_TARGET_VOLUME:-cl-target}:/target" \
-  -v "$work/credentials.json:/run/secrets/s3.json:ro" \
+  -v "$host_work/credentials.json:/run/secrets/s3.json:ro" \
   -e CARGO_TARGET_DIR=/target -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" \
   -e CONTRACTLENS_TEST_S3_ENDPOINT="http://$NAME:8333" \
   -e CONTRACTLENS_TEST_S3_BUCKET=contractlens-test \
