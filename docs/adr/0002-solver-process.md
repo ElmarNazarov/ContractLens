@@ -15,5 +15,8 @@ Every SMT query runs in a fresh child process started by the supervisor in
 
 The supervisor clears the child's environment (only PATH and interpreter variables pass), enforces a
 wall-clock timeout (solver timeout + 5 s), and caps output at 4 MiB. The memory cap is applied by
-Z3 itself. Malformed, truncated or erroring output is UNKNOWN, never SAT/UNSAT. A SAT model is only a
+Z3 itself; on Unix the supervisor also sets `RLIMIT_AS` (the cap plus 512 MiB of headroom, 1 GiB for
+the Python runner) and `RLIMIT_CPU` (the solver timeout + 5 s) as a hard backstop. Windows has no
+such backstop. A set cancellation flag kills the running process. Malformed, truncated or erroring
+output, and any output of a process that a signal terminated, is UNKNOWN, never SAT/UNSAT. A SAT model is only a
 candidate: it becomes a COUNTEREXAMPLE once the reference interpreter reproduces the violation.

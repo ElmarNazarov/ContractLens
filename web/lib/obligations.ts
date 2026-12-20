@@ -3,7 +3,7 @@
 // the legal domain is never shown in plain green.
 
 export const STATUSES = ["PROVED", "COUNTEREXAMPLE", "UNKNOWN", "NOT_APPLICABLE", "INVALID_DOMAIN"] as const;
-export const KINDS = ["domain_sat", "totality", "target_validity", "collision", "roundtrip_left", "roundtrip_right", "inverse_totality", "lens_get_put", "lens_put_get"];
+export const KINDS = ["domain_sat", "totality", "target_validity", "collision", "invariant", "relation", "roundtrip_left", "roundtrip_right", "inverse_totality", "lens_get_put", "lens_put_get"];
 export const PROFILE_FIELDS = ["maxVectorItems", "timeoutMs", "memoryMb", "maxObligations", "totalBudgetMs"] as const;
 
 type Json = Record<string, any>;

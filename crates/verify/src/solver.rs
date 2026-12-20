@@ -1,12 +1,34 @@
-//! Isolated solver supervisor (ADR-0002, CL-NFR-03/CL-SEC). Every query runs in a fresh
-//! child process with a wall-clock timeout, an output cap and a memory cap. Any malformed or
-//! truncated answer is UNKNOWN, never SAT/UNSAT.
+//! Isolated solver supervisor (ADR-0002, CL-NFR-01, CL-NFR-13). Every query runs in a fresh
+//! child process with a wall-clock timeout, an output cap, Z3's own memory cap and, on Unix, OS
+//! resource limits (address space and CPU time) as a hard backstop. A running query is killed
+//! when the caller cancels. Any malformed, truncated or mislabelled answer is UNKNOWN, never
+//! SAT/UNSAT.
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
+
+/// Address space granted to the solver process on top of the profile's memory cap, so Z3's own
+/// (soft) limit triggers first and reports a typed failure; the OS limit is the backstop.
+pub const MEMORY_HEADROOM_MB: u64 = 512;
+/// The Python runner loads an interpreter and libz3: more address space before Z3 allocates.
+pub const PYTHON_MEMORY_HEADROOM_MB: u64 = 1024;
+
+/// The OS limits applied to one solver child: (address space in bytes, CPU seconds).
+pub fn os_limits(backend: &Backend, timeout_ms: u64, memory_mb: u64) -> (u64, u64) {
+    let headroom = match backend {
+        Backend::Binary(_) => MEMORY_HEADROOM_MB,
+        Backend::Python { .. } => PYTHON_MEMORY_HEADROOM_MB,
+    };
+    let bytes = memory_mb
+        .saturating_add(headroom)
+        .saturating_mul(1024 * 1024);
+    let cpu = timeout_ms.div_ceil(1000).saturating_add(5);
+    (bytes, cpu)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +119,20 @@ impl Solver {
         memory_mb: u64,
         minimize: Option<&str>,
     ) -> Answer {
+        self.check_with(assertions, terms, timeout_ms, memory_mb, minimize, None)
+    }
+
+    /// As [`check`](Self::check); a set `cancel` flag kills the running solver process and the
+    /// answer is UNKNOWN (`cancelled`).
+    pub fn check_with(
+        &self,
+        assertions: &str,
+        terms: &[String],
+        timeout_ms: u64,
+        memory_mb: u64,
+        minimize: Option<&str>,
+        cancel: Option<&AtomicBool>,
+    ) -> Answer {
         let mut script = String::new();
         script.push_str("(set-option :produce-models true)\n");
         script.push_str(&format!("(set-option :timeout {timeout_ms})\n"));
@@ -111,11 +147,11 @@ impl Solver {
         }
         script.push_str("(exit)\n");
         let wall = Duration::from_millis(timeout_ms + 5_000);
-        let out = match self.run(&script, timeout_ms, memory_mb, wall) {
+        let out = match self.run(&script, timeout_ms, memory_mb, wall, cancel) {
             Ok(o) => o,
             Err(e) => return Answer::Unknown(e),
         };
-        parse_answer(&out, terms.len())
+        parse_answer(&out, terms)
     }
 
     fn run(
@@ -124,6 +160,7 @@ impl Solver {
         timeout_ms: u64,
         memory_mb: u64,
         wall: Duration,
+        cancel: Option<&AtomicBool>,
     ) -> Result<String, String> {
         let mut cmd = match &self.backend {
             Backend::Binary(b) => {
@@ -163,6 +200,29 @@ impl Solver {
                 cmd.env(k, v);
             }
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let (bytes, cpu) = os_limits(&self.backend, timeout_ms, memory_mb);
+            // SAFETY: only async-signal-safe calls (setrlimit) run between fork and exec.
+            unsafe {
+                cmd.pre_exec(move || {
+                    let set = |res, soft: u64, hard: u64| {
+                        let lim = libc::rlimit {
+                            rlim_cur: soft as libc::rlim_t,
+                            rlim_max: hard as libc::rlim_t,
+                        };
+                        if libc::setrlimit(res, &lim) != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    };
+                    set(libc::RLIMIT_AS, bytes, bytes)?;
+                    set(libc::RLIMIT_CPU, cpu, cpu.saturating_add(5))?;
+                    Ok(())
+                });
+            }
+        }
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("cannot start solver: {e}"))?;
@@ -189,10 +249,15 @@ impl Solver {
             Ok(buf)
         });
         let start = Instant::now();
-        loop {
+        let status = loop {
             match child.try_wait() {
-                Ok(Some(_)) => break,
+                Ok(Some(st)) => break st,
                 Ok(None) => {
+                    if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err("verification was cancelled (solver process killed)".into());
+                    }
                     if start.elapsed() > wall {
                         let _ = child.kill();
                         let _ = child.wait();
@@ -202,10 +267,23 @@ impl Solver {
                 }
                 Err(e) => return Err(format!("solver wait failed: {e}")),
             }
-        }
+        };
         let _ = writer.join();
         let buf = reader.join().map_err(|_| "reader panicked".to_string())??;
-        String::from_utf8(buf).map_err(|_| "solver output is not UTF-8".into())
+        let out = String::from_utf8(buf).map_err(|_| "solver output is not UTF-8".to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            // Whatever a killed or crashed solver printed before dying is not an answer.
+            if let Some(sig) = status.signal() {
+                return Err(format!(
+                    "solver process terminated by signal {sig} (memory or CPU limit, or a crash)"
+                ));
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = status;
+        Ok(out)
     }
 }
 
@@ -274,29 +352,51 @@ pub fn parse_sexps(s: &str) -> Option<Vec<Sexp>> {
     stack.pop()
 }
 
-fn parse_answer(out: &str, nterms: usize) -> Answer {
+/// Parse the solver's answer. A model must answer exactly the requested `terms`, in order and
+/// by name: a model of another arity or for other terms is malformed (UNKNOWN).
+fn parse_answer(out: &str, terms: &[String]) -> Answer {
     let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
     let first = lines.next().unwrap_or("");
     match first {
-        "unsat" => Answer::Unsat,
+        // Only the failed `get-value` (no model after `unsat`) may follow.
+        "unsat" => match lines.next() {
+            Some(l) if !l.starts_with("(error") => {
+                Answer::Unknown("malformed answer: output after `unsat`".into())
+            }
+            _ => Answer::Unsat,
+        },
         "sat" => {
-            if nterms == 0 {
+            if terms.is_empty() {
                 return Answer::Sat(vec![]);
             }
             let rest: String = lines.collect::<Vec<_>>().join("\n");
             let Some(items) = parse_sexps(&rest) else {
                 return Answer::Unknown("malformed model".into());
             };
-            let Some(Sexp::List(pairs)) = items.into_iter().next() else {
+            let mut items = items.into_iter();
+            let Some(Sexp::List(pairs)) = items.next() else {
                 return Answer::Unknown("missing model".into());
             };
-            if pairs.len() != nterms {
+            if items.next().is_some() {
+                return Answer::Unknown("malformed model: output after the model".into());
+            }
+            if pairs.len() != terms.len() {
                 return Answer::Unknown("incomplete model".into());
             }
             let mut vals = vec![];
-            for p in pairs {
+            for (p, term) in pairs.into_iter().zip(terms) {
                 match p {
-                    Sexp::List(mut v) if v.len() == 2 => vals.push(v.pop().expect("pair")),
+                    Sexp::List(mut v) if v.len() == 2 => {
+                        let val = v.pop().expect("pair");
+                        let name = v.pop().expect("pair");
+                        let want = parse_sexps(term).and_then(|t| t.into_iter().next());
+                        if want.as_ref() != Some(&name) {
+                            return Answer::Unknown(
+                                "malformed model: an entry does not name the requested term".into(),
+                            );
+                        }
+                        vals.push(val);
+                    }
                     _ => return Answer::Unknown("malformed model entry".into()),
                 }
             }
@@ -317,17 +417,66 @@ fn parse_answer(out: &str, nterms: usize) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn t(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
     fn parses_answers() {
         assert_eq!(
-            parse_answer("unsat\n(error \"model is not available\")", 2),
+            parse_answer(
+                "unsat\n(error \"model is not available\")",
+                &t(&["v0", "v1"])
+            ),
             Answer::Unsat
         );
-        let a = parse_answer("sat\n((v0 5)\n (v1 (- 3))\n ((slen v2) 4))", 3);
+        let terms = t(&["v0", "v1", "(slen v2)"]);
+        let a = parse_answer("sat\n((v0 5)\n (v1 (- 3))\n ((slen v2) 4))", &terms);
         let Answer::Sat(v) = a else { panic!() };
         assert_eq!(v[1].as_int(), Some(-3));
         assert_eq!(v[2].as_int(), Some(4));
-        assert!(matches!(parse_answer("sat\n((v0", 1), Answer::Unknown(_)));
-        assert!(matches!(parse_answer("", 0), Answer::Unknown(_)));
+        assert!(matches!(
+            parse_answer("sat\n((v0", &t(&["v0"])),
+            Answer::Unknown(_)
+        ));
+        assert!(matches!(parse_answer("", &[]), Answer::Unknown(_)));
+    }
+
+    /// CL-NFR-06: a model that answers other terms than the requested ones (or in another
+    /// order) is malformed, never decoded positionally.
+    #[test]
+    fn model_entries_must_name_the_requested_terms() {
+        let terms = t(&["v0", "v1"]);
+        assert!(matches!(
+            parse_answer("sat\n((v1 5) (v0 6))", &terms),
+            Answer::Unknown(_)
+        ));
+        assert!(matches!(
+            parse_answer("sat\n((v0 5) (v7 6))", &terms),
+            Answer::Unknown(_)
+        ));
+        assert!(matches!(
+            parse_answer("sat\n((v0 5))", &terms),
+            Answer::Unknown(_)
+        ));
+        assert!(matches!(
+            parse_answer("sat\n((v0 5) (v1 6))", &terms),
+            Answer::Sat(_)
+        ));
+    }
+
+    #[test]
+    fn os_limits_add_headroom_above_the_profile() {
+        let (bytes, cpu) = os_limits(&Backend::Binary("z3".into()), 60_000, 1024);
+        assert_eq!(bytes, (1024 + MEMORY_HEADROOM_MB) * 1024 * 1024);
+        assert_eq!(cpu, 65);
+        let py = Backend::Python {
+            python: "python3".into(),
+            runner: "r.py".into(),
+        };
+        assert_eq!(
+            os_limits(&py, 1, 1).0,
+            (1 + PYTHON_MEMORY_HEADROOM_MB) * 1024 * 1024
+        );
     }
 }

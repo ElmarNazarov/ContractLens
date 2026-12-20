@@ -503,8 +503,8 @@ async fn capabilities(State(st): State<St>, h: HeaderMap) -> ApiResult<Json<Valu
         "statuses": ["PROVED", "COUNTEREXAMPLE", "UNKNOWN", "NOT_APPLICABLE", "INVALID_DOMAIN"],
         "empiricalStatuses": ["TESTED_PASS", "TESTED_FAIL"],
         "proofFragment": {
-            "certified": ["field", "lit", "record", "vector", "map_enum", "if", "eq", "ne", "lt", "le", "gt", "ge", "and", "or", "not", "is_missing", "is_null", "is_present", "coalesce", "add", "sub", "mul (by a literal)", "neg", "exact_minor_units", "from_minor_units", "rescale", "scale_ratio", "cast_exact", "len", "index", "vmap", "get", "complement", "item"],
-            "runtimeOnly": ["concat", "parse_int", "to_string", "ts_date", "mul (two variables)"]
+            "certified": contractlens_verify::smt::CERTIFIED_OPS,
+            "runtimeOnly": contractlens_verify::smt::RUNTIME_ONLY_OPS
         },
         "compileTargets": ["wasm", "python", "typescript"],
         "defaultProfile": contractlens_verify::Profile::default(),
