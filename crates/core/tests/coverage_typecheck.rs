@@ -4,7 +4,7 @@ use contractlens_core::diag::{Diagnostic, Severity};
 use contractlens_core::dsl::{DomainRule, Expr, attach_spans, parse_mapping};
 use contractlens_core::ir::{Node, TransformIr};
 use contractlens_core::limits::Limits;
-use contractlens_core::schema::{Field, OpaqueConstraint, SchemaIr, Ty};
+use contractlens_core::schema::{Field, OpaqueConstraint, SchemaIr, TsOffset, Ty};
 use contractlens_core::typecheck::{
     Checker, CompileInput, apply_domain, assignable, compile, dec_ty, unify,
 };
@@ -564,7 +564,11 @@ fn accepted_expressions_have_their_exact_type_and_absence() {
         ),
         (
             typed(json!("2024-02-29T00:00:00Z"), "timestamp"),
-            Ty::timestamp(),
+            // A literal has the exact profile it is written with.
+            Ty::Timestamp {
+                precision: Some(0),
+                offset: TsOffset::Utc,
+            },
             false,
             false,
             vec![],
