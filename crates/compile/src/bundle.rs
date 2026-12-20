@@ -8,10 +8,95 @@ use contractlens_core::value::canonical_json;
 use ed25519_dalek::{Signature, Signer};
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use serde_json::Value as J;
 
 pub const MANIFEST: &str = "manifest.json";
 pub const SIGNATURE: &str = "manifest.sig";
 pub const BUNDLE_KIND: &str = "contractlens.bundle/v1";
+/// JSON Schema of `manifest.json` (schemas/bundle/manifest.v1.json), checked before parsing.
+pub const MANIFEST_SCHEMA_V1: &str = include_str!("../../../schemas/bundle/manifest.v1.json");
+
+/// Validate `v` against the subset of JSON Schema used by [`MANIFEST_SCHEMA_V1`]: `type`
+/// (string or list), `const`, `enum`, `required`, `properties`, `additionalProperties`
+/// (boolean or schema), `items`, `minLength`, `minimum`. Unknown keywords are annotations.
+pub fn validate_schema(schema: &J, v: &J, at: &str) -> Result<(), String> {
+    let fail = |why: String| {
+        Err(format!(
+            "manifest {}: {why}",
+            if at.is_empty() { "/" } else { at }
+        ))
+    };
+    let Some(s) = schema.as_object() else {
+        return Ok(());
+    };
+    if let Some(t) = s.get("type") {
+        let types: Vec<&str> = match t {
+            J::String(x) => vec![x.as_str()],
+            J::Array(a) => a.iter().filter_map(J::as_str).collect(),
+            _ => vec![],
+        };
+        let is = |ty: &str| match ty {
+            "object" => v.is_object(),
+            "array" => v.is_array(),
+            "string" => v.is_string(),
+            "boolean" => v.is_boolean(),
+            "null" => v.is_null(),
+            "integer" => v.as_u64().is_some() || v.as_i64().is_some(),
+            "number" => v.is_number(),
+            _ => false,
+        };
+        if !types.iter().any(|t| is(t)) {
+            return fail(format!("expected {}", types.join(" or ")));
+        }
+    }
+    if let Some(c) = s.get("const")
+        && c != v
+    {
+        return fail(format!("expected {c}"));
+    }
+    if let Some(J::Array(e)) = s.get("enum")
+        && !e.contains(v)
+    {
+        return fail(format!("{v} is not one of {}", J::Array(e.clone())));
+    }
+    if let (Some(n), Some(x)) = (s.get("minLength").and_then(J::as_u64), v.as_str())
+        && (x.chars().count() as u64) < n
+    {
+        return fail(format!("shorter than {n} characters"));
+    }
+    if let Some(m) = s.get("minimum").and_then(J::as_i64)
+        && v.as_i64().is_some_and(|x| x < m)
+    {
+        return fail(format!("below {m}"));
+    }
+    if let Some(o) = v.as_object() {
+        if let Some(J::Array(req)) = s.get("required") {
+            for r in req.iter().filter_map(J::as_str) {
+                if !o.contains_key(r) {
+                    return fail(format!("missing required member '{r}'"));
+                }
+            }
+        }
+        let props = s.get("properties").and_then(J::as_object);
+        for (k, x) in o {
+            let sub = format!("{at}/{k}");
+            match props.and_then(|p| p.get(k)) {
+                Some(ps) => validate_schema(ps, x, &sub)?,
+                None => match s.get("additionalProperties") {
+                    Some(J::Bool(false)) => return fail(format!("unexpected member '{k}'")),
+                    Some(ap @ J::Object(_)) => validate_schema(ap, x, &sub)?,
+                    _ => {}
+                },
+            }
+        }
+    }
+    if let (Some(items), Some(a)) = (s.get("items"), v.as_array()) {
+        for (i, x) in a.iter().enumerate() {
+            validate_schema(items, x, &format!("{at}/{i}"))?;
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,9 +127,40 @@ pub struct Manifest {
     /// Versions and digests the evidence is bound to (solver, runtime, schemas, ...).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub provenance: std::collections::BTreeMap<String, String>,
+    /// Manifest v1 sections (see schemas/bundle/manifest.v1.json).
+    pub versions: J,
+    pub schemas: J,
+    pub policy_refs: J,
+    pub approvals: J,
+    pub tests: J,
+    pub backend_checks: J,
+    pub stale: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_reason: Option<String>,
+    pub unverified: bool,
     pub files: Vec<FileEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signer: Option<Signer_>,
+}
+
+/// Manifest v1 sections supplied by the exporter.
+#[derive(Clone, Debug, Default)]
+pub struct Sections {
+    /// `{product, compiler, semantics, ir, abi, runtime, solver}`.
+    pub versions: J,
+    /// `[{role, digest, license}]`.
+    pub schemas: J,
+    /// `[{name, digest}]` (digests only, never policy text).
+    pub policy_refs: J,
+    /// `[{id, digest}]`.
+    pub approvals: J,
+    /// `{witnessFixtures, userFixtures: {digest, count} | null, differential | null}`.
+    pub tests: J,
+    /// `[{target, status, detail}]`.
+    pub backend_checks: J,
+    pub stale: bool,
+    pub stale_reason: Option<String>,
+    pub unverified: bool,
 }
 
 impl Manifest {
@@ -111,6 +227,7 @@ pub struct BundleInput<'a> {
     pub ir_digest: &'a str,
     pub verdict: Option<&'a str>,
     pub provenance: std::collections::BTreeMap<String, String>,
+    pub sections: Sections,
     pub files: Vec<(String, Vec<u8>)>,
 }
 
@@ -135,6 +252,15 @@ pub fn export(input: BundleInput, key: Option<&SigningKey>) -> Result<Vec<u8>, S
         ir_digest: input.ir_digest.into(),
         verdict: input.verdict.map(String::from),
         provenance: input.provenance,
+        versions: input.sections.versions,
+        schemas: input.sections.schemas,
+        policy_refs: input.sections.policy_refs,
+        approvals: input.sections.approvals,
+        tests: input.sections.tests,
+        backend_checks: input.sections.backend_checks,
+        stale: input.sections.stale,
+        stale_reason: input.sections.stale_reason,
+        unverified: input.sections.unverified,
         files: files
             .iter()
             .map(|(p, b)| FileEntry {
@@ -153,6 +279,12 @@ pub fn export(input: BundleInput, key: Option<&SigningKey>) -> Result<Vec<u8>, S
         }),
     };
     let mbytes = manifest.canonical();
+    let schema: J = serde_json::from_str(MANIFEST_SCHEMA_V1).map_err(|e| e.to_string())?;
+    validate_schema(
+        &schema,
+        &serde_json::from_slice(&mbytes).map_err(|e| e.to_string())?,
+        "",
+    )?;
     let mut entries = vec![(MANIFEST.to_string(), mbytes.clone())];
     if let Some(k) = key {
         let sig = k.sign(&mbytes);
@@ -169,7 +301,11 @@ pub fn export(input: BundleInput, key: Option<&SigningKey>) -> Result<Vec<u8>, S
 pub struct Verified {
     pub manifest: Manifest,
     pub files: Vec<(String, Vec<u8>)>,
+    /// Key id of the signer, only when it is one of the trusted keys.
     pub signed_by: Option<String>,
+    /// Key id of a valid signature by a key that is not trusted (accepted only when no
+    /// trusted signature is required): "signature valid, signer NOT trusted".
+    pub untrusted_signer: Option<String>,
 }
 
 impl Verified {
@@ -181,8 +317,10 @@ impl Verified {
     }
 }
 
-/// Verify a bundle. With `trusted` empty, a signature is still checked for validity but
-/// `require_signature` must be false.
+/// Verify a bundle: manifest schema (before anything else is parsed), canonical form,
+/// signature, paths and digests. `require_signature` demands a valid signature by one of
+/// `trusted`; otherwise a valid signature by another key is reported as `untrusted_signer`,
+/// never as `signed_by`.
 pub fn verify(
     zip: &[u8],
     trusted: &[VerifyingKey],
@@ -198,6 +336,10 @@ pub fn verify(
     }
     let get = |n: &str| entries.iter().find(|(p, _)| p == n).map(|(_, b)| b.clone());
     let mbytes = get(MANIFEST).ok_or("bundle has no manifest.json")?;
+    let raw: J =
+        serde_json::from_slice(&mbytes).map_err(|e| format!("manifest is not JSON: {e}"))?;
+    let schema: J = serde_json::from_str(MANIFEST_SCHEMA_V1).map_err(|e| e.to_string())?;
+    validate_schema(&schema, &raw, "")?;
     let manifest: Manifest =
         serde_json::from_slice(&mbytes).map_err(|e| format!("manifest is invalid: {e}"))?;
     if manifest.kind != BUNDLE_KIND {
@@ -207,6 +349,7 @@ pub fn verify(
         return Err("manifest is not in canonical form".into());
     }
     let mut signed_by = None;
+    let mut untrusted_signer = None;
     match (get(SIGNATURE), &manifest.signer) {
         (Some(sig), Some(signer)) => {
             let pk = verifying_key_from_hex(&signer.public_key)?;
@@ -215,13 +358,17 @@ pub fn verify(
             let raw: [u8; 64] = raw.try_into().map_err(|_| "signature must be 64 bytes")?;
             pk.verify_strict(&mbytes, &Signature::from_bytes(&raw))
                 .map_err(|_| "signature does not match the manifest")?;
-            if !trusted.is_empty() && !trusted.contains(&pk) {
-                return Err(format!("bundle is signed by untrusted key {}", key_id(&pk)));
+            if trusted.contains(&pk) {
+                signed_by = Some(key_id(&pk));
+            } else if require_signature {
+                return Err(if trusted.is_empty() {
+                    "no trusted keys configured to check the signature against".into()
+                } else {
+                    format!("bundle is signed by untrusted key {}", key_id(&pk))
+                });
+            } else {
+                untrusted_signer = Some(key_id(&pk));
             }
-            if trusted.is_empty() && require_signature {
-                return Err("no trusted keys configured to check the signature against".into());
-            }
-            signed_by = Some(key_id(&pk));
         }
         (None, None) => {
             if require_signature {
@@ -249,5 +396,6 @@ pub fn verify(
         manifest,
         files,
         signed_by,
+        untrusted_signer,
     })
 }

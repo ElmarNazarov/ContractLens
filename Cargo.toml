@@ -12,6 +12,34 @@ license = "Apache-2.0"
 lto = "thin"
 codegen-units = 1
 
+# The artifact host compiles the 1.6 MB runtime module with Cranelift on every load. Unoptimized,
+# that takes ~12 s per module in debug/test builds; optimizing only the compiler crates keeps
+# tests fast without changing release builds (ADR-0003).
+[profile.dev.package.cranelift-codegen]
+opt-level = 2
+[profile.dev.package.cranelift-assembler-x64]
+opt-level = 2
+[profile.dev.package.cranelift-frontend]
+opt-level = 2
+[profile.dev.package.cranelift-entity]
+opt-level = 2
+[profile.dev.package.cranelift-bforest]
+opt-level = 2
+[profile.dev.package.cranelift-bitset]
+opt-level = 2
+[profile.dev.package.cranelift-control]
+opt-level = 2
+[profile.dev.package.regalloc2]
+opt-level = 2
+[profile.dev.package.wasmparser]
+opt-level = 2
+[profile.dev.package.wasmtime-environ]
+opt-level = 2
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 2
+[profile.dev.package.wasmtime]
+opt-level = 2
+
 [profile.wasm]
 inherits = "release"
 opt-level = "s"

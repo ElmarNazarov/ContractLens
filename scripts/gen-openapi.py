@@ -71,7 +71,29 @@ def parse_structs() -> dict:
     return structs
 
 
+def parse_unit_enums() -> dict:
+    """serde unit-variant enums (`rename_all = "snake_case"` or as written) by name: JSON values."""
+    enums = {}
+    pat = re.compile(r"((?:\s*(?:#\[[^\]]*\]|///[^\n]*)\n)+)\s*pub enum (\w+) \{(.*?)\n\}", re.S)
+    for path in SOURCES:
+        for m in pat.finditer(path.read_text(encoding="utf-8")):
+            attrs, name, body = m.group(1), m.group(2), m.group(3)
+            if "Deserialize" not in attrs:
+                continue
+            variants = [
+                v.strip().rstrip(",")
+                for v in body.splitlines()
+                if v.strip() and not v.strip().startswith(("#", "//"))
+            ]
+            if not all(re.fullmatch(r"[A-Z]\w*", v) for v in variants):
+                continue  # data-carrying enums are not plain strings
+            snake = 'rename_all = "snake_case"' in attrs
+            enums[name] = [re.sub(r"(?<!^)(?=[A-Z])", "_", v).lower() if snake else v for v in variants]
+    return enums
+
+
 STRUCTS = parse_structs()
+ENUMS = parse_unit_enums()
 COMPONENTS: dict = {}
 
 
@@ -92,6 +114,8 @@ def type_schema(t: str) -> dict:
     if t.endswith("Value"):
         return {}
     name = t.split("::")[-1]
+    if name in ENUMS and name not in STRUCTS:
+        return {"type": "string", "enum": ENUMS[name]}
     if name in STRUCTS:
         COMPONENTS.setdefault(name, None)
         if COMPONENTS[name] is None:
