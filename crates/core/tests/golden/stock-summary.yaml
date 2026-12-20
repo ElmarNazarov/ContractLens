@@ -1,0 +1,23 @@
+# Explicit loss with declared filter/fold losses over a vector.
+apiVersion: contractlens.io/v1
+name: stock-summary
+source: stock-v1#Item
+target: stock-view#Summary
+mode: explicit_loss
+mapping:
+  sku: {op: field, path: sku}
+  total:
+    op: fold
+    value: {op: field, path: lines}
+    init: {op: lit, value: 0.00}
+    body: {op: add, a: {op: acc}, b: {op: item}}
+    loss: individual line amounts are summed
+  big:
+    op: filter
+    value: {op: field, path: lines}
+    pred: {op: gt, a: {op: item}, b: {op: lit, value: 100}}
+    loss: lines of 100 or less are dropped
+lossPolicy:
+  allow: [status, warehouse, lines]
+  severity: {lines: medium}
+  reviewer: golden-reviewer

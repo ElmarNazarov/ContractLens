@@ -1,0 +1,21 @@
+{
+  "cases": {
+    "customer-widen": {
+      "irDigest": "sha256:fe47de6c5bce394386ef9d1fe7e09ee657842f6ffd1abb6a53641b95804cfd4f",
+      "specDigest": "sha256:28443df336000d3344dacf40a5694c61efaf5529eb364e646da71e6827d142a3"
+    },
+    "order-to-accounting": {
+      "irDigest": "sha256:e180a3e3da9166b8391303e4728cf9a6616be884e155f7452212ef4f0796a49c",
+      "specDigest": "sha256:9ff0b2483955fdb05806f369add97b7a4ec224a8d8ee1a99195793398f1c6269"
+    },
+    "stock-lens": {
+      "irDigest": "sha256:8ec8573baaf55ba058ce20f63b61b1e4f25ba2b69c016ad12d82646b480426e7",
+      "specDigest": "sha256:1dbdcd9142bf772f28e43d11413b8602878d39545209d0b9dba022ef6b331d55"
+    },
+    "stock-summary": {
+      "irDigest": "sha256:30606dcd3d8fdd85768e6d848d95ea69286cd62a3219843d0aeed0d80eca0f9f",
+      "specDigest": "sha256:3610a2a9381e1ae54a98267c2de8639ebf7cd51cb7caef0a0f5aa323d74a400c"
+    }
+  },
+  "semantics": "cl-sem-2"
+}
