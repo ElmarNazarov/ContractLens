@@ -6,8 +6,12 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY plugins plugins
 COPY schemas schemas
-RUN cargo build --locked --release -p contractlens-server -p contractlens-cli \
- && cargo build --locked -p contractlens-wasm-runtime --profile wasm --target wasm32-unknown-unknown
+# The runtime is built first; its SHA-256 is baked into the release binaries, which are built with
+# require-runtime-pin so that they refuse any other (or an unpinned) runtime module (fail closed).
+RUN cargo build --locked -p contractlens-wasm-runtime --profile wasm --target wasm32-unknown-unknown \
+ && CONTRACTLENS_RUNTIME_SHA256="sha256:$(sha256sum target/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm | cut -d' ' -f1)" \
+ && export CONTRACTLENS_RUNTIME_SHA256 && echo "runtime pin: $CONTRACTLENS_RUNTIME_SHA256" \
+ && cargo build --locked --release -p contractlens-server -p contractlens-cli --features contractlens-compile/require-runtime-pin
 
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 ca-certificates && rm -rf /var/lib/apt/lists/* \

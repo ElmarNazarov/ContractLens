@@ -16,6 +16,9 @@ pub struct SchemaEntry {
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Licence of the schema (SPDX id or free text), recorded in bundle manifests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
