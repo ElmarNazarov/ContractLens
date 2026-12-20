@@ -68,6 +68,11 @@ kubectl rollout restart deployment/<release>-worker deployment/<release>-api
    the upgrade with the old pods still serving.
 4. Check `/ready`, `GET /v1/capabilities` and one verification job.
 
+Compose stacks created before the secret files: `init.sh` refuses to overwrite an existing
+`.env`. Move the credentials out of `.env` by hand: write the `CONTRACTLENS_TOKENS` entries one
+per line into `deploy/compose/.api_tokens`, a new seed into `.signing_key` (see "Secrets and
+rotation"), keep `.pg_password`, and remove `PG_PASSWORD` and `CONTRACTLENS_TOKENS` from `.env`.
+
 ### Rollback
 
 - Same metadata schema version: deploy the previous image (`helm rollback <release>`, or the
@@ -113,7 +118,7 @@ Revocations and membership changes are in the project audit log
 | Binding webhook secrets | `webhookSecretsDir/<projectId>/<secretRef>` | Same, with `<secretRef>.previous` |
 | Database password | `.pg_password` / `database-password` key | Set the new password in PostgreSQL (`ALTER ROLE contractlens PASSWORD '...'`), update the file, rolling restart of api and worker |
 | Bundle signing key | `.signing_key` / `signingKeySecret` | Write a new seed (`head -c 32 /dev/urandom \| od -An -tx1 \| tr -d ' \n'`), rolling restart. Bundles signed before stay verifiable with the old public key: publish both public keys to the consumers that verify bundles |
-| AI worker token | `CONTRACTLENS_AI_TOKEN` (Compose) / `aiWorker.tokenSecret` | Update both sides, restart the AI worker and the API together (calls fail in between) |
+| AI worker token | `.ai_token` (Compose) / `aiWorker.tokenSecret` | Write the new token, restart the AI worker and the API together (calls fail in between) |
 | TLS certificate | Proxy, or `tls.certFile` | Renew; restart the API pods when the server terminates TLS itself |
 
 In Compose, secrets are files bind-mounted under `/run/secrets` (`deploy/compose/init.sh`
