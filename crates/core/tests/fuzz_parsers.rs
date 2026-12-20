@@ -297,6 +297,21 @@ fn mutated_mappings_never_panic_and_respect_limits() {
     assert!(accepted > 0, "no mutated mapping was accepted");
 }
 
+/// Found by `mutated_mappings_never_panic_and_respect_limits` at 20000 iterations: a key with an
+/// unclosed `[` made the error-path translation slice a string backwards and panic.
+#[test]
+fn keys_with_unclosed_brackets_give_diagnostics() {
+    let limits = Limits::for_mappings();
+    for text in [
+        r#"{"apiVersion":"contractlens.io/v1","name":"j","source[":"a#A","target":"b#B","mode":"preserve_selected","preserve":["x"],"mapping":{"x":{"op":"field","path":"y"}}}"#,
+        "apiVersion: contractlens.io/v1\nname[: n\nsource: a#A\ntarget: b#B\nmode: preserve_selected\npreserve: [x]\nmapping:\n  x: {op: field, path: y}\n",
+        "apiVersion: contractlens.io/v1\nname: n\nsource: a#A\ntarget: b#B\nmode: preserve_selected\npreserve: [x]\nmapping:\n  x: {op: field, path: y, \"a]b[\": 1}\n",
+    ] {
+        run(text, &limits).unwrap_or_else(|e| panic!("{e}\n--- input ---\n{text}"));
+        assert!(parse_mapping(text, &limits).is_err(), "{text}");
+    }
+}
+
 #[test]
 fn tight_limits_reject_instead_of_crashing() {
     let tight = Limits {
