@@ -24,7 +24,7 @@
 name: contractlens
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: contractlens
@@ -144,7 +144,7 @@ services:
 
   backup:
     profiles: [backup]
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     entrypoint: ["sh", "/backup/backup-loop.sh"]
     environment:
       CONTRACTLENS_BACKUP_MODE: direct
