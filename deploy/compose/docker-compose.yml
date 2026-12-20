@@ -1,12 +1,13 @@
 # Team profile on one host: PostgreSQL, API, networkless solver worker, web UI.
 # Optional profiles: `ai` (suggestion worker, provider off unless configured), `mcp` (HTTP MCP bridge).
-# With the `ai` profile set CONTRACTLENS_AI_WORKER_URL=http://ai-worker:8090 and a random
-# CONTRACTLENS_AI_TOKEN in .env: the API then authenticates to the AI worker with that token.
+# With the `ai` profile set CONTRACTLENS_AI_WORKER_URL=http://ai-worker:8090 in .env: the API
+# authenticates to the AI worker with the shared token in .ai_token.
 # First run: ./deploy/compose/init.sh  (writes the secret files below and prints the API token)
 #
 # Secrets are files mounted under /run/secrets, never environment values: the database password
 # (.pg_password), the hashed API tokens (.api_tokens, re-read on change) and the bundle signing
-# seed (.signing_key). Operations: docs/operations/runbook.md; every setting:
+# seed (.signing_key), and the API <-> AI worker token (.ai_token). Operations:
+# docs/operations/runbook.md; every setting:
 # docs/operations/configuration.md.
 #
 # Transport: the API listens on 0.0.0.0:8080 inside the container and is published on the host
@@ -47,8 +48,7 @@ services:
         CONTRACTLENS_HEARTBEAT_FILE: /tmp/contractlens-heartbeat
       CONTRACTLENS_AI_TOKEN_FILE: /run/secrets/ai_token
       CONTRACTLENS_TLS_TERMINATED_BY: proxy
-    secrets: [pg_password, api_tokens, signing_key]
-    configs: [{source: ai_token, target: /run/secrets/ai_token, mode: 0444}]
+    secrets: [pg_password, api_tokens, signing_key, ai_token]
     command: ["--role", "api"]
     volumes: [data:/var/lib/contractlens]
     ports: ["127.0.0.1:8080:8080"]
@@ -116,7 +116,7 @@ services:
     environment:
       CONTRACTLENS_AI_PROVIDER: "${CONTRACTLENS_AI_PROVIDER:-}"
       CONTRACTLENS_AI_TOKEN_FILE: /run/secrets/ai_token
-    configs: [{source: ai_token, target: /run/secrets/ai_token, mode: 0444}]
+    secrets: [ai_token]
     networks: [backend]
 
   mcp:
@@ -139,7 +139,6 @@ secrets:
   api_tokens: {file: ./.api_tokens}
   # 32-byte Ed25519 seed (64 hex characters) that signs exported bundles.
   signing_key: {file: ./.signing_key}
-configs:
-  # Shared API <-> AI worker token (empty: the worker accepts unauthenticated calls). The
-  # trailing newline keeps the file a file when the token is unset; both sides trim it.
-  ai_token: {content: "${CONTRACTLENS_AI_TOKEN:-}\n"}
+  # Shared API <-> AI worker bearer token (a file secret: `configs` with inline content cannot
+  # be mounted into the read-only api container).
+  ai_token: {file: ./.ai_token}

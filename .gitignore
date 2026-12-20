@@ -16,5 +16,6 @@ deploy/compose/.env
 deploy/compose/.pg_password
 deploy/compose/.api_tokens
 deploy/compose/.signing_key
+deploy/compose/.ai_token
 backups/
 bench/results/*.tmp
