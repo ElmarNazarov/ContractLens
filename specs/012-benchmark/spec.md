@@ -17,4 +17,11 @@
 
 - CL-FR-39: GA needs maintainer acceptance, release signing keys and an independent clean-install run.
 
+## Performance measurements
+
+This folder owns the harness that measures the numeric targets of CL-NFR-07 (001-core-semantics),
+CL-NFR-10 and CL-NFR-11 (004-compiler-bundles), CL-NFR-15 (006-server-api) and CL-NFR-21
+(011-deploy-ci). The requirements stay with those folders. No measurement on the reference machine
+is recorded yet.
+
 Non-goals and decisions are recorded in `decisions.md`.
