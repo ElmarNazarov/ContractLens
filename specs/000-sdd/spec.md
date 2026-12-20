@@ -28,6 +28,6 @@ Constitution, stable requirement IDs, traceability gate, PR template and agent r
 - SD-07: scripts/spec/check.py now detects stale evidence, schema violations, duplicate keys and IDs, missing feature artifacts, the §19 FR->CL-T mapping and stages, threat-model coverage and unapproved acceptance (scripts/spec/test_check.py). It stays implemented until the gate has run in CI on main; semantic review stays a human step.
 - SD-08: Independent human review is a maintainer step.
 - SD-09: Statuses are covered/partial/unmeasured; none is accepted until the maintainer signs off. Update: the RTM now uses the §16.3 vocabulary (covered->verified, partial and unmeasured->implemented); no entry is accepted, and check.py --release fails until every entry is.
-- SD-12: uv.lock, rust-toolchain.toml, SHA-pinned actions and digest-pinned CI images make CI repeatable, and Dependabot proposes updates. Base images in deploy/docker are still pinned by tag, not digest, and no maintainer approval of a Master/Constitution revision is recorded in docs/specifications/approvals.md.
+- SD-12: Lockfiles, the toolchain, actions and base images are pinned and updates arrive as reviewed proposals. No maintainer approval of a Master spec revision is recorded yet.
 
 Non-goals and decisions are recorded in `decisions.md`.

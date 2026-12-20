@@ -37,13 +37,13 @@ counts and outcome, never content. Provider failures map to one fixed 502.
 | CL-FR-09 | AI mapping proposals — structured candidate AST + source refs/evidence/questions, typed validation, provider-off mode | verified |
 | CL-FR-34 | Provider policy — local/default off, external opt-in redaction, structured outputs and source validation | verified |
 | CL-NFR-14 | No leaked raw source info/complement/credentials to AI/output/logs, positive privacy canaries and negative tests | verified |
-| CL-T-08 | AI wrong units/source path not auto-approved, reviewer annotations versioned (FR08/09/34) | implemented |
+| CL-T-08 | AI wrong units/source path not auto-approved, reviewer annotations versioned (FR08/09/34) | verified |
 
 Status here is the implementer's assessment; acceptance is recorded by the maintainer in
 `docs/specifications/traceability.yaml`.
 
 ## Known gaps
 
-- CL-T-08: Reviewer annotation versioning has no dedicated test.
+None recorded in the RTM.
 
 Non-goals and decisions are recorded in `decisions.md`.

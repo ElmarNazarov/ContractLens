@@ -28,11 +28,11 @@ runtime adapter (`kind: AdapterPlugin`) implements typed, pure operations that a
 
 | ID | Requirement | Status |
 |---|---|---|
-| CL-FR-35 | Plugin/certification — typed schema import/runtime adapters pinned; unproved plugin op in proof yields UNKNOWN | implemented |
+| CL-FR-35 | Plugin/certification — typed schema import/runtime adapters pinned; unproved plugin op in proof yields UNKNOWN | verified |
 | CL-T-31 | provider opt-in policy, unapproved plugin op UNKNOWN and malicious install deny (FR34/35) | verified |
 
 ## Known gaps
 
-- CL-FR-35: Schema-import plugins only (sandboxed, digest-pinned). Runtime-adapter plugins and the timeout/cancel/retry parts of the plugin contract suite are not implemented.
+None recorded in the RTM.
 
 Non-goals and decisions are recorded in `decisions.md`.

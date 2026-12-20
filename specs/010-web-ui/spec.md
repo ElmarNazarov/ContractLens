@@ -34,11 +34,10 @@ They present CL-FR-01, CL-FR-08, CL-FR-10, CL-FR-18, CL-FR-37 and CL-NFR-17 to p
 | ID | Requirement | Status |
 |---|---|---|
 | CL-FR-32 | Web UI — mapping/invariant/diagnostic/counterexample/compile/review screens accessible | implemented |
-| CL-NFR-19 | Keyboard usability, readable span, graph and counterexample; English/Russian UI | implemented |
+| CL-NFR-19 | Keyboard usability, readable span, graph and counterexample; English/Russian UI | verified |
 
 ## Known gaps
 
-- CL-FR-32: The keyboard-only walkthrough against a real server (web/tests/e2e/walkthrough.spec.ts) is not a CI step yet.
-- CL-NFR-19: The keyboard-only walkthrough against a real server is not a CI step yet.
+- CL-FR-32: The keyboard walkthrough runs against a real server; the governance, drift, composition and field graph screens are tested with recorded responses only.
 
 Non-goals and decisions are recorded in `decisions.md`.

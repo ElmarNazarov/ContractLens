@@ -1,6 +1,9 @@
 # Dependency update proposals (SD-12, CL-NFR-20). Every update arrives as a reviewed pull request that
 # runs the full CI (supply-chain, tests, e2e); nothing merges automatically. GitHub Actions stay pinned by
 # commit SHA with the version in a comment; Dependabot rewrites both.
+# Versions that are part of a contract are not proposed: the solver is pinned because proofs name it
+# (ADR-0002), and major versions of the database, the runtimes and the S3 test server are a decision of
+# their own.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -16,15 +19,28 @@ updates:
     directory: /
     schedule: {interval: weekly}
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: z3-solver
   # web/ is a pnpm project and sdk/typescript an npm one; this ecosystem covers both lockfiles. The pnpm
   # version itself is pinned in web/package.json, the workflows, justfile and Dockerfiles.
   - package-ecosystem: npm
     directories: [/web, /sdk/typescript]
     schedule: {interval: weekly}
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directories: [/deploy/docker]
     schedule: {interval: weekly}
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker-compose
     directory: /deploy/compose
     schedule: {interval: weekly}
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

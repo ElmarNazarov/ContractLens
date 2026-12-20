@@ -16,6 +16,6 @@ so; no tool can approve, publish or reach external systems. Results carry stalen
 
 ## Known gaps
 
-- CL-T-30: UI keyboard check is manual.
+- CL-T-30: The newer web screens are tested with recorded responses, not against a live server.
 
 Non-goals and decisions are recorded in `decisions.md`.

@@ -70,7 +70,7 @@ function children(e: Json): Json[] {
   for (const [k, v] of Object.entries(e)) {
     if (Array.isArray(v)) out.push(...v.filter(isExpr));
     else if (isExpr(v)) out.push(v);
-    else if (k === "fields" && v && typeof v === "object") out.push(...Object.values(v as Json).filter(isExpr));
+    else if ((k === "fields" || k === "cases") && v && typeof v === "object") out.push(...Object.values(v as Json).filter(isExpr));
   }
   return out;
 }
@@ -112,6 +112,16 @@ function collect(e: Json, item: Path | null, ops: string[], out: Read[]): void {
     if (!over && isExpr(e.value)) collect(e.value, item, here, out);
     if (isExpr(e.init)) collect(e.init, item, here, out);
     if (isExpr(e.body)) collect(e.body, over && [...over, "[]"], [...here, ...inner], out);
+    return;
+  }
+  if (e.op === "match_tag" && isExpr(e.value)) {
+    // `item` in every case body is the union value itself, seen as that case's record.
+    const over = selected(e.value, item);
+    const here = [...ops, "match_tag"];
+    const inner = over ? chain(e.value) : [];
+    if (over) push(over, ["match_tag", ...inner]);
+    else collect(e.value, item, here, out);
+    for (const body of [...Object.values<Json>(e.cases ?? {}), e.default]) if (isExpr(body)) collect(body, over, [...here, ...inner], out);
     return;
   }
   for (const c of children(e)) collect(c, item, e.op === "record" ? ops : [...ops, String(e.op)], out);
