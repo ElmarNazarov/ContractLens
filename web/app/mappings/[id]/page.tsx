@@ -65,6 +65,7 @@ function VersionCard({ v }: { v: Json }) {
           </li>
         ))}
       </ul>
+      <p className="small"><Link href={`/versions/${v.id}/graph`}>{t("graph.link")}<span className="sr-only"> {t("schema.revision")} {v.revision}</span></Link></p>
       <PlanPanel versionId={v.id} />
       {rv ? <p className="muted" role="status">{t("mapping.revokedHint")}</p> : (
         <>

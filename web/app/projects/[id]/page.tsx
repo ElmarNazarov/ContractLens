@@ -7,6 +7,7 @@ import type { Diag } from "@/lib/diagnostics";
 import { useI18n } from "@/lib/i18n";
 import { keys, useAction, useMappings, useProject, useSchemaRevision, useSchemaRevisions, useSchemas } from "@/lib/queries";
 import { ErrorBox, Loading, Where } from "../../ui";
+import { FlowLinks } from "../../components/FlowLinks";
 import { SchemaViewer } from "../../components/SchemaViewer";
 import { CodeEditor, type CodeEditorHandle } from "../../components/CodeEditor";
 import { CheckResult } from "../../components/Diagnostics";
@@ -114,6 +115,7 @@ export default function Project() {
     <>
       <p><Link href="/">{t("nav.projects")}</Link></p>
       <h1>{project.data.name}</h1>
+      <FlowLinks projectId={id} />
       <ErrorBox error={schemas.error ?? mappings.error} />
       <div className="split">
         <section aria-labelledby="schemas">

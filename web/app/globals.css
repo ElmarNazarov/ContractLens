@@ -5,6 +5,7 @@
   --panel: #ffffff;
   --rule: #d5dadf;
   --cobalt: #2a55d4;
+  --on-cobalt: #ffffff;
   --proved: #23704f;
   --cx: #b3202c;
   --unknown: #94600a;
@@ -21,7 +22,7 @@
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --ink: #e6ebf0; --ink-soft: #a5b0bc; --paper: #121820; --panel: #1a222c; --rule: #2e3946; --cobalt: #7d9bff;
+  :root { --ink: #e6ebf0; --ink-soft: #a5b0bc; --paper: #121820; --panel: #1a222c; --rule: #2e3946; --cobalt: #7d9bff; --on-cobalt: #121820;
           --proved: #5cc497; --cx: #ff6b74; --unknown: #e0a640; --na: #8d98a4; color-scheme: dark;
           --hl-key: #8fb8ff; --hl-string: #f0a878; --hl-number: #d2a8ff; --hl-atom: #6fd6c0; --active-line: #222c38; --chip: #26303c; }
 }
@@ -46,7 +47,7 @@ p { max-width: 72ch; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-soft); }
 input, select, textarea { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius-control); padding: 7px 10px; }
 textarea { font-family: var(--mono); font-size: 13px; line-height: 1.55; width: 100%; min-height: 260px; tab-size: 2; }
-button { font: inherit; font-weight: 560; border-radius: var(--radius-control); padding: 7px 14px; cursor: pointer; border: 1px solid var(--cobalt); background: var(--cobalt); color: #fff; }
+button { font: inherit; font-weight: 560; border-radius: var(--radius-control); padding: 7px 14px; cursor: pointer; border: 1px solid var(--cobalt); background: var(--cobalt); color: var(--on-cobalt); }
 button.quiet { background: transparent; color: var(--cobalt); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
@@ -154,5 +155,12 @@ ol.plan { columns: 2; }
   .side button.lang { margin-top: 0; margin-left: auto; }
   main { padding: 20px 16px 48px; }
   .split { grid-template-columns: 1fr; }
+  /* Long identifiers wrap instead of widening the page. */
+  main { overflow-wrap: break-word; }
+  main code { overflow-wrap: anywhere; }
+  table { font-size: 13px; }
+  th, td { padding-right: 6px; }
+  .badge { white-space: normal; }
+  .list li { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
