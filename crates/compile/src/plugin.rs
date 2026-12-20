@@ -1,5 +1,6 @@
 //! Schema-import plugins (CL-FR-35): import-free WebAssembly modules, pinned by SHA-256 in the
-//! project file and executed in the same wasmi sandbox as artifacts (fuel + memory caps).
+//! project file and executed in the same Wasmtime sandbox as artifacts (no imports; fuel, epoch
+//! deadline and memory caps; see `host`).
 //!
 //! A plugin only proposes canonical types. The host re-validates them strictly (unknown keys
 //! are rejected, every `ref` must resolve, decimal/range/enum/length/pattern invariants hold),
@@ -13,7 +14,6 @@ use contractlens_core::schema::{SchemaIr, Ty};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
-use wasmi::{Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,54 +164,11 @@ impl Plugin {
     }
 
     fn call(&self, name: &str, text: &str, limits: &Limits) -> Result<serde_json::Value, String> {
-        let mut cfg = Config::default();
-        cfg.consume_fuel(true);
-        let engine = Engine::new(&cfg);
-        let module = Module::new(&engine, &self.wasm).map_err(|e| e.to_string())?;
-        if module.imports().len() != 0 {
-            return Err("module imports host functions; plugins must be import-free".into());
-        }
-        let lim = StoreLimitsBuilder::new()
-            .memory_size(limits.memory_bytes)
-            .instances(1)
-            .memories(1)
-            .tables(1)
-            .build();
-        let mut store = Store::new(&engine, lim);
-        store.limiter(|l| l);
-        store.set_fuel(limits.fuel).map_err(|e| e.to_string())?;
-        let inst = <Linker<StoreLimits>>::new(&engine)
-            .instantiate_and_start(&mut store, &module)
-            .map_err(|e| e.to_string())?;
-        let memory = inst
-            .get_memory(&store, "memory")
-            .ok_or("plugin exports no memory")?;
-        let alloc = inst
-            .get_typed_func::<u32, u32>(&store, "cl_alloc")
-            .map_err(|e| e.to_string())?;
-        let run = inst
-            .get_typed_func::<(u32, u32), u64>(&store, "cl_import")
-            .map_err(|e| e.to_string())?;
+        let module = crate::host::compile(&self.wasm)?;
         let input = serde_json::to_vec(&serde_json::json!({"name": name, "text": text}))
             .map_err(|e| e.to_string())?;
-        let p = alloc
-            .call(&mut store, input.len() as u32)
-            .map_err(|e| format!("trap: {e}"))?;
-        memory
-            .write(&mut store, p as usize, &input)
-            .map_err(|e| e.to_string())?;
-        let packed = run
-            .call(&mut store, (p, input.len() as u32))
-            .map_err(|e| format!("trap: {e}"))?;
-        let (op, n) = ((packed >> 32) as usize, (packed & 0xffff_ffff) as usize);
-        if n > limits.memory_bytes {
-            return Err("result larger than the memory limit".into());
-        }
-        let mut buf = vec![0u8; n];
-        memory
-            .read(&store, op, &mut buf)
-            .map_err(|e| e.to_string())?;
-        serde_json::from_slice(&buf).map_err(|e| format!("result is not JSON: {e}"))
+        let out = crate::host::run_export(&module, limits, "cl_import", Some(&input))?;
+        serde_json::from_slice(&out).map_err(|e| format!("result is not JSON: {e}"))
     }
 }
 

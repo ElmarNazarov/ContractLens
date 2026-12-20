@@ -1,0 +1,19 @@
+apiVersion: contractlens.io/v1
+name: order-view
+description: >-
+  ERP order -> customer portal view. The portal never sees the warehouse or the internal note;
+  they are kept in a complement bound to the order id so that a portal edit (status) can be
+  written back without losing them (Demo D).
+source: erp#Order
+target: portal#OrderView
+mode: lens
+complement: {fields: [warehouse, internal_note], key: id, ttlSeconds: 86400}
+lossPolicy: {complement: enabled}
+mapping:
+  id: {op: field, path: id}
+  status: {op: field, path: status}
+inverse:
+  id: {op: field, path: id}
+  status: {op: field, path: status}
+  warehouse: {op: complement, path: warehouse}
+  internal_note: {op: complement, path: internal_note}

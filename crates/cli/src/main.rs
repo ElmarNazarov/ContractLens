@@ -69,6 +69,10 @@ enum Cmd {
         /// Compile even without a `verified` result (recorded in the output).
         #[arg(long)]
         allow_unverified: bool,
+        /// Target endpoint descriptor (YAML/JSON: method, path, headers, idempotencyKey) for
+        /// the generated pure request builder; default: POST "/" with the canonical body.
+        #[arg(long)]
+        endpoint: Option<PathBuf>,
     },
     /// Generate host wrappers (alias of compile for python/typescript).
     Generate {
@@ -79,14 +83,20 @@ enum Cmd {
         out: PathBuf,
         #[arg(long)]
         allow_unverified: bool,
+        #[arg(long)]
+        endpoint: Option<PathBuf>,
     },
-    /// Run fixtures and the WASM-vs-interpreter differential test.
+    /// Run fixtures and the WASM-vs-interpreter differential test. Exits 4 (INCONCLUSIVE)
+    /// when the differential could not run, unless --interpreter-only.
     Test {
         mapping: PathBuf,
         #[arg(long)]
         fixtures: Option<PathBuf>,
         #[arg(long, default_value_t = 500)]
         samples: usize,
+        /// Accept a run without the WASM backend (fixtures on the interpreter only).
+        #[arg(long)]
+        interpreter_only: bool,
     },
     /// Verify a multi-hop composition.
     Compose {
@@ -168,6 +178,17 @@ enum FixturesCmd {
         #[arg(long)]
         allow_unverified: bool,
     },
+    /// Rule-derived edge fixtures for a mapping (bounds ±1, enum cases, null/missing/empty,
+    /// maximum lengths in characters, decimal scale limits) with the interpreter's
+    /// expectations, plus roundtrip (bijective) or lens_put_get (lens) fixtures.
+    Generate {
+        mapping: PathBuf,
+        #[arg(long, default_value = "edge-fixtures.yaml")]
+        out: PathBuf,
+        /// Pin the behaviour of a mapping without a `verified` result (recorded in the file).
+        #[arg(long)]
+        allow_unverified: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -181,6 +202,9 @@ enum BundleCmd {
         out: Option<PathBuf>,
         #[arg(long)]
         allow_unverified: bool,
+        /// User fixture file: only its digest and fixture count go into the manifest.
+        #[arg(long)]
+        fixtures: Option<PathBuf>,
     },
     /// Verify a bundle's format, digests, paths and signature.
     Verify {
@@ -631,18 +655,19 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
             target,
             out: dst,
             allow_unverified,
+            endpoint,
         }
         | Cmd::Generate {
             target,
             mapping,
             out: dst,
             allow_unverified,
+            endpoint,
         } => {
             let p = project(cli)?;
             let c = contractlens_engine::check(&p, mapping)?;
             let ir = c.ir()?;
             let rid = require_verified(&p, &c, *allow_unverified)?;
-            let compiled = contractlens_engine::compile_artifacts(ir, &c.name())?;
             let prefix = match target.as_str() {
                 "wasm" => "wasm/",
                 "python" => "python/",
@@ -654,15 +679,77 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
                     )));
                 }
             };
+            let endpoint = match endpoint {
+                Some(f) => {
+                    let e: contractlens_compile::Endpoint =
+                        contractlens_engine::project::parse_config(
+                            &read_text(f)?,
+                            &f.display().to_string(),
+                        )?;
+                    e.validate()
+                        .map_err(|m| Failure::invalid(format!("{}: {m}", f.display())))?;
+                    Some(e)
+                }
+                None => None,
+            };
+            let verified = rid.clone().or_else(|| verified_result_for(&p, ir));
+            let witnesses = contractlens_engine::witness_inputs(&p, ir);
+            let mut corpus = witnesses.clone();
+            corpus.extend(contractlens_engine::legal_samples(
+                ir,
+                contractlens_engine::DIFFERENTIAL_SEED,
+                40,
+            ));
+            let opts = contractlens_compile::ArtifactOptions {
+                proof: match &verified {
+                    Some(r) => contractlens_compile::ProofStatus::verified(r.clone()),
+                    None => contractlens_compile::ProofStatus::unverified(),
+                },
+                endpoint,
+                corpus_inputs: corpus,
+            };
+            let compiled = contractlens_engine::compile_artifacts(ir, &c.name(), &opts)?;
+            // Self-test before anything is written: the artifact must agree with the
+            // interpreter on generated, mutated and witness inputs (CL-FR-29).
+            let t = contractlens_engine::run_tests(ir, &[], 200, &witnesses)?;
+            if t.differential_cases == 0 {
+                return Err(Failure::new(
+                    exit::INCONCLUSIVE,
+                    "INCONCLUSIVE",
+                    "self-test did not run (no WASM runtime module); nothing written",
+                ));
+            }
+            if !t.differential_mismatches.is_empty() {
+                return Err(Failure::new(
+                    exit::INCONCLUSIVE,
+                    "UNSUPPORTED",
+                    format!(
+                        "self-test failed: the WASM artifact differs from the interpreter on {} of {} case(s) (first: {}); nothing written",
+                        t.differential_mismatches.len(),
+                        t.differential_cases,
+                        contractlens_core::value::canonical_json(&t.differential_mismatches[0])
+                    ),
+                ));
+            }
             let files: Vec<(String, Vec<u8>)> = compiled
                 .files
                 .into_iter()
                 .filter(|(n, _)| n.starts_with(prefix))
                 .collect();
             contractlens_engine::write_files(dst, &files)?;
+            let gate = rid
+                .as_ref()
+                .and_then(|r| store::load(&p.store_dir(), r).ok())
+                .map(|s| contractlens_engine::gate(&p, &s, false));
             let prov = serde_json::json!({
-                "irDigest": ir.digest(), "runtimeDigest": compiled.runtime_digest, "verifiedResult": rid,
-                "verified": rid.is_some(), "files": files.iter().map(|(n, b)| serde_json::json!({"path": n, "sha256": contractlens_core::digest::sha256(b)})).collect::<Vec<_>>()
+                "irDigest": ir.digest(), "runtimeDigest": compiled.runtime_digest, "verifiedResult": verified,
+                "verified": verified.is_some(), "unverified": verified.is_none(),
+                "stale": gate.as_ref().is_some_and(|g| g.stale),
+                "staleReason": gate.as_ref().filter(|g| g.stale).map(|g| g.reasons.join("; ")),
+                "abiVersion": contractlens_compile::abi::ABI_VERSION,
+                "packageVersion": contractlens_compile::package_version(ir),
+                "differential": t.differential(),
+                "files": files.iter().map(|(n, b)| serde_json::json!({"path": n, "sha256": contractlens_core::digest::sha256(b)})).collect::<Vec<_>>()
             });
             std::fs::write(
                 dst.join("contractlens-artifact.json"),
@@ -670,14 +757,18 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
             )
             .map_err(|e| Failure::infra(e.to_string()))?;
             out.emit(prov.clone(), || {
-                let mut t: Vec<String> = files
+                let mut t2: Vec<String> = files
                     .iter()
                     .map(|(n, b)| format!("wrote {}/{n} ({} bytes)", dst.display(), b.len()))
                     .collect();
-                if rid.is_none() {
-                    t.push("note: compiled without a verified result (--allow-unverified)".into());
+                t2.push(format!(
+                    "self-test ({}): {} cases, 0 mismatches (seed {})",
+                    t.backend, t.differential_cases, t.seed
+                ));
+                if verified.is_none() {
+                    t2.push("note: compiled without a verified result (--allow-unverified); the packages are labelled UNVERIFIED".into());
                 }
-                t.join("\n")
+                t2.join("\n")
             });
             Ok(exit::OK)
         }
@@ -685,38 +776,55 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
             mapping,
             fixtures,
             samples,
+            interpreter_only,
         } => {
             let p = project(cli)?;
             let c = contractlens_engine::check(&p, mapping)?;
             let ir = c.ir()?;
+            let mut warnings = vec![];
             let fx = match fixtures {
                 Some(f) => {
-                    contractlens_engine::project::parse_config::<contractlens_engine::FixtureFile>(
-                        &read_text(f)?,
-                        &f.display().to_string(),
-                    )?
-                    .fixtures
+                    let origin = f.display().to_string();
+                    let (file, w) =
+                        contractlens_engine::load_fixture_file(&read_text(f)?, &origin)?;
+                    warnings.extend(w);
+                    contractlens_engine::check_fixture_pin(&file, ir, &origin)?;
+                    file.fixtures
                 }
                 None => vec![],
             };
-            let r = contractlens_engine::run_tests(ir, &fx, *samples, &[])?;
+            let witnesses = contractlens_engine::witness_inputs(&p, ir);
+            let mut r = contractlens_engine::run_tests(ir, &fx, *samples, &witnesses)?;
+            warnings.append(&mut r.warnings);
+            r.warnings = warnings;
             let failed = !r.fixtures_failed.is_empty() || !r.differential_mismatches.is_empty();
+            let inconclusive = r.differential_cases == 0 && !interpreter_only;
             out.emit(serde_json::to_value(&r).expect("json"), || {
-                let mut t = vec![format!(
+                let mut t: Vec<String> = r.warnings.iter().map(|w| format!("warning: {w}")).collect();
+                t.push(format!(
                     "fixtures: {} passed, {} failed; differential ({}) cases: {}, mismatches: {}",
                     r.fixtures_passed,
                     r.fixtures_failed.len(),
                     r.backend,
                     r.differential_cases,
                     r.differential_mismatches.len()
-                )];
+                ));
                 t.extend(r.fixtures_failed.iter().map(|f| format!("  FAIL {f}")));
                 t.extend(r.differential_mismatches.iter().map(|m| {
                     format!("  MISMATCH {}", contractlens_core::value::canonical_json(m))
                 }));
+                if inconclusive && !failed {
+                    t.push("INCONCLUSIVE: the WASM differential did not run (pass --interpreter-only to accept an interpreter-only run)".into());
+                }
                 t.join("\n")
             });
-            Ok(if failed { exit::VIOLATION } else { exit::OK })
+            Ok(if failed {
+                exit::VIOLATION
+            } else if inconclusive {
+                exit::INCONCLUSIVE
+            } else {
+                exit::OK
+            })
         }
         Cmd::Compose { chain, samples } => {
             let p = project(cli)?;
@@ -809,6 +917,14 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
                     allow_unverified,
                 },
         } => export_witness_fixtures(cli, out, result, mapping.as_deref(), dst, *allow_unverified),
+        Cmd::Fixtures {
+            cmd:
+                FixturesCmd::Generate {
+                    mapping,
+                    out: dst,
+                    allow_unverified,
+                },
+        } => generate_edge_fixtures(cli, out, mapping, dst, *allow_unverified),
         Cmd::Gate { result, strict } => {
             let p = project(cli)?;
             let s = store::load(&p.store_dir(), result)?;
@@ -830,40 +946,71 @@ fn run(cli: &Cli, out: &Out) -> Res<u8> {
     }
 }
 
-/// Format tag of the files written by `fixtures export` (bumped on incompatible changes).
-const WITNESS_FIXTURES_FORMAT: &str = "contractlens.io/v1 WitnessFixtures";
-
-/// Remove the `{"$missing": true}` markers of witness JSON: absent fields are left out.
-fn strip_missing(v: &serde_json::Value) -> Option<serde_json::Value> {
-    match v {
-        serde_json::Value::Object(m) if m.len() == 1 && m.get("$missing") == Some(&true.into()) => {
-            None
-        }
-        serde_json::Value::Object(m) => Some(serde_json::Value::Object(
-            m.iter()
-                .filter_map(|(k, x)| strip_missing(x).map(|x| (k.clone(), x)))
-                .collect(),
-        )),
-        serde_json::Value::Array(a) => Some(serde_json::Value::Array(
-            a.iter()
-                .map(|x| strip_missing(x).unwrap_or(serde_json::Value::Null))
-                .collect(),
-        )),
-        other => Some(other.clone()),
-    }
+/// Verified result stored for exactly this IR, if any.
+fn verified_result_for(p: &Project, ir: &contractlens_core::ir::TransformIr) -> Option<String> {
+    let d = ir.digest();
+    store::list(&p.store_dir())
+        .into_iter()
+        .find(|m| m.ir_digests == vec![d.clone()] && m.verdict == "verified")
+        .map(|m| m.id)
 }
 
-/// Indices of a witness's inputs that are source values (the others are target values,
-/// which a forward fixture cannot run).
-fn source_inputs(kind: &str, n: usize) -> Option<Vec<usize>> {
-    match kind {
-        "totality" | "target_validity" | "collision" | "roundtrip_left" | "lens_get_put" => {
-            Some((0..n).collect())
-        }
-        "lens_put_get" => Some(vec![0]),
-        // roundtrip_right witnesses are target values; unknown kinds are not guessed.
-        _ => None,
+fn rel_to(p: &Project, q: &Path) -> String {
+    std::fs::canonicalize(q)
+        .ok()
+        .and_then(|a| {
+            std::fs::canonicalize(&p.root)
+                .ok()
+                .and_then(|r| a.strip_prefix(r).ok().map(Path::to_path_buf))
+        })
+        .unwrap_or_else(|| q.to_path_buf())
+        .display()
+        .to_string()
+        .replace('\\', "/")
+}
+
+/// Write a fixture file (format, pinned IR digest, verified result and one canonical JSON
+/// value per line; JSON is valid YAML flow syntax), checked by re-parsing it.
+fn write_fixture_file(
+    dst: &Path,
+    header: &str,
+    file: &contractlens_engine::FixtureFile,
+) -> Res<()> {
+    let q = |s: &str| serde_json::Value::String(s.to_string()).to_string();
+    let j = |v: &serde_json::Value| contractlens_core::value::canonical_json(v);
+    let mut text = header.to_string();
+    text.push_str(&format!(
+        "format: {}\npinnedIrDigest: {}\n",
+        q(contractlens_engine::FIXTURES_FORMAT),
+        q(file.pinned_ir_digest.as_deref().unwrap_or(""))
+    ));
+    if let Some(r) = &file.verified_result {
+        text.push_str(&format!("verifiedResult: {}\n", q(r)));
     }
+    text.push_str("fixtures:\n");
+    for f in &file.fixtures {
+        text.push_str(&format!("  - name: {}\n", q(&f.name)));
+        if f.kind != contractlens_engine::FixtureKind::Forward {
+            text.push_str(&format!(
+                "    kind: {}\n",
+                serde_json::to_value(f.kind).expect("kind")
+            ));
+        }
+        text.push_str(&format!("    input: {}\n", j(&f.input)));
+        match (&f.expect, &f.expect_error) {
+            (Some(y), _) => text.push_str(&format!("    expect: {}\n", j(y))),
+            (None, Some(code)) => text.push_str(&format!("    expectError: {}\n", q(code))),
+            (None, None) => {}
+        }
+    }
+    let (back, _) = contractlens_engine::load_fixture_file(&text, &dst.display().to_string())?;
+    if back != *file {
+        return Err(Failure::infra("fixture file does not round-trip"));
+    }
+    if let Some(d) = dst.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(d).map_err(|e| Failure::infra(format!("{}: {e}", d.display())))?;
+    }
+    std::fs::write(dst, &text).map_err(|e| Failure::infra(format!("{}: {e}", dst.display())))
 }
 
 fn export_witness_fixtures(
@@ -874,7 +1021,6 @@ fn export_witness_fixtures(
     dst: &Path,
     allow_unverified: bool,
 ) -> Res<u8> {
-    use contractlens_engine::Fixture;
     let p = project(cli)?;
     let s = store::load(&p.store_dir(), result)?;
     let mpath = match mapping {
@@ -895,10 +1041,7 @@ fn export_witness_fixtures(
     let digest = ir.digest();
     // Pinning the outputs of a rejected mapping would freeze the violation as "expected", so
     // a verified result for this exact IR is required regardless of the project policy.
-    let verified = store::list(&p.store_dir())
-        .into_iter()
-        .find(|m| m.ir_digests == vec![digest.clone()] && m.verdict == "verified")
-        .map(|m| m.id);
+    let verified = verified_result_for(&p, ir);
     if verified.is_none() && !allow_unverified {
         return Err(Failure::new(
             exit::INVALID,
@@ -909,111 +1052,55 @@ fn export_witness_fixtures(
             ),
         ));
     }
-    let mut fixtures: Vec<Fixture> = vec![];
-    let mut skipped: Vec<String> = vec![];
-    let mut seen = std::collections::BTreeSet::new();
-    for o in &s.report.results {
-        let w = match (&o.witness, &o.empirical) {
-            (Some(w), _) if o.status == Status::Counterexample && w.validated => w,
-            (_, Some(e))
-                if e.status == contractlens_verify::EmpiricalStatus::TestedFail
-                    && e.witness.as_ref().is_some_and(|w| w.validated) =>
-            {
-                e.witness.as_ref().expect("witness")
-            }
-            _ => continue,
-        };
-        let Some(idx) = source_inputs(&o.kind, w.inputs.len()) else {
-            skipped.push(format!(
+    let fixtures = contractlens_engine::witness_fixtures(ir, &s.report, &s.meta.id);
+    let skipped: Vec<String> = s
+        .report
+        .results
+        .iter()
+        .filter(|o| o.witness.as_ref().is_some_and(|w| w.validated))
+        .filter(|o| {
+            contractlens_engine::witness_source_inputs(&o.kind, 1).is_none()
+                && !(o.kind == "roundtrip_right" && ir.inverse.is_some() && ir.complement.is_none())
+        })
+        .map(|o| {
+            format!(
                 "{} ({}): witness inputs are not source values",
                 o.id, o.kind
-            ));
-            continue;
-        };
-        for i in idx {
-            let Some(input) = strip_missing(&w.inputs[i]) else {
-                continue;
-            };
-            if !seen.insert(contractlens_core::value::canonical_json(&input)) {
-                continue;
-            }
-            let (expect, expect_error) = match contractlens_core::interp::forward_json(ir, &input) {
-                Ok(y) => (Some(y), None),
-                Err(e) => (None, Some(e.code.to_string())),
-            };
-            fixtures.push(Fixture {
-                name: format!("witness {} input{} (result {})", o.id, i + 1, s.meta.id),
-                input,
-                expect,
-                expect_error,
-            });
-        }
-    }
+            )
+        })
+        .collect();
     if fixtures.is_empty() {
         return Err(Failure::invalid(format!(
             "result {} has no validated witness with source inputs",
             s.meta.id
         )));
     }
-    let rel = |q: &Path| {
-        std::fs::canonicalize(q)
-            .ok()
-            .and_then(|a| {
-                std::fs::canonicalize(&p.root)
-                    .ok()
-                    .and_then(|r| a.strip_prefix(r).ok().map(Path::to_path_buf))
-            })
-            .unwrap_or_else(|| q.to_path_buf())
-            .display()
-            .to_string()
-            .replace('\\', "/")
-    };
-    let mut text = format!(
-        "# {WITNESS_FIXTURES_FORMAT}\n# generated-by: contractlens {}\n# from-result: {} (verdict {}, IR {})\n# pinned-mapping: {} (IR {}, verified result {})\n# Inputs are the validated, minimized witnesses of the result above; expectations are the\n# outputs of the pinned mapping on them. Run with `contractlens test <mapping> --fixtures <file>`.\n",
+    let header = format!(
+        "# generated-by: contractlens {}\n# from-result: {} (verdict {}, IR {})\n# pinned-mapping: {} (IR {}, verified result {})\n# Inputs are the validated, minimized witnesses of the result above (roundtrip_right witnesses\n# become backward fixtures); expectations are the outputs of the pinned mapping on them.\n# Run with `contractlens test <mapping> --fixtures <file>`.\n",
         env!("CARGO_PKG_VERSION"),
         s.meta.id,
         s.report.verdict,
         s.meta.ir_digests.join(","),
-        rel(&mpath),
+        rel_to(&p, &mpath),
         digest,
         verified.as_deref().unwrap_or("NONE (--allow-unverified)")
     );
-    // JSON is valid YAML flow syntax; keep each value canonical and on one line.
-    text.push_str("fixtures:\n");
-    for f in &fixtures {
-        let j = |v: &serde_json::Value| contractlens_core::value::canonical_json(v);
-        text.push_str(&format!(
-            "  - name: {}\n    input: {}\n",
-            serde_json::Value::String(f.name.clone()),
-            j(&f.input)
-        ));
-        match (&f.expect, &f.expect_error) {
-            (Some(y), _) => text.push_str(&format!("    expect: {}\n", j(y))),
-            (None, Some(code)) => text.push_str(&format!(
-                "    expectError: {}\n",
-                serde_json::Value::String(code.clone())
-            )),
-            (None, None) => {}
-        }
-    }
-    // Round-trip through the fixture parser so a written file is always runnable.
-    contractlens_engine::project::parse_config::<contractlens_engine::FixtureFile>(
-        &text,
-        &dst.display().to_string(),
-    )?;
-    if let Some(d) = dst.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(d).map_err(|e| Failure::infra(format!("{}: {e}", d.display())))?;
-    }
-    std::fs::write(dst, &text).map_err(|e| Failure::infra(format!("{}: {e}", dst.display())))?;
+    let file = contractlens_engine::FixtureFile {
+        format: Some(contractlens_engine::FIXTURES_FORMAT.into()),
+        pinned_ir_digest: Some(digest.clone()),
+        verified_result: verified.clone(),
+        fixtures,
+    };
+    write_fixture_file(dst, &header, &file)?;
     out.emit(
-        serde_json::json!({"fixtures": dst.display().to_string(), "format": WITNESS_FIXTURES_FORMAT,
+        serde_json::json!({"fixtures": dst.display().to_string(), "format": contractlens_engine::FIXTURES_FORMAT,
             "fromResult": s.meta.id, "pinnedIrDigest": digest, "verifiedResult": verified,
-            "count": fixtures.len(), "skipped": skipped}),
+            "count": file.fixtures.len(), "skipped": skipped}),
         || {
             let mut t = vec![format!(
                 "wrote {} ({} fixture(s) from result {}, pinned to IR {})",
                 dst.display(),
-                fixtures.len(),
+                file.fixtures.len(),
                 s.meta.id,
                 digest
             )];
@@ -1022,6 +1109,121 @@ fn export_witness_fixtures(
             }
             t.extend(skipped.iter().map(|x| format!("skipped: {x}")));
             t.join("\n")
+        },
+    );
+    Ok(exit::OK)
+}
+
+/// `fixtures generate`: rule-derived edge inputs with the interpreter's expectations.
+fn generate_edge_fixtures(
+    cli: &Cli,
+    out: &Out,
+    mapping: &Path,
+    dst: &Path,
+    allow_unverified: bool,
+) -> Res<u8> {
+    use contractlens_engine::{Fixture, FixtureKind};
+    let p = project(cli)?;
+    let c = contractlens_engine::check(&p, mapping)?;
+    let ir = c.ir()?;
+    let digest = ir.digest();
+    let verified = verified_result_for(&p, ir);
+    if verified.is_none() && !allow_unverified {
+        return Err(Failure::new(
+            exit::INVALID,
+            "APPROVAL_REQUIRED",
+            format!(
+                "{} has no `verified` result; expectations are pinned only from verified mappings (or pass --allow-unverified)",
+                mapping.display()
+            ),
+        ));
+    }
+    let base = contractlens_engine::legal_samples(ir, contractlens_engine::DIFFERENTIAL_SEED, 20)
+        .into_iter()
+        .find(|x| contractlens_core::interp::forward_json(ir, x).is_ok())
+        .unwrap_or_else(|| contractlens_compile::corpus::plausible(&ir.source));
+    let mut fixtures = vec![];
+    let mut seen = std::collections::BTreeSet::new();
+    let bij = ir.inverse.is_some() && ir.complement.is_none();
+    let lens = ir.complement.is_some();
+    let mut cases = vec![contractlens_compile::corpus::Case {
+        label: "legal sample".into(),
+        input: base.clone(),
+    }];
+    cases.extend(contractlens_compile::corpus::edges(&ir.source, &base));
+    // Presence edges of every field (missing and null), also where they must be refused.
+    cases.extend(
+        contractlens_compile::corpus::mutations(&ir.source, &base)
+            .into_iter()
+            .filter(|c| c.label.ends_with(": missing") || c.label.ends_with(": null")),
+    );
+    for e in cases {
+        if !seen.insert(contractlens_core::value::canonical_json(&e.input)) {
+            continue;
+        }
+        let r = contractlens_core::interp::forward_json(ir, &e.input);
+        let legal = r.is_ok();
+        let (expect, expect_error) = match r {
+            Ok(y) => (Some(y), None),
+            Err(err) => (None, Some(err.code.to_string())),
+        };
+        fixtures.push(Fixture {
+            name: format!("edge: {}", e.label),
+            kind: FixtureKind::Forward,
+            input: e.input.clone(),
+            expect,
+            expect_error,
+        });
+        if legal && (bij || lens) {
+            fixtures.push(Fixture {
+                name: format!(
+                    "{}: {}",
+                    if bij { "roundtrip" } else { "lens_put_get" },
+                    e.label
+                ),
+                kind: if bij {
+                    FixtureKind::Roundtrip
+                } else {
+                    FixtureKind::LensPutGet
+                },
+                input: e.input,
+                expect: None,
+                expect_error: None,
+            });
+        }
+    }
+    let header = format!(
+        "# generated-by: contractlens {}\n# pinned-mapping: {} (IR {}, verified result {})\n# Rule-derived edges (bounds +-1, enum cases, null/missing/empty, maximum lengths in\n# characters, decimal scale limits) with the interpreter's expectations.\n",
+        env!("CARGO_PKG_VERSION"),
+        rel_to(&p, mapping),
+        digest,
+        verified.as_deref().unwrap_or("NONE (--allow-unverified)")
+    );
+    let file = contractlens_engine::FixtureFile {
+        format: Some(contractlens_engine::FIXTURES_FORMAT.into()),
+        pinned_ir_digest: Some(digest.clone()),
+        verified_result: verified.clone(),
+        fixtures,
+    };
+    write_fixture_file(dst, &header, &file)?;
+    let kinds = |k: FixtureKind| file.fixtures.iter().filter(|f| f.kind == k).count();
+    out.emit(
+        serde_json::json!({"fixtures": dst.display().to_string(), "format": contractlens_engine::FIXTURES_FORMAT,
+            "pinnedIrDigest": digest, "verifiedResult": verified, "count": file.fixtures.len(),
+            "forward": kinds(FixtureKind::Forward), "roundtrip": kinds(FixtureKind::Roundtrip),
+            "lensPutGet": kinds(FixtureKind::LensPutGet)}),
+        || {
+            format!(
+                "wrote {} ({} fixture(s), pinned to IR {}{})",
+                dst.display(),
+                file.fixtures.len(),
+                digest,
+                if verified.is_none() {
+                    ", UNVERIFIED"
+                } else {
+                    ""
+                }
+            )
         },
     );
     Ok(exit::OK)
@@ -1036,6 +1238,14 @@ fn keys(p: &Project, files: &[PathBuf]) -> Res<Vec<bundle::VerifyingKey>> {
         );
     }
     Ok(k)
+}
+
+fn signer_text(signed_by: &Option<String>, untrusted: &Option<String>) -> String {
+    match (signed_by, untrusted) {
+        (Some(k), _) => format!("signed by trusted key {k}"),
+        (None, Some(k)) => format!("signature valid, signer NOT trusted (key {k})"),
+        (None, None) => "unsigned".into(),
+    }
 }
 
 fn bundle_cmd(cli: &Cli, out: &Out, cmd: &BundleCmd) -> Res<u8> {
@@ -1071,6 +1281,7 @@ fn bundle_cmd(cli: &Cli, out: &Out, cmd: &BundleCmd) -> Res<u8> {
             key,
             out: dst,
             allow_unverified,
+            fixtures,
         } => {
             let s = store::load(&p.store_dir(), result)?;
             if s.report.verdict != "verified" && p.policy().require_verified && !allow_unverified {
@@ -1089,10 +1300,27 @@ fn bundle_cmd(cli: &Cli, out: &Out, cmd: &BundleCmd) -> Res<u8> {
                 }
                 None => None,
             };
-            let z = contractlens_engine::export_bundle(
+            let user_fixtures = match fixtures {
+                Some(f) => {
+                    let text = read_text(f)?;
+                    let (file, _) =
+                        contractlens_engine::load_fixture_file(&text, &f.display().to_string())?;
+                    Some((
+                        contractlens_core::digest::sha256(text.as_bytes()),
+                        file.fixtures.len(),
+                    ))
+                }
+                None => None,
+            };
+            let z = contractlens_engine::export_bundle_with(
                 &s,
                 k.as_ref(),
                 contractlens_engine::solver().as_ref(),
+                &contractlens_engine::BundleOptions {
+                    project: Some(&p),
+                    user_fixtures,
+                    unverified: s.report.verdict != "verified",
+                },
             )?;
             let dst = dst.clone().unwrap_or_else(|| {
                 PathBuf::from(format!("{}-{}.clbundle.zip", s.meta.name, s.meta.id))
@@ -1114,13 +1342,13 @@ fn bundle_cmd(cli: &Cli, out: &Out, cmd: &BundleCmd) -> Res<u8> {
             let require = !allow_unsigned && p.policy().require_signature;
             match bundle::verify(&z, &ks, require) {
                 Ok(v) => {
-                    out.emit(serde_json::json!({"valid": true, "manifest": v.manifest, "signedBy": v.signed_by}), || {
+                    out.emit(serde_json::json!({"valid": true, "manifest": v.manifest, "signedBy": v.signed_by, "untrustedSigner": v.untrusted_signer}), || {
                         format!(
                             "bundle OK: {} (verdict {}, {} files, {})",
                             v.manifest.name,
                             v.manifest.verdict.clone().unwrap_or_default(),
                             v.manifest.files.len(),
-                            v.signed_by.as_ref().map(|k| format!("signed by {k}")).unwrap_or_else(|| "unsigned".into())
+                            signer_text(&v.signed_by, &v.untrusted_signer)
                         )
                     });
                     Ok(exit::OK)
@@ -1145,10 +1373,20 @@ fn bundle_cmd(cli: &Cli, out: &Out, cmd: &BundleCmd) -> Res<u8> {
             )?;
             out.emit(serde_json::to_value(&r).expect("json"), || {
                 let mut t = vec![format!(
-                    "replay of {}: recorded {}, replayed {}",
-                    r.name, r.recorded_verdict, r.replayed_verdict
+                    "replay of {}: recorded {}, replayed {} ({}); artifact: {}",
+                    r.name,
+                    r.recorded_verdict,
+                    r.replayed_verdict,
+                    signer_text(&r.signed_by, &r.untrusted_signer),
+                    r.artifact
                 )];
                 t.extend(r.mismatches.iter().map(|m| format!("  MISMATCH {m}")));
+                t.extend(r.toolchain_mismatch.iter().map(|m| {
+                    format!(
+                        "  TOOLCHAIN {}: recorded {}, local {}",
+                        m.field, m.recorded, m.local
+                    )
+                }));
                 t.join("\n")
             });
             Ok(r.exit)
