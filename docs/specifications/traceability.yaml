@@ -250,8 +250,8 @@ CL-FR-32:
   stage: 18
   tests: [CL-T-30]
   status: implemented
-  evidence: [web/tests/i18n.test.mjs, "web/app/jobs/[id]/page.tsx", web/tests/mapping.test.mjs]
-  gap: "Screens checked by hand in a browser; no automated accessibility (axe) or keyboard-navigation test yet."
+  evidence: [web/tests/unit/components.test.tsx, web/tests/unit/verdict.test.ts, web/tests/unit/witness.test.ts, web/tests/e2e/screens.spec.ts, web/tests/e2e/walkthrough.spec.ts]
+  gap: "The keyboard-only walkthrough against a real server (web/tests/e2e/walkthrough.spec.ts) is not a CI step yet."
   textSha256: 14bd75c2fbf7b692
 CL-FR-33:
   feature: specs/007-mcp
@@ -431,8 +431,8 @@ CL-NFR-19:
   feature: specs/010-web-ui
   stage: 20
   status: implemented
-  evidence: [web/tests/i18n.test.mjs]
-  gap: "English/Russian catalogues are checked; keyboard usability is not tested automatically."
+  evidence: [web/tests/unit/i18n.test.ts, web/tests/e2e/screens.spec.ts, web/tests/e2e/walkthrough.spec.ts]
+  gap: "The keyboard-only walkthrough against a real server is not a CI step yet."
   textSha256: 7c50465a0f753bcb
 CL-NFR-20:
   feature: specs/011-deploy-ci

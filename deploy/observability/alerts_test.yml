@@ -58,3 +58,20 @@ tests:
             exp_annotations:
               summary: "No successful backup for more than 30 minutes"
               description: "The reference RPO target is 15 minutes (CL-NFR-21): two missed 15-minute backups. Adjust the threshold to twice the configured backup interval."
+  - interval: 1m
+    input_series:
+      - series: contractlens_webhook_rejections_total{reason="signature"}
+        values: "0x20 0+5x40"
+      - series: contractlens_webhook_rejections_total{reason="format"}
+        values: "0+100x60"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ContractLensWebhookRejections
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: ContractLensWebhookRejections
+        exp_alerts:
+          - exp_labels: {severity: warning, topic: webhook-abuse}
+            exp_annotations:
+              summary: "Webhook deliveries are being refused"
+              description: "More than 20 deliveries in 15 minutes had a bad signature, were replayed or had no project binding: a rotated secret on the sender, or someone probing the endpoint (CL-FR-36)."

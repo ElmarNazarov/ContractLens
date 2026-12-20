@@ -87,6 +87,15 @@ groups:
         annotations:
           summary: "More than half of AI provider calls fail"
           description: "Suggestions degrade to the deterministic path; no verdict depends on the provider (CL-FR-34)."
+  - name: contractlens-webhooks
+    rules:
+      - alert: ContractLensWebhookRejections
+        expr: sum(increase(contractlens_webhook_rejections_total{reason=~"signature|replay|unbound"}[15m])) > 20
+        for: 5m
+        labels: {severity: warning, topic: webhook-abuse}
+        annotations:
+          summary: "Webhook deliveries are being refused"
+          description: "More than 20 deliveries in 15 minutes had a bad signature, were replayed or had no project binding: a rotated secret on the sender, or someone probing the endpoint (CL-FR-36)."
   - name: contractlens-storage
     rules:
       - alert: ContractLensCasGrowth

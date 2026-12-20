@@ -26,7 +26,6 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else "out/python")
 import contractlens_order_view as m  # noqa: E402  (generated package)
@@ -61,7 +60,7 @@ class EncryptedFileComplementStore:
             hmac.new(self._enc, nonce + i.to_bytes(4, "big"), hashlib.sha256).digest()
             for i in range(len(plain) // 32 + 1)
         )
-        ct = bytes(a ^ b for a, b in zip(plain, stream))
+        ct = bytes(a ^ b for a, b in zip(plain, stream, strict=False))
         tag = hmac.new(self._mac, nonce + ct, hashlib.sha256).digest()
         return b"H" + nonce + ct + tag
 
@@ -78,16 +77,16 @@ class EncryptedFileComplementStore:
             hmac.new(self._enc, nonce + i.to_bytes(4, "big"), hashlib.sha256).digest()
             for i in range(len(ct) // 32 + 1)
         )
-        return bytes(a ^ b for a, b in zip(ct, stream))
+        return bytes(a ^ b for a, b in zip(ct, stream, strict=False))
 
-    def get(self, key: str) -> Optional[m.StoredComplement]:
+    def get(self, key: str) -> m.StoredComplement | None:
         p = self._path(key)
         if not p.exists():
             return None
         doc = json.loads(self._open(p.read_bytes()))
         return m.StoredComplement(doc["snapshot"], doc["version"])
 
-    def compare_and_set(self, key: str, expected_version: Optional[int], plan: m.ComplementUpdatePlan) -> bool:
+    def compare_and_set(self, key: str, expected_version: int | None, plan: m.ComplementUpdatePlan) -> bool:
         with self._lock:
             cur = self.get(key)
             if (cur.version if cur is not None else None) != expected_version:

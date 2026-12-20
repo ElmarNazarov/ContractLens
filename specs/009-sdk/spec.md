@@ -18,8 +18,6 @@ The SDK evidence for CL-FR-31 (owned by `specs/005-cli`) and CL-T-30 (owned by `
 
 ## Known gaps
 
-- The SDKs are hand-written, not generated. Drift from the API is caught by conformance tests against
-  `schemas/openapi.json` (every request path, error codes, enums), not by generation; response shapes beyond those
-  enums are checked by the lifecycle tests against a real server.
+None recorded in the RTM.
 
 Non-goals and decisions are recorded in `decisions.md`.

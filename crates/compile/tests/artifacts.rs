@@ -1037,6 +1037,42 @@ fn limits_fail_with_same_typed_code_in_all_hosts() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[test]
+fn a_running_call_can_be_cancelled() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let wasm = hostile_module(&info_json(abi::ABI_VERSION, &big_int_ir()), false, None);
+    let module = host::compile(&wasm).unwrap();
+    // Only the flag can end this call early: no fuel limit and a minute of wall clock.
+    let limits = host::Limits {
+        fuel: u64::MAX,
+        timeout_ms: 60_000,
+        ..host::Limits::default()
+    };
+    let flag = Arc::new(AtomicBool::new(false));
+    let setter = {
+        let flag = flag.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            flag.store(true, Ordering::Relaxed);
+        })
+    };
+    let t = std::time::Instant::now();
+    // A 3-byte input loops forever.
+    let r =
+        host::run_export_cancellable(&module, &limits, "cl_forward", Some(b"\"x\""), Some(&flag));
+    setter.join().unwrap();
+    assert!(matches!(r, Err(host::HostError::Cancelled)), "{r:?}");
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        t.elapsed()
+    );
+    // A flag that is already set refuses the call.
+    let r = host::run_export_cancellable(&module, &limits, "cl_info", None, Some(&flag));
+    assert_eq!(r.unwrap_err().code(), "E_CANCELLED");
+}
+
 /// The artifact reports the ABI version in `cl_info`; the Rust host and both wrappers refuse
 /// another ABI version, and the wrappers another IR digest (E_ABI). The error catalog covers
 /// every code the runtime and interpreter emit.

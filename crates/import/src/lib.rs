@@ -268,7 +268,8 @@ pub(crate) fn dec_cmp(a: &str, b: &str) -> Option<std::cmp::Ordering> {
 /// Check that the resolved entity graph has no reference cycles deeper than the limit and
 /// that every reference resolves; adds diagnostics to the schema. The expansion work is bounded
 /// by [`MAX_TOTAL_EXPANSION`] for the whole document; entities left unchecked are reported.
-fn finish(mut s: SchemaIr) -> SchemaIr {
+/// Public so that schema-import plugins (`contractlens_compile::plugin`) get the same checks.
+pub fn finish(mut s: SchemaIr) -> SchemaIr {
     let names: Vec<String> = s.entities.keys().cloned().collect();
     let mut diags = vec![];
     let mut total = MAX_TOTAL_EXPANSION;
