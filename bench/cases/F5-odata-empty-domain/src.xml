@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Synthetic benchmark schema -->
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+ <edmx:DataServices>
+  <Schema Namespace="Bench" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+   <EntityType Name="Item">
+    <Property Name="n" Type="Edm.Int16" Nullable="false"/>
+   </EntityType>
+  </Schema>
+ </edmx:DataServices>
+</edmx:Edmx>

@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F3-graphql-approved-merge",
+ "schemas": {
+  "src": {
+   "file": "src.graphql"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

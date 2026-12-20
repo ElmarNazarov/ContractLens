@@ -1,0 +1,19 @@
+{
+ "id": "F2-postgresql-inexact-minor-units",
+ "category": "formats_counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "totality": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "a third fraction digit cannot become cents",
+ "formats": [
+  "postgresql"
+ ],
+ "holdout": false
+}

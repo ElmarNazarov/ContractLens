@@ -1,0 +1,20 @@
+{
+ "id": "F1-postgresql-rename-enum",
+ "category": "formats_valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "roundtrip_left": "PROVED",
+   "roundtrip_right": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "rename and enum permutation between value sets of the same size",
+ "formats": [
+  "postgresql"
+ ],
+ "holdout": true
+}

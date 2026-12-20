@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F2-graphql-text-narrow",
+ "schemas": {
+  "src": {
+   "file": "src.graphql"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F2-postgresql-null-default",
+ "schemas": {
+  "src": {
+   "file": "src.sql"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

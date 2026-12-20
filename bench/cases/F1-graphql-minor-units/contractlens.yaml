@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F1-graphql-minor-units",
+ "schemas": {
+  "src": {
+   "file": "src.graphql"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

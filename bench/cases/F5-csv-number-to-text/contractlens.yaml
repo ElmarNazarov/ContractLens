@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F5-csv-number-to-text",
+ "schemas": {
+  "src": {
+   "file": "src.csv"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

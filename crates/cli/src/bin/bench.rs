@@ -3,6 +3,10 @@
 //!
 //! `contractlens-bench <cases-dir> [--out results-dir] [--baseline]`
 //!
+//! `--baseline` adds the comparisons of §12 over the same cases: (a) field rename plus schema
+//! validation, (b) property tests without a solver and (d) suggestions off and on, the latter
+//! with a scripted local provider (a harness check, not a model-quality result).
+//!
 //! Artifact modes (CL-FR-29, CL-NFR-10):
 //! `contractlens-bench --runtime-parity <examples-dir|cases-dir>... [--out DIR] [--max N]`
 //! replays a generated corpus through the WASM host, the generated Python package and the
@@ -16,6 +20,81 @@ use contractlens_verify::Profile;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+#[path = "bench/baselines.rs"]
+mod baselines;
+
+/// Group of a case without the prefix of the schema-format cases (`formats_valid` -> `valid`).
+fn group(row: &Value) -> &str {
+    let c = row["category"].as_str().unwrap_or("");
+    c.strip_prefix("formats_").unwrap_or(c)
+}
+
+/// Cases and label agreement per schema format; cases without `formats` are JSON Schema only.
+fn by_format(rows: &[Value]) -> Value {
+    let mut out: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
+    for r in rows {
+        let fs: Vec<String> = r["formats"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|f| f.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_else(|| vec!["jsonschema".into()]);
+        for f in fs {
+            let e = out.entry(f).or_default();
+            e.0 += 1;
+            e.1 += u64::from(r["pass"] == json!(true));
+        }
+    }
+    json!(
+        out.into_iter()
+            .map(|(f, (n, ok))| (f, json!({"cases": n, "labelAgreement": ok})))
+            .collect::<serde_json::Map<_, _>>()
+    )
+}
+
+/// What the baselines find in the counterexample groups, and what only the verifier finds there.
+fn compare_baselines(rows: &[Value]) -> Value {
+    let cx: Vec<&Value> = rows
+        .iter()
+        .filter(|r| group(r) == "counterexample")
+        .collect();
+    let valid: Vec<&Value> = rows.iter().filter(|r| group(r) == "valid").collect();
+    let verifier = |r: &Value| r["validatedCounterexamples"].as_u64() > Some(0);
+    let tests = |r: &Value| r["baseline"]["found"] == json!(true);
+    // A rename finds a defect only where the mapping is a rename; elsewhere an invalid record
+    // shows that a conversion is missing.
+    let expressible = |r: &Value| r["renameOnly"]["expressible"] == json!(true);
+    let invalid = |r: &Value| r["renameOnly"]["invalid"].as_u64() > Some(0);
+    let rename = |r: &Value| expressible(r) && invalid(r);
+    let count = |xs: &[&Value], f: &dyn Fn(&Value) -> bool| xs.iter().filter(|r| f(r)).count();
+    let seconds = |k: &str| {
+        rows.iter()
+            .filter_map(|r| r[k]["seconds"].as_f64())
+            .sum::<f64>()
+    };
+    json!({
+        "counterexampleCases": cx.len(), "validCases": valid.len(),
+        "renameAndSchemaValidation": {
+            "counterexampleCasesFound": count(&cx, &rename),
+            "counterexampleCasesAccepted": count(&cx, &|r| !invalid(r)),
+            "counterexampleCasesNotExpressible": count(&cx, &|r| !expressible(r)),
+            "validCasesAccepted": count(&valid, &|r| expressible(r) && !invalid(r)),
+            "validCasesNotExpressible": count(&valid, &|r| !expressible(r)),
+            "seconds": seconds("renameOnly"),
+        },
+        "propertyTestsOnly": {"counterexampleCasesFound": count(&cx, &tests), "seconds": seconds("baseline")},
+        "verifier": {
+            "counterexampleCasesFound": count(&cx, &verifier),
+            "notFoundByRename": count(&cx, &|r| verifier(r) && !rename(r)),
+            "notFoundByPropertyTests": count(&cx, &|r| verifier(r) && !tests(r)),
+            "validCasesProved": count(&valid, &|r| r["observed"]["verdict"] == "verified"),
+            "solverSeconds": rows.iter().filter_map(|r| r["solverMs"].as_u64()).sum::<u64>() as f64 / 1000.0,
+        },
+    })
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -78,7 +157,7 @@ fn main() {
         .sum();
     let holdout: Vec<&Value> = rows
         .iter()
-        .filter(|r| r["holdout"] == json!(true) && r["category"] != "unsupported_empty")
+        .filter(|r| r["holdout"] == json!(true) && group(r) != "unsupported_empty")
         .collect();
     let resolved = holdout
         .iter()
@@ -88,11 +167,15 @@ fn main() {
         .iter()
         .filter(|r| r["observed"]["verdict"] == "inconclusive")
         .count();
-    let base_cx = rows
-        .iter()
-        .filter(|r| r["category"] == "counterexample")
-        .filter(|r| r["baseline"]["found"] == json!(true))
-        .count();
+    let provider = baselines::ScriptedProvider;
+    let (comparison, suggestions) = if baseline {
+        (
+            compare_baselines(&rows),
+            baselines::summarize_suggestions(&rows, &provider),
+        )
+    } else {
+        (Value::Null, Value::Null)
+    };
     let summary = json!({
         "cases": total, "labelAgreement": pass, "falseProved": false_proved.len(),
         "counterexamples": cx, "validatedCounterexamples": cx_valid,
@@ -100,8 +183,9 @@ fn main() {
         "holdoutResolvedRate": if holdout.is_empty() { 0.0 } else { resolved as f64 / holdout.len() as f64 },
         "inconclusiveCases": unknown_cases, "wallSeconds": started.elapsed().as_secs_f64(),
         "solver": solver.as_ref().map(|s| &s.info), "profile": Profile::default(),
-        "baselinePropertyTestsOnly": if baseline { json!({"counterexampleCasesFound": base_cx, "of": 35}) } else { Value::Null },
-        "aiSuggestions": "not run: the model provider is off by default and the benchmark is offline",
+        "formats": by_format(&rows), "samples": SAMPLES,
+        "baselines": comparison, "suggestionHarness": suggestions,
+        "aiSuggestions": "model quality is not measured: the model provider is off by default and the benchmark is offline",
     });
     std::fs::create_dir_all(&out).expect("out dir");
     std::fs::write(
@@ -117,9 +201,39 @@ fn main() {
         started.elapsed().as_secs_f64()
     ));
     if baseline {
+        let (c, a, v) = (
+            &comparison,
+            &comparison["renameAndSchemaValidation"],
+            &comparison["verifier"],
+        );
+        let of = &c["counterexampleCases"];
         md.push_str(&format!(
-            "| property tests only: counterexample cases found | {base_cx}/35 |\n"
+            "\n## Baselines\n\nSame cases, schemas and {SAMPLES} samples; only the verifier uses the solver.\n\n| approach | counterexample cases found | valid cases accepted |\n|---|---|---|\n| field rename + schema validation | {}/{of} | {}/{} |\n| property tests only | {}/{of} | not proved |\n| typed SMT verifier | {}/{of} | {}/{} proved |\n\n",
+            a["counterexampleCasesFound"], a["validCasesAccepted"], c["validCases"],
+            c["propertyTestsOnly"]["counterexampleCasesFound"],
+            v["counterexampleCasesFound"], v["validCasesProved"], c["validCases"],
         ));
+        md.push_str(&format!(
+            "A rename cannot express {} of the counterexample and {} of the valid mappings.\n\n## Suggestion harness check\n\nScripted local provider (`{}`), no model: this checks the off/on comparison and says nothing about the quality of AI suggestions.\n\n| | off | on |\n|---|---|---|\n",
+            a["counterexampleCasesNotExpressible"], a["validCasesNotExpressible"],
+            suggestions["provider"].as_str().unwrap_or(""),
+        ));
+        for (label, key) in [
+            ("cases", "cases"),
+            ("drafts that type-check", "draftsTypeCheck"),
+            ("drafts verified", "draftsVerified"),
+            (
+                "entries to edit to reach the reference mapping",
+                "editsToReference",
+            ),
+            ("provider candidates rejected", "providerRejected"),
+            ("provider calls", "providerCalls"),
+        ] {
+            md.push_str(&format!(
+                "| {label} | {} | {} |\n",
+                suggestions["off"][key], suggestions["on"][key]
+            ));
+        }
     }
     std::fs::write(out.join("results.md"), md).expect("write");
     println!(
@@ -133,12 +247,18 @@ fn main() {
     std::process::exit(if ok { 0 } else { 3 })
 }
 
+/// Random inputs per case for the property tests and the rename baseline.
+const SAMPLES: usize = 2000;
+
 fn run_case(dir: &Path, solver: Option<&contractlens_verify::Solver>, baseline: bool) -> Value {
     let meta: Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("case.json")).expect("case.json"))
             .expect("case");
     let expect = &meta["expect"];
     let mut row = json!({"id": meta["id"], "category": meta["category"], "holdout": meta["holdout"], "expect": expect, "pass": false});
+    if meta["formats"].is_array() {
+        row["formats"] = meta["formats"].clone();
+    }
     let project = match Project::open(&dir.join("contractlens.yaml")) {
         Ok(p) => p,
         Err(e) => {
@@ -201,7 +321,7 @@ fn run_case(dir: &Path, solver: Option<&contractlens_verify::Solver>, baseline: 
     }
     let opts = VerifyOptions {
         profile: project.profile(),
-        samples: 2000,
+        samples: SAMPLES,
         keep_smt: false,
     };
     let rep = verify_irs(solver, &irs, &opts);
@@ -246,14 +366,23 @@ fn run_case(dir: &Path, solver: Option<&contractlens_verify::Solver>, baseline: 
     row["counterexamples"] = json!(cx);
     row["validatedCounterexamples"] = json!(cx_valid);
     row["resolved"] = json!(rep.verdict == "verified" || cx_valid > 0);
+    row["solverMs"] = json!(rep.results.iter().map(|o| o.elapsed_ms).sum::<u64>());
     if baseline {
+        let started = Instant::now();
         let base = verify_irs(None, &irs, &opts);
         let found = base.results.iter().any(|o| {
             o.empirical
                 .as_ref()
                 .is_some_and(|e| format!("{:?}", e.status) == "TestedFail")
         });
-        row["baseline"] = json!({"found": found});
+        row["baseline"] = json!({"found": found, "seconds": started.elapsed().as_secs_f64()});
+        row["renameOnly"] = baselines::rename_only(&irs, SAMPLES);
+        if group(&row) == "valid"
+            && let Some(Ok(c)) = checked.first()
+        {
+            row["suggestions"] =
+                baselines::suggestions(c, solver, &opts, &baselines::ScriptedProvider);
+        }
     }
     row
 }

@@ -1,0 +1,5 @@
+"Synthetic benchmark schema"
+type Item {
+  amount: Int!
+  n: Int!
+}

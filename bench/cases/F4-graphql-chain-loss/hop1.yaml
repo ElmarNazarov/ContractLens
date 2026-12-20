@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+name: hop1
+source: a#A
+target: b#Item
+mode: preserve_selected
+preserve: [id, st]
+mapping:
+  id: {op: cast_exact, value: {op: field, path: id}, to: {kind: identifier, namespace: graphql}}
+  status: {op: map_enum, value: {op: field, path: st}, cases: {x: new, y: paid, z: void}}

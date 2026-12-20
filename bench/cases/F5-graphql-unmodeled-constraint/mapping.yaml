@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: unmodeled-constraint
+source: src#S
+target: tgt#Item
+mode: preserve_selected
+preserve: [code]
+mapping:
+  code: {op: map_enum, value: {op: field, path: code}, cases: {AB: AB, CD: CD}}

@@ -1,0 +1,16 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F4-graphql-chain-loss",
+ "schemas": {
+  "a": {
+   "file": "a.json"
+  },
+  "b": {
+   "file": "b.graphql"
+  },
+  "c": {
+   "file": "c.json"
+  }
+ }
+}

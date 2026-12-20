@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: native-int
+source: src#Item
+target: tgt#T
+mode: preserve_selected
+preserve: [n]
+mapping:
+  m: {op: field, path: n}

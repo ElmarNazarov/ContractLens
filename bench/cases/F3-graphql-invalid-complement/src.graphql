@@ -1,0 +1,5 @@
+"Synthetic benchmark schema"
+type Item {
+  id: ID!
+  memo: String!
+}
