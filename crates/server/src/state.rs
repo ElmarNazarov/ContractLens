@@ -27,6 +27,9 @@ pub struct Config {
     /// PostgreSQL URL for team metadata (file store when absent).
     #[serde(default)]
     pub database_url: Option<String>,
+    /// File holding the PostgreSQL password (keeps the secret out of the URL and the environment).
+    #[serde(default)]
+    pub database_password_file: Option<String>,
     #[serde(default)]
     pub auth: AuthConfig,
     /// Hex Ed25519 key file used to sign bundles.
@@ -58,6 +61,21 @@ pub struct Config {
     /// Retention defaults and limits, maintenance schedule and housekeeping windows.
     #[serde(default)]
     pub retention: crate::retention::RetentionConfig,
+    /// Job lease in milliseconds: a job whose worker stops renewing it is reclaimed after this.
+    #[serde(default = "lease")]
+    pub lease_ms: u64,
+    /// On SIGTERM, how long running jobs may still finish before their leases are released.
+    #[serde(default = "drain")]
+    pub drain_timeout_ms: u64,
+    /// Heartbeat file for container liveness/readiness probes (`contractlens-server probe`).
+    #[serde(default)]
+    pub heartbeat_file: Option<String>,
+    #[serde(default)]
+    pub tls: crate::lifecycle::TlsConfig,
+    #[serde(default)]
+    pub telemetry: crate::telemetry::TelemetryConfig,
+    #[serde(default)]
+    pub quotas: crate::quota::QuotaConfig,
 }
 
 fn personal() -> String {
@@ -80,6 +98,26 @@ fn max_jobs() -> usize {
 }
 fn body() -> usize {
     8 * 1024 * 1024
+}
+fn lease() -> u64 {
+    120_000
+}
+fn drain() -> u64 {
+    60_000
+}
+
+impl Config {
+    /// The PostgreSQL password from `databasePasswordFile` (None: the URL carries it).
+    pub fn database_password(&self) -> Result<Option<String>, String> {
+        self.database_password_file
+            .as_ref()
+            .map(|f| {
+                std::fs::read_to_string(f)
+                    .map(|t| t.trim().to_string())
+                    .map_err(|e| format!("{f}: {e}"))
+            })
+            .transpose()
+    }
 }
 
 impl Default for Config {
@@ -104,6 +142,7 @@ pub struct AppState {
     pub worker_id: String,
     pub solver: Option<contractlens_verify::Solver>,
     pub http: reqwest::Client,
+    pub lifecycle: crate::lifecycle::Lifecycle,
 }
 
 pub type St = Arc<AppState>;
@@ -123,7 +162,10 @@ impl AppState {
         cfg.retention.validate()?;
         let db = match &cfg.database_url {
             #[cfg(feature = "postgres")]
-            Some(u) => Db::Pg(crate::db::PgDb::connect(u).await?),
+            Some(u) => {
+                let pw = cfg.database_password()?;
+                Db::Pg(crate::db::PgDb::connect(u, pw.as_deref()).await?)
+            }
             #[cfg(not(feature = "postgres"))]
             Some(_) => return Err("built without PostgreSQL support".into()),
             None => Db::file(&data.join("meta"))?,
@@ -137,9 +179,13 @@ impl AppState {
             if !addr.ip().is_loopback() {
                 return Err("personal mode only binds to loopback; use mode: team with authentication for network access".into());
             }
-        } else if cfg.auth.tokens.is_empty() && cfg.auth.oidc.is_none() {
+        } else if cfg.auth.tokens.is_empty()
+            && cfg.auth.tokens_file.is_none()
+            && cfg.auth.oidc.is_none()
+        {
             return Err("team mode requires tokens or OIDC".into());
         }
+        crate::lifecycle::check_transport(&cfg)?;
         let auth = Authenticator::new(personal, cfg.auth.clone())?;
         let signing_key = match &cfg.signing_key_file {
             Some(f) => Some(contractlens_compile::bundle::signing_key_from_hex(
@@ -183,6 +229,7 @@ impl AppState {
                 .timeout(std::time::Duration::from_secs(60))
                 .build()
                 .map_err(|e| e.to_string())?,
+            lifecycle: Default::default(),
             cfg,
         })
     }

@@ -1,0 +1,138 @@
+# Reusable GitHub Actions workflow: contract regression and drift gate for a repository that
+# uses ContractLens. Copy it to .github/workflows/ (reusable workflows must live there) and call
+# it from a job:
+#
+#   jobs:
+#     contracts:
+#       uses: ./.github/workflows/github-contract-gate.yml
+#       with: {working-directory: ., strict: true}
+#
+# Same behaviour as deploy/ci/gitlab-ci.yml: every mapping is verified and gated (strict by
+# default; strict: false defers to the project's policy.strictGate, never looser), every modified,
+# renamed or deleted schema is compared with the pull request's base branch, the JSON documents
+# are uploaded as the `contractlens-report` artifact (also on failure), and the job fails with
+# 2 invalid or policy, 3 violation or breaking drift, 4 inconclusive, unknown or stale, 5 infra.
+# It never publishes anything and needs only read access to the repository.
+name: contractlens-contract-gate
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Container image for the job (needs bash; git and z3 come from `setup` if absent)
+        type: string
+        default: debian:trixie-slim
+      setup:
+        description: Shell command run first in the container (install git and the pinned solver)
+        type: string
+        default: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 git ca-certificates
+      cli-artifact:
+        description: Name of a workflow artifact holding the contractlens binary (empty if the image has it)
+        type: string
+        default: ""
+      cli-path:
+        description: Path of the binary inside that artifact
+        type: string
+        default: release/contractlens
+      working-directory:
+        description: Project directory (holds contractlens.yaml)
+        type: string
+        default: .
+      mappings:
+        description: Mapping glob, relative to the project directory
+        type: string
+        default: mappings/*.yaml
+      schemas:
+        description: Schema directory compared with the base branch
+        type: string
+        default: schemas/
+      strict:
+        description: Fail on UNKNOWN, narrowed and stale results (false defers to project policy)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    container: {image: "${{ inputs.image }}"}
+    env:
+      CONTRACTLENS_SOLVER: z3
+      CONTRACTLENS_MAPPINGS: ${{ inputs.mappings }}
+      CONTRACTLENS_SCHEMAS: ${{ inputs.schemas }}
+      CONTRACTLENS_STRICT: ${{ inputs.strict && '1' || '0' }}
+      CONTRACTLENS_BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
+      SETUP: ${{ inputs.setup }}
+    defaults:
+      run: {shell: bash, working-directory: "${{ inputs.working-directory }}"}
+    steps:
+      - name: Set up the container
+        working-directory: /
+        run: bash -c "$SETUP"
+      - uses: actions/checkout@v5
+        with: {fetch-depth: 0}
+      - if: inputs.cli-artifact != ''
+        uses: actions/download-artifact@v5
+        with: {name: "${{ inputs.cli-artifact }}", path: /opt/contractlens}
+      - name: Put the CLI on PATH
+        env: {CLI_PATH: "${{ inputs.cli-path }}", CLI_ARTIFACT: "${{ inputs.cli-artifact }}"}
+        run: |
+          if [ -n "$CLI_ARTIFACT" ]; then
+            chmod +x "/opt/contractlens/$CLI_PATH" && dirname "/opt/contractlens/$CLI_PATH" >> "$GITHUB_PATH"
+          fi
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Verify and gate every mapping
+        run: |
+          R=contractlens-report; status=0; mkdir -p "$R"
+          strict="--strict"; if [ "${CONTRACTLENS_STRICT:-1}" = 0 ]; then strict=""; fi
+          for m in ${CONTRACTLENS_MAPPINGS:-mappings/*.yaml}; do
+            [ -e "$m" ] || continue
+            n="$(basename "$m" .yaml)"
+            code=0
+            contractlens --report "$R/verify-$n.json" verify "$m" || code=$?
+            id="$(sed -n 's/^  "resultId": "\([^"]*\)".*/\1/p' "$R/verify-$n.json" | head -n 1)"
+            # The gate decides on a stored result (policy applies there); 2 (nothing stored) and
+            # 5 (infrastructure, e.g. no solver) stand as they are.
+            if [ -n "$id" ] && [ "$code" != 5 ]; then
+              code=0
+              contractlens --report "$R/gate-$n.json" gate "$id" $strict || code=$?
+            fi
+            if [ "$code" != 0 ] && [ "$status" = 0 ]; then status=$code; fi
+          done
+          exit "$status"
+      - name: Schema drift against the base branch
+        if: ${{ !cancelled() && github.base_ref != '' }}
+        run: |
+          R=contractlens-report; status=0; mkdir -p "$R"
+          base="${CONTRACTLENS_BASE:?no base branch}"
+          old_dir="$(mktemp -d)"
+          tab="$(printf '\t')"
+          git diff --relative --name-status -M --diff-filter=MRD "$base" -- "${CONTRACTLENS_SCHEMAS:-schemas/}" > "$old_dir/changes"
+          while IFS="$tab" read -r st a b; do
+            new="${b:-$a}"
+            n="$(printf '%s' "$new" | tr '/' '_')"
+            if [ "${st#D}" != "$st" ]; then
+              if grep -qF "$a" contractlens.yaml 2>/dev/null; then
+                echo "BREAKING: $a was deleted but contractlens.yaml still references it" | tee "$R/drift-$n.txt"
+                if [ "$status" = 0 ]; then status=3; fi
+              fi
+              continue
+            fi
+            mkdir -p "$old_dir/$(dirname "$new")"
+            git show "$base:./$a" > "$old_dir/$new" || exit 5
+            for m in ${CONTRACTLENS_MAPPINGS:-mappings/*.yaml}; do
+              [ -e "$m" ] || continue
+              code=0
+              contractlens --report "$R/drift-$n-$(basename "$m" .yaml).json" drift "$old_dir/$new" "$new" --mapping "$m" || code=$?
+              if [ "$code" != 0 ] && [ "$status" = 0 ]; then status=$code; fi
+            done
+          done < "$old_dir/changes"
+          exit "$status"
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: contractlens-report
+          path: ${{ inputs.working-directory }}/contractlens-report/
+          if-no-files-found: warn

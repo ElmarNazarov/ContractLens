@@ -89,8 +89,20 @@ plugins), and lists whose minimum length exceeds the profile bound.
 ## Assumptions you approve
 
 Domain rules (`domain:` in a mapping) and equivalences (`preserve: [{path, equiv}]`) narrow what is
-proved. They are listed under `assumptions`, need the reviewer named in `lossPolicy`, and are part of
-the IR digest, so changing them makes earlier results stale.
+proved. They are listed under `assumptions` and are part of the IR digest, so changing them makes
+earlier results stale.
+
+The `lossPolicy.reviewer` field is a label written in the mapping text itself. It authorizes
+nothing: the author of a revision could name anyone. On the server, a revision that weakens the
+contract compared with the mapping's latest approved version (a new or wider equivalence or
+tolerance, a new or narrower domain rule, an allowed loss, a removed prohibition or preserved
+path, a changed mode, a complement that keeps more) is approved only by a domain reviewer of the
+project who is not its author, even when the project allows self-approval. Domain reviewers are the
+Owner-managed `domainReviewers` list of the project policy, or every Owner, Admin and Reviewer when
+the list is empty. A domain reviewer can also accept the weakening through a `loss-acceptance`
+approval request bound to the revision's digest. The weakenings are stored on the mapping version
+and listed in the `mapping.approve` audit record. The CLI has no reviewer identities: there,
+approving a revision is the act of committing it.
 
 ## Staleness
 

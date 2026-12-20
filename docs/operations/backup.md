@@ -14,7 +14,8 @@ recovery) and CL-FR-37 (retention, delete/revoke, legal hold). Technical specifi
 | Manifest: UTC time, WAL LSN, schema version, CAS kind, object count and digests | | `manifest.json` |
 | Checksums of every file above | `sha256sum` | `SHA256SUMS` |
 
-Secret values (`.env`, `.pg_password`) are included only in encrypted backups
+The Compose secret files (`.pg_password`, `.api_tokens`, `.signing_key`, `.ai_token`, `.ai_key`,
+`.s3_credentials`) and `.env` are included only in encrypted backups
 (`--encrypt age:RECIPIENT` or `--encrypt gpg:RECIPIENT`); otherwise only their names and
 sources are recorded. With `--encrypt` every payload file is encrypted before it is
 checksummed. The metadata dump contains token hashes and project data: store backups as
@@ -82,7 +83,8 @@ touching the running system.
 
 Direct mode (`CONTRACTLENS_BACKUP_MODE=direct`) runs the same steps inside a container that
 has the PostgreSQL client tools (`PGHOST`, `PGUSER`, `PGPASSWORD`/`PGPASSFILE`) and the data
-volume; on Kubernetes scale API and workers to zero yourself before the swap step (the
+volume (a backup also accepts the server's `CONTRACTLENS_DATABASE_URL_FILE` and
+`CONTRACTLENS_DATABASE_PASSWORD_FILE`); on Kubernetes scale API and workers to zero yourself before the swap step (the
 script stops Compose services only). The restoring role needs `CREATEDB`.
 
 ## Restore drill
@@ -154,8 +156,10 @@ The file store (personal mode, no `databaseUrl`) belongs to one process: it is l
 
 ## Retention, deletion and legal hold
 
-Per-project retention (CL-FR-37), defaults and limits in the server configuration under
-`retention` (`defaults`, `min`, `max`; audit never below 90 days):
+Per-project retention (CL-FR-37) is part of the project policy, so every change is a new,
+hashed and audited policy version. New projects start with `retention.defaults` of the server
+configuration; `retention.min` and `retention.max` bound every project (audit never below 90
+days):
 
 | Class | Default | What expires |
 |---|---|---|
@@ -164,12 +168,14 @@ Per-project retention (CL-FR-37), defaults and limits in the server configuratio
 | Audit (`auditDays`) | 90 days | audit records, including those of deleted projects; each expiry run is itself audited (`retention.expire`) |
 
 * `GET /v1/projects/{id}/retention`, `PUT /v1/projects/{id}/retention` (Owner/Admin, within
-  the limits, audited).
+  the limits, audited); `PUT /v1/projects/{id}/policy` with `retention` is equivalent.
 * `POST /v1/projects/{id}/legal-hold` `{"hold": true|false, "reason": ".."}`: Owner only,
   audited. A held project is skipped by expiry and refuses every deletion.
 * `DELETE /v1/projects/{id}` (Owner), `DELETE /v1/schemas/{id}` (Owner/Admin; with derived
-  mapping revisions, versions, jobs, bundles, compositions or drift checks only with
-  `?cascade=true`), `DELETE /v1/bundles/{id}`. Audit records stay for the audit period.
+  annotation sets, mapping revisions, versions, approval requests, jobs, bundles, compositions
+  or drift checks only with `?cascade=true`), `DELETE /v1/bundles/{id}`. Audit records stay for the audit period.
+  Expired texts and deleted revisions give their space back to the project's storage quota;
+  deleting a project also removes its quota, policy history and service principals.
 * Expired or deleted evidence fails closed: compile and bundle refuse purged proofs with
   `APPROVAL_REQUIRED` until the version is verified again. Approved mapping versions and
   approvals are not evidence and do not expire; revocation stays the explicit path.

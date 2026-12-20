@@ -12,10 +12,10 @@ jobs:
     services:
       postgres:
         image: postgres:17-alpine
-        env: {POSTGRES_PASSWORD: cl, POSTGRES_DB: contractlens}
+        env: {POSTGRES_PASSWORD: pg-test-canary-71c4, POSTGRES_DB: contractlens}
     env:
       CONTRACTLENS_SOLVER: z3
-      CONTRACTLENS_TEST_DATABASE_URL: postgres://postgres:cl@postgres/contractlens
+      CONTRACTLENS_TEST_DATABASE_URL: postgres://postgres:pg-test-canary-71c4@postgres/contractlens
     steps:
       - uses: actions/checkout@v5
       - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 python3 python3-venv nodejs npm

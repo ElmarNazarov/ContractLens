@@ -62,8 +62,10 @@ spec:
                 - {name: KEEP, value: {{ .Values.backup.keep | quote }}}
                 - {name: HOME, value: /tmp}
                 - {name: CONTRACTLENS_CAS_KIND, value: {{ .Values.cas.kind | quote }}}
-                - name: CONTRACTLENS_DATABASE_URL
-                  valueFrom: {secretKeyRef: {name: {{ .Values.existingSecret }}, key: database-url}}
+                - {name: CONTRACTLENS_DATABASE_URL_FILE, value: /etc/contractlens/secrets/database-url}
+                {{- if .Values.secretKeys.databasePassword }}
+                - {name: CONTRACTLENS_DATABASE_PASSWORD_FILE, value: /etc/contractlens/secrets/database-password}
+                {{- end }}
               {{- include "cl.security" . | nindent 14 }}
               resources: {{- toYaml .Values.backup.resources | nindent 16 }}
               volumeMounts:
@@ -71,11 +73,13 @@ spec:
                 - {name: backups, mountPath: /backups}
                 - {name: script, mountPath: /backup, readOnly: true}
                 - {name: tmp, mountPath: /tmp}
+                - {name: credentials, mountPath: /etc/contractlens/secrets, readOnly: true}
           volumes:
             - {name: data, persistentVolumeClaim: {claimName: {{ .Release.Name }}-cas}}
             - {name: backups, persistentVolumeClaim: {claimName: {{ .Release.Name }}-backups}}
             - {name: script, configMap: {name: {{ .Release.Name }}-backup}}
             - {name: tmp, emptyDir: {}}
+            {{- include "cl.credentialsVolume" . | nindent 12 }}
 ---
 # Backup jobs: no ingress; egress only to PostgreSQL and cluster DNS.
 apiVersion: networking.k8s.io/v1

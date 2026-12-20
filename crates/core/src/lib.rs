@@ -18,6 +18,7 @@ pub mod schema;
 pub mod srcmap;
 pub mod typecheck;
 pub mod value;
+pub mod weakening;
 
 /// Version of the semantics implemented by this crate. Any change in evaluation
 /// semantics, IR shape or encoding must bump this; proofs bound to an older value

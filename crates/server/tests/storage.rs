@@ -289,7 +289,7 @@ async fn retention_and_maintenance_settings_are_bounded() {
                 .unwrap();
         assert!(state::AppState::new(cfg).await.is_err(), "{bad}");
     }
-    let p = json!({"retention": {"evidenceDays": 9999, "rawDays": 7, "auditDays": 1}});
+    let p = json!({"policy": {"retention": {"evidenceDays": 9999, "rawDays": 7, "auditDays": 1}}});
     let pol = retention::RetentionConfig::default().effective(Some(&p));
     assert_eq!((pol.evidence_days, pol.audit_days), (3650, 90));
 }

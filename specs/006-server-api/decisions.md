@@ -6,8 +6,11 @@ Reversible defaults chosen during implementation (D0). Architecture decisions li
 
 - **Retention classes.** Evidence (30 d: job results and events, bundles, drift check
   details, webhook events), raw material (7 d: schema source texts; the IR stays) and audit
-  (90 d, never lower). Per-project periods live on the project document (`retention`), set
-  through `PUT /v1/projects/{id}/retention` within server limits (`retention.min`/`max`).
+  (90 d, never lower). Per-project periods live only in the project policy
+  (`policy.retention`): `PUT /v1/projects/{id}/retention` and `PUT /v1/projects/{id}/policy` write
+  the same versioned, hashed setting within the server limits (`retention.min`/`max`), and expiry
+  reads it there. New projects copy `retention.defaults`, so a later change of the server default
+  does not change the policy hash of existing projects.
   Approved mapping versions and approvals are not evidence and never expire; revocation
   stays the explicit way to withdraw them.
 - **Fail closed by tombstone.** An expired job keeps its identity and state but loses
@@ -20,8 +23,8 @@ Reversible defaults chosen during implementation (D0). Architecture decisions li
   refused with `CONFLICT`.
 - **Deletion.** `DELETE /v1/projects/{id}` (Owner) removes every document of the project
   except its audit trail, which expires by the audit period. `DELETE /v1/schemas/{id}`
-  refuses with `CONFLICT` when mapping revisions, versions, jobs, bundles, compositions or
-  drift checks depend on the schema, unless `?cascade=true`. Backups are not rewritten; data
+  refuses with `CONFLICT` when annotation sets, mapping revisions, versions, approval requests,
+  jobs, bundles, compositions or drift checks depend on the schema, unless `?cascade=true`. Backups are not rewritten; data
   disappears from them by rotation.
 - **CAS references** follow a naming convention: string values under `sha256` or keys ending
   in `Ref`, and arrays under keys ending in `Refs`. `sourceDigest`/`irDigest` name content,
@@ -37,10 +40,16 @@ Reversible defaults chosen during implementation (D0). Architecture decisions li
   (GitHub-style signatures carry no timestamp, so replay protection depends on remembering
   delivery ids far longer than any signature window); delivered outbox entries 1 d,
   undelivered 7 d; temporary files 1 h.
+- **Storage quota.** Expired schema texts and deleted revisions are released from
+  `usage.storageBytes` by the size they were charged with; deleting a project removes its quota.
+- **Concurrent project changes.** Policy, membership and legal hold are separate atomic updates of
+  the project document: none overwrites another, and two concurrent changes of the same part
+  conflict (`CONFLICT`) instead of one being lost.
 - **Maintenance** (expiry, then collection) runs on worker processes every hour under a
   cross-process lock (PostgreSQL session advisory lock per schema), and on demand through
   `POST /v1/maintenance/run` (operators; counts only).
-- **Transactional outbox.** Job creation, cancellation and completion store the job, its
+- **Transactional outbox.** Job admission (with its queue limit), cancellation, release by a
+  draining worker and completion store the job, its
   events and one outbox entry per event (`job:<id>:<seq>`, ids and states only) in one
   transaction (PostgreSQL: per-job advisory lock, then the row lock; file store: one mutex,
   with the document restored if the event write fails). Delivery is at least once;
@@ -60,3 +69,41 @@ Reversible defaults chosen during implementation (D0). Architecture decisions li
   restore verifies everything and restores into a fresh database before it stops or drops
   anything, then swaps by rename and keeps the previous state. RPO/RTO are only claimed from
   measured drills (`scripts/restore-drill.sh`).
+
+## Policy, approvals and reviewed semantics
+
+- **Policy lives on the project document.** `aiConsent` and `allowSelfApproval` stay top-level
+  (existing clients read them); the other fields sit under `policy`. The hash is the sha256 of the
+  canonical JSON of the effective policy (defaults filled in), so legacy projects without a stored
+  policy hash the same way. An unchanged value creates no version.
+- **Consent values.** `aiConsent` is "off" | "local" | "external"; legacy `true` reads as "local"
+  and `false` as "off". Every model-backed feature reads it through `api_policy::ai_consent`.
+- **requireVerified=false** lets any writer export explicitly (`allowUnverified`); it never marks
+  anything verified, and artifacts and bundles exported that way report `unverified: true` forever.
+  **strictGate=true** refuses unverified exports whoever asks. **requireSignature=true** refuses
+  bundle export on a server without a signing key and requires a signature in `bundles/{id}/verify`.
+  **retention** is stored and versioned; workers expire by it (Storage lifecycle, above).
+- **Approval requests** expire after `ttlSeconds` (60 s to 7 days, default 1 day). `state` reads
+  `expired` once past the expiry; expired requests can be neither approved nor used.
+- **Domain reviewers.** `lossPolicy.reviewer` is text inside the mapping and cannot authorize
+  anything (its author could name anyone). The project policy's Owner-managed `domainReviewers`
+  list decides; empty means every Owner, Admin and Reviewer. The author of a weakening revision
+  never approves it, whatever `allowSelfApproval` says; personal mode (one local owner) is exempt.
+- **Weakenings are computed against the latest approved, non-revoked version** of the mapping; the
+  first version lists every approved assumption (equivalences, tolerances, domain rules, allowed
+  loss, complement).
+- **Annotation sets** are applied in approval order (a later set replaces the annotations of the
+  fields it names), only to the revision whose source digest they were reviewed for. Approving or
+  revoking an applied set marks the jobs and bundles of every mapping version built on that
+  revision stale (`staleAnnotationSetId`).
+- **Approved references** are never fetched: the text is uploaded and pinned by digest. One active
+  reference per URI; revoking one leaves existing revisions as they are.
+- **Bundle manifest body stays the signed manifest.** `GET /bundles/{id}/manifest` reports
+  staleness in `X-ContractLens-Stale` / `X-ContractLens-Unverified` headers instead of adding
+  fields, so the body still matches the signature.
+- **SSE re-authorization** runs every 2 s; on revocation the stream ends with an `end` event whose
+  data is `{"reason": "access revoked"}`.
+- **Audit export** streams page by page (500 events) in (`at`, id) order and records
+  `audit.export` when it starts and `audit.export.complete` with the number of events sent.
+- **GitLab token mode** is opt-in per binding (`auth: gitlab-token`). Deliveries are deduplicated by
+  `X-Gitlab-Event-UUID` and by body digest.

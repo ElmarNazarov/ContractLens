@@ -21,6 +21,7 @@
 //! referenced are collected by the next reaper run after the CAS grace period, and backups
 //! drop them when they rotate out. Audit records outlive the data they describe for the
 //! audit retention period.
+use crate::api::{body, load, who};
 use crate::auth::{Perm, Principal, Role, require};
 use crate::db::now_ms;
 use crate::problem::{ApiResult, Problem};
@@ -42,15 +43,15 @@ pub const INSTANCE: &str = "_instance";
 /// Retention periods of one project, in days.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Policy {
+pub struct RetentionPolicy {
     pub evidence_days: u32,
     pub raw_days: u32,
     pub audit_days: u32,
 }
 
-impl Default for Policy {
+impl Default for RetentionPolicy {
     fn default() -> Self {
-        Policy {
+        RetentionPolicy {
             evidence_days: 30,
             raw_days: 7,
             audit_days: 90,
@@ -58,15 +59,15 @@ impl Default for Policy {
     }
 }
 
-fn min_policy() -> Policy {
-    Policy {
+fn min_policy() -> RetentionPolicy {
+    RetentionPolicy {
         evidence_days: 1,
         raw_days: 0,
         audit_days: AUDIT_FLOOR_DAYS,
     }
 }
-fn max_policy() -> Policy {
-    Policy {
+fn max_policy() -> RetentionPolicy {
+    RetentionPolicy {
         evidence_days: 3650,
         raw_days: 30,
         audit_days: 3650,
@@ -86,14 +87,14 @@ fn d90() -> u32 {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RetentionConfig {
-    /// Policy of projects that did not set their own.
+    /// Retention a new project starts with (copied into its policy, version 1).
     #[serde(default)]
-    pub defaults: Policy,
+    pub defaults: RetentionPolicy,
     /// Lower and upper bounds a project may choose (the audit floor is 90 days).
     #[serde(default = "min_policy")]
-    pub min: Policy,
+    pub min: RetentionPolicy,
     #[serde(default = "max_policy")]
-    pub max: Policy,
+    pub max: RetentionPolicy,
     /// Seconds between maintenance runs (retention expiry and reaper) in the worker role;
     /// 0 turns the schedule off (`POST /v1/maintenance/run` still works).
     #[serde(default = "hour")]
@@ -161,14 +162,38 @@ impl RetentionConfig {
         Ok(())
     }
 
-    /// The policy in force for a project document: its own (clamped to the current limits)
-    /// or the server default.
-    pub fn effective(&self, project: Option<&Value>) -> Policy {
-        let own = project
-            .and_then(|p| p.get("retention"))
-            .and_then(|r| serde_json::from_value::<Policy>(r.clone()).ok())
-            .unwrap_or(self.defaults);
-        Policy {
+    /// Check periods a project asks for against the limits of this server.
+    pub fn check(&self, p: &RetentionPolicy) -> Result<(), String> {
+        for (name, v, lo, hi) in [
+            (
+                "evidenceDays",
+                p.evidence_days,
+                self.min.evidence_days,
+                self.max.evidence_days,
+            ),
+            ("rawDays", p.raw_days, self.min.raw_days, self.max.raw_days),
+            (
+                "auditDays",
+                p.audit_days,
+                self.min.audit_days.max(AUDIT_FLOOR_DAYS),
+                self.max.audit_days,
+            ),
+        ] {
+            if v < lo || v > hi {
+                return Err(format!(
+                    "retention: {name} must be between {lo} and {hi} days on this server"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The periods in force: those of the project's policy (`policy.retention`) clamped to
+    /// the current limits, or the server defaults where there is no project (instance-wide
+    /// records, audit records of deleted projects).
+    pub fn effective(&self, project: Option<&Value>) -> RetentionPolicy {
+        let own = project.map_or(self.defaults, crate::api_policy::retention_of);
+        RetentionPolicy {
             evidence_days: own
                 .evidence_days
                 .clamp(self.min.evidence_days, self.max.evidence_days),
@@ -353,7 +378,7 @@ pub async fn sweep(st: &St, now: u64, dry_run: bool) -> Result<SweepReport, Stri
 async fn sweep_project(
     st: &St,
     pid: &str,
-    pol: Policy,
+    pol: RetentionPolicy,
     now: u64,
     dry_run: bool,
 ) -> Result<Expired, String> {
@@ -435,7 +460,9 @@ async fn sweep_project(
         }
         ex.schema_texts += 1;
         if !dry_run {
-            st.db
+            let bytes = text_bytes(st, &r).await;
+            let done = st
+                .db
                 .update("schema_revision", r["id"].as_str().unwrap_or(""), |r| {
                     if r["textRef"].is_null() {
                         return false;
@@ -445,6 +472,9 @@ async fn sweep_project(
                     true
                 })
                 .await?;
+            if done.is_some() {
+                release(st, pid, bytes).await?;
+            }
         }
     }
     Ok(ex)
@@ -649,7 +679,23 @@ pub async fn run(st: &St, now: u64, dry_run: bool) -> Result<MaintenanceReport, 
     };
     let res = async {
         let sweep = sweep(st, now, dry_run).await?;
+        if !dry_run {
+            let e = &sweep.expired;
+            let evidence = e.jobs + e.bundles + e.drift_checks + e.webhook_events;
+            for (class, n) in [
+                ("evidence", evidence),
+                ("raw", e.schema_texts),
+                ("audit", e.audit_events),
+            ] {
+                if n > 0 {
+                    crate::metrics::retention_purged(class, n as u64);
+                }
+            }
+        }
         let reap = reap(st, now, dry_run).await?;
+        if !dry_run && reap.cas_objects > 0 {
+            crate::metrics::retention_purged("cas", reap.cas_objects as u64);
+        }
         Ok::<_, String>(MaintenanceReport {
             dry_run,
             skipped: false,
@@ -663,47 +709,96 @@ pub async fn run(st: &St, now: u64, dry_run: bool) -> Result<MaintenanceReport, 
 }
 
 /// The scheduled maintenance task of the worker role (first run after at most five
-/// minutes, then every `retention.intervalSecs`). Logs counts only.
-pub fn spawn(st: St) {
+/// minutes, then every `retention.intervalSecs`; None when the schedule is off). It starts
+/// no run once the process drains. Logs counts only.
+pub fn spawn(st: St) -> Option<tokio::task::JoinHandle<()>> {
     let every = st.cfg.retention.interval_secs;
     if every == 0 {
-        return;
+        return None;
     }
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(every.min(300))).await;
+    Some(tokio::spawn(async move {
+        let mut wait = every.min(300);
         loop {
+            tokio::select! {
+                _ = st.lifecycle.drained() => return,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(wait)) => {}
+            }
+            wait = every;
             match run(&st, now_ms(), false).await {
                 Ok(r) if r.skipped => {}
-                Ok(r) => eprintln!(
-                    "maintenance: {}",
-                    serde_json::to_string(
-                        &json!({"expired": r.sweep.expired, "held": r.sweep.held, "reaped": r.reap})
-                    )
-                    .unwrap_or_default()
-                ),
-                Err(e) => eprintln!("maintenance failed: {e}"),
+                Ok(r) => {
+                    let counts =
+                        json!({"expired": r.sweep.expired, "held": r.sweep.held, "reaped": r.reap});
+                    tracing::info!(%counts, "maintenance run finished");
+                }
+                Err(e) => {
+                    tracing::error!(error = %crate::telemetry::redact(&e), "maintenance run failed")
+                }
             }
-            tokio::time::sleep(std::time::Duration::from_secs(every)).await;
         }
-    });
+    }))
 }
 
 // ------------------------------------------------------------------ deletion cascades
 
+/// Size of the source text a schema revision still holds (0 once it expired).
+async fn text_bytes(st: &St, rev: &Value) -> u64 {
+    match rev["textRef"].as_str() {
+        Some(d) => st.cas_get(d).await.map_or(0, |b| b.len() as u64),
+        None => 0,
+    }
+}
+
+/// What a revision counts against the storage quota of its project: the same sizes
+/// `quota::reserve_storage` was charged with when the revision was stored.
+async fn charged_bytes(st: &St, kind: &str, id: &str) -> Result<u64, String> {
+    if kind != "schema_revision" && kind != "mapping_revision" {
+        return Ok(0);
+    }
+    let Some(v) = st.db.get(kind, id).await? else {
+        return Ok(0);
+    };
+    let len = |v: &Value| serde_json::to_vec(v).map_or(0, |b| b.len() as u64);
+    Ok(if kind == "schema_revision" {
+        text_bytes(st, &v).await + len(&v["ir"])
+    } else {
+        len(&v)
+    })
+}
+
+async fn release(st: &St, pid: &str, bytes: u64) -> Result<(), String> {
+    if bytes == 0 {
+        return Ok(());
+    }
+    crate::quota::release_storage(st, pid, bytes)
+        .await
+        .map_err(|e| e.message)
+}
+
 /// Delete documents (and the event logs and idempotency records of the deleted ones).
+/// `quota_of` names the remaining project whose storage quota gets the space back (None
+/// when the project itself is deleted, its quota record included).
 async fn delete_docs(
     st: &St,
     docs: &[(String, String)],
+    quota_of: Option<&str>,
 ) -> Result<BTreeMap<String, usize>, String> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut ids = vec![];
     for (kind, id) in docs {
+        let charged = match quota_of {
+            Some(_) => charged_bytes(st, kind, id).await?,
+            None => 0,
+        };
         if kind == "job" {
             st.db.delete_events(id).await?;
         }
         if st.db.delete(kind, id).await? {
             *counts.entry(kind.clone()).or_default() += 1;
             ids.push(id.clone());
+            if let Some(pid) = quota_of {
+                release(st, pid, charged).await?;
+            }
         }
     }
     st.db.delete_idempotency_refs(&ids).await?;
@@ -726,9 +821,10 @@ async fn project_docs(st: &St, pid: &str) -> Result<Vec<(String, String)>, Strin
     Ok(out)
 }
 
-/// Documents derived from a schema: its revisions, the mapping revisions and versions
-/// built on them, jobs over those versions or revisions, bundles, compositions and drift
-/// checks. Mappings left without revisions are included.
+/// Documents derived from a schema: its revisions and their annotation sets, the mapping
+/// revisions and versions built on them with their approval requests, jobs over those
+/// versions, revisions or bundles, bundles, compositions and drift checks. Mappings left
+/// without revisions are included.
 async fn schema_dependents(
     st: &St,
     pid: &str,
@@ -757,8 +853,8 @@ async fn schema_dependents(
         .filter(|v| uses(v) || mrevs.contains(&s(v, "revisionId")))
         .map(|v| s(v, "id"))
         .collect();
-    let jobs: BTreeSet<String> = all_of(st, "job", Some(pid))
-        .await?
+    let all_jobs = all_of(st, "job", Some(pid)).await?;
+    let mut jobs: BTreeSet<String> = all_jobs
         .iter()
         .filter(|j| {
             let i = &j["input"];
@@ -773,10 +869,31 @@ async fn schema_dependents(
         .map(|j| s(j, "id"))
         .collect();
     let mut out: Vec<(String, String)> = vec![];
-    for b in all_of(st, "bundle", Some(pid)).await? {
-        if mvers.contains(&s(&b, "mappingVersionId")) || jobs.contains(&s(&b, "verificationJobId"))
-        {
-            out.push(("bundle".into(), s(&b, "id")));
+    let bundles: BTreeSet<String> = all_of(st, "bundle", Some(pid))
+        .await?
+        .iter()
+        .filter(|b| {
+            mvers.contains(&s(b, "mappingVersionId")) || jobs.contains(&s(b, "verificationJobId"))
+        })
+        .map(|b| s(b, "id"))
+        .collect();
+    out.extend(bundles.iter().map(|id| ("bundle".to_string(), id.clone())));
+    // Replay jobs of those bundles.
+    jobs.extend(
+        all_jobs
+            .iter()
+            .filter(|j| bundles.contains(&s(&j["input"], "bundleId")))
+            .map(|j| s(j, "id")),
+    );
+    for a in all_of(st, "annset", Some(pid)).await? {
+        if revs.contains(&s(&a, "schemaRevisionId")) {
+            out.push(("annset".into(), s(&a, "id")));
+        }
+    }
+    for a in all_of(st, "apreq", Some(pid)).await? {
+        let target = s(&a, "targetId");
+        if mvers.contains(&target) || mrevs.contains(&target) {
+            out.push(("apreq".into(), s(&a, "id")));
         }
     }
     for c in all_of(st, "composition", Some(pid)).await? {
@@ -838,22 +955,6 @@ async fn schema_dependents(
 
 // ------------------------------------------------------------------ handlers
 
-fn who(st: &St, h: &HeaderMap) -> ApiResult<Principal> {
-    st.auth.authenticate(h)
-}
-
-async fn load(st: &St, kind: &str, id: &str) -> ApiResult<Value> {
-    st.db
-        .get(kind, id)
-        .await
-        .map_err(Problem::internal)?
-        .ok_or_else(Problem::not_found)
-}
-
-fn body<T: serde::de::DeserializeOwned>(b: &Bytes) -> ApiResult<T> {
-    serde_json::from_slice(b).map_err(|e| Problem::invalid(format!("invalid request body: {e}")))
-}
-
 fn owner_only(proj: &Value, p: &Principal, what: &str) -> ApiResult<()> {
     if require(proj, p, Perm::Manage)? != Role::Owner {
         return Err(Problem::denied(format!("only an Owner may {what}")));
@@ -873,7 +974,7 @@ fn not_held(proj: &Value) -> ApiResult<()> {
 fn retention_view(st: &St, proj: &Value) -> Value {
     let cfg = &st.cfg.retention;
     json!({
-        "projectId": proj["id"], "policy": cfg.effective(Some(proj)), "configured": proj.get("retention").cloned().unwrap_or(Value::Null),
+        "projectId": proj["id"], "policy": cfg.effective(Some(proj)), "configured": crate::api_policy::retention_of(proj),
         "defaults": cfg.defaults, "min": cfg.min, "max": cfg.max,
         "legalHold": proj.get("legalHold").cloned().unwrap_or(Value::Null),
     })
@@ -902,47 +1003,13 @@ pub async fn set_retention(
     let p = who(&st, &h)?;
     let proj = load(&st, "project", &id).await?;
     require(&proj, &p, Perm::Manage)?;
-    let b: Policy = body(&raw)?;
-    let cfg = &st.cfg.retention;
-    for (name, v, lo, hi) in [
-        (
-            "evidenceDays",
-            b.evidence_days,
-            cfg.min.evidence_days,
-            cfg.max.evidence_days,
-        ),
-        ("rawDays", b.raw_days, cfg.min.raw_days, cfg.max.raw_days),
-        (
-            "auditDays",
-            b.audit_days,
-            cfg.min.audit_days.max(AUDIT_FLOOR_DAYS),
-            cfg.max.audit_days,
-        ),
-    ] {
-        if v < lo || v > hi {
-            return Err(Problem::invalid(format!(
-                "{name} must be between {lo} and {hi} days on this server"
-            )));
-        }
-    }
-    let before = proj.get("retention").cloned().unwrap_or(Value::Null);
-    let updated = st
-        .db
-        .update("project", &id, |v| {
-            v["retention"] = json!(b);
-            true
-        })
-        .await
-        .map_err(Problem::internal)?
-        .ok_or_else(Problem::not_found)?;
-    st.audit(
-        &id,
-        &p,
-        "project.retention",
-        &id,
-        json!({"from": before, "to": b}),
-    )
-    .await?;
+    let b: RetentionPolicy = body(&raw)?;
+    st.cfg.retention.check(&b).map_err(Problem::invalid)?;
+    // The periods are part of the project policy: versioned, hashed and audited with it.
+    let mut changes = serde_json::Map::new();
+    changes.insert("retention".into(), json!(b));
+    let updated =
+        crate::api_policy::change_policy(&st, &p, proj, changes, "project.retention").await?;
     Ok(Json(retention_view(&st, &updated)))
 }
 
@@ -1015,9 +1082,11 @@ pub async fn delete_project(
     let mut docs = project_docs(&st, &id).await.map_err(Problem::internal)?;
     // The project document last: a failure part-way leaves a project that can be deleted again.
     docs.retain(|(k, _)| k != "project");
-    let mut counts = delete_docs(&st, &docs).await.map_err(Problem::internal)?;
+    let mut counts = delete_docs(&st, &docs, None)
+        .await
+        .map_err(Problem::internal)?;
     counts.extend(
-        delete_docs(&st, &[("project".to_string(), id.clone())])
+        delete_docs(&st, &[("project".to_string(), id.clone())], None)
             .await
             .map_err(Problem::internal)?,
     );
@@ -1031,8 +1100,9 @@ pub async fn delete_project(
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CascadeQuery {
-    /// Also delete the mapping revisions, approved versions, jobs, bundles, compositions
-    /// and drift checks built on the schema (refused without it when there are any).
+    /// Also delete the annotation sets, mapping revisions, approved versions, approval
+    /// requests, jobs, bundles, compositions and drift checks built on the schema (refused
+    /// without it when there are any).
     #[serde(default)]
     cascade: Option<bool>,
 }
@@ -1076,7 +1146,9 @@ pub async fn delete_schema(
             .await
             .map_err(Problem::internal)?;
     }
-    let counts = delete_docs(&st, &docs).await.map_err(Problem::internal)?;
+    let counts = delete_docs(&st, &docs, Some(&pid))
+        .await
+        .map_err(Problem::internal)?;
     st.audit(
         &pid,
         &p,
@@ -1102,7 +1174,7 @@ pub async fn delete_bundle(
     let proj = load(&st, "project", &pid).await?;
     require(&proj, &p, Perm::Manage)?;
     not_held(&proj)?;
-    let counts = delete_docs(&st, &[("bundle".into(), id.clone())])
+    let counts = delete_docs(&st, &[("bundle".into(), id.clone())], Some(&pid))
         .await
         .map_err(Problem::internal)?;
     st.audit(&pid, &p, "bundle.delete", &id, json!({})).await?;

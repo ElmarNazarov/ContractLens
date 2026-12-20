@@ -1338,15 +1338,25 @@ async fn queued_jobs_of_revoked_versions_do_not_run() {
 #[tokio::test(flavor = "multi_thread")]
 async fn model_suggestions_authenticate_to_the_ai_worker() {
     use axum::routing::post;
-    let fake = axum::Router::new().route(
-        "/v1/suggest",
-        post(|h: axum::http::HeaderMap| async move {
-            if h.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer ai-secret") {
-                return (StatusCode::UNAUTHORIZED, axum::Json(json!({}))).into_response();
-            }
-            axum::Json(json!({"draft": LOSSY, "provider": "fake", "redactions": 0})).into_response()
-        }),
-    );
+    let fake = axum::Router::new()
+        // The API checks the provider's locality before sending anything (consent `true` = local).
+        .route(
+            "/health",
+            axum::routing::get(|| async {
+                axum::Json(json!({"status": "ok", "locality": "local"}))
+            }),
+        )
+        .route(
+            "/v1/suggest",
+            post(|h: axum::http::HeaderMap| async move {
+                if h.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer ai-secret")
+                {
+                    return (StatusCode::UNAUTHORIZED, axum::Json(json!({}))).into_response();
+                }
+                axum::Json(json!({"draft": LOSSY, "provider": "fake", "redactions": 0}))
+                    .into_response()
+            }),
+        );
     use axum::response::IntoResponse;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
