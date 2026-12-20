@@ -47,6 +47,21 @@ def test_rust_sbom_must_cover_cargo_lock(tmp_path: Path) -> None:
     assert check_sbom.main(["--cargo-lock", str(tmp_path / "Cargo.lock"), str(tmp_path / "rust-core.cdx.json")]) == 1
 
 
+def test_crates_only_tests_use_are_not_required(tmp_path: Path) -> None:
+    lock = tmp_path / "Cargo.lock"
+    lock.write_text(LOCK, encoding="utf-8")
+    sbom = tmp_path / "rust-core.cdx.json"
+    sbom.write_text(cdx(("other", "1.0.0")), encoding="utf-8")
+    shipped = tmp_path / "shipped.txt"
+    shipped.write_text("other v1.0.0\ncontractlens-core v0.1.0 (/src/crates/core)\n", encoding="utf-8")
+    args = ["--cargo-lock", str(lock), "--shipped", str(shipped), str(sbom)]
+    assert check_sbom.main(args) == 0
+    shipped.write_text("other v1.0.0\nserde v1.0.0\n", encoding="utf-8")
+    assert check_sbom.main(args) == 1
+    shipped.write_text("", encoding="utf-8")
+    assert check_sbom.main(args) == 1
+
+
 def test_nested_cyclonedx_components_count() -> None:
     doc = {"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {"component": {"name": "app", "version": "0.1.0"}},
            "components": [{"name": "a", "version": "1", "components": [{"name": "b", "version": "2"}]}]}

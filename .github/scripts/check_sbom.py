@@ -1,7 +1,10 @@
 """Sanity checks for generated SBOMs (CL-NFR-20): every file is CycloneDX or SPDX JSON with at least one
 component, and with --cargo-lock the Rust SBOMs together list every registry crate of Cargo.lock.
+With --shipped, a list of the crates the workspace builds into its artifacts (`cargo tree -e normal,build
+--target all --all-features --prefix none --format "{p}"`), crates of Cargo.lock that only tests and
+benchmarks use (dev-dependencies) are not required: an SBOM describes what is shipped.
 
-Usage: python .github/scripts/check_sbom.py [--cargo-lock Cargo.lock] FILE...
+Usage: python .github/scripts/check_sbom.py [--cargo-lock Cargo.lock [--shipped FILE]] FILE...
 """
 
 from __future__ import annotations
@@ -42,13 +45,26 @@ def lock_packages(lock: Path) -> set[tuple[str, str]]:
     }
 
 
+def shipped_packages(listing: Path) -> set[tuple[str, str]]:
+    """(name, version) pairs from `cargo tree --prefix none --format "{p}"` lines such as `serde v1.0.228`."""
+    out: set[tuple[str, str]] = set()
+    for line in listing.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"(\S+) v(\S+)", line.strip())
+        if m:
+            out.add((m.group(1), m.group(2)))
+    return out
+
+
 def main(argv: list[str]) -> int:
     lock: Path | None = None
+    shipped: Path | None = None
     files: list[Path] = []
     it = iter(argv)
     for a in it:
         if a == "--cargo-lock":
             lock = Path(next(it))
+        elif a == "--shipped":
+            shipped = Path(next(it))
         else:
             files.append(Path(a))
     if not files:
@@ -68,7 +84,13 @@ def main(argv: list[str]) -> int:
             rust |= set(comps)
         print(f"{f}: {len(comps)} components")
     if lock is not None:
-        missing = sorted(lock_packages(lock) - rust)
+        expected = lock_packages(lock)
+        if shipped is not None:
+            built = shipped_packages(shipped)
+            if not built:
+                errors.append(f"{shipped}: no crates listed")
+            expected &= built
+        missing = sorted(expected - rust)
         if not any(re.match(r"rust-.*\.cdx\.json$", f.name) for f in files):
             errors.append("--cargo-lock given but no rust-*.cdx.json SBOM")
         elif missing:
