@@ -1,0 +1,60 @@
+# promtool test rules deploy/observability/alerts_test.yml
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: contractlens_queue_depth
+        values: "25x30"
+      - series: contractlens_witnesses_total{validated="false"}
+        values: "0 0 1 1 1 1 1 1 1 1"
+      - series: contractlens_witnesses_total{validated="true"}
+        values: "0+3x30"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ContractLensQueueBacklog
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ContractLensQueueBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning, topic: backlog}
+            exp_annotations:
+              summary: "More than 20 jobs have been waiting for a worker for 15 minutes"
+              description: "Queue depth 25. Check worker health and capacity; admission limits keep the queue bounded (CL-NFR-15)."
+      - eval_time: 5m
+        alertname: ContractLensInvalidWitness
+        exp_alerts:
+          - exp_labels: {severity: critical, topic: proof-integrity}
+            exp_annotations:
+              summary: "A solver witness failed interpreter replay"
+              description: "An encoder/interpreter inconsistency is a P0 (spec §8.2): the obligation is reported UNKNOWN, never PROVED. Preserve the job evidence and open a P0."
+  - interval: 1m
+    input_series:
+      - series: contractlens_jobs{kind="verify",state="running"}
+        values: "2x80"
+      - series: contractlens_job_duration_seconds_count{kind="verify",outcome="done"}
+        values: "0+1x20 20x60"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: ContractLensWorkerLeak
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: ContractLensWorkerLeak
+        exp_alerts:
+          - exp_labels: {severity: critical, topic: worker-leak}
+            exp_annotations:
+              summary: "Jobs are running but none finished in 30 minutes"
+              description: "Running jobs without completions: a worker or solver child may be leaked or hung. The per-job budget is 30 minutes (CL-NFR-01)."
+  - interval: 1m
+    input_series:
+      - series: contractlens_backup_last_success_timestamp_seconds
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ContractLensBackupStale
+        exp_alerts:
+          - exp_labels: {severity: critical, topic: backup}
+            exp_annotations:
+              summary: "No successful backup for more than 30 minutes"
+              description: "The reference RPO target is 15 minutes (CL-NFR-21): two missed 15-minute backups. Adjust the threshold to twice the configured backup interval."

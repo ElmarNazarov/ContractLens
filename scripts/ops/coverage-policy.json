@@ -1,0 +1,14 @@
+{
+  "requirement": "CL-NFR-18",
+  "target": 85.0,
+  "note": "Branch coverage target for the critical areas of CL-NFR-18. A group is enforced only once its measured value reaches the target; the target is never lowered and no code is excluded to pass.",
+  "groups": {
+    "grammar": ["crates/core/src/dsl.rs", "crates/core/src/srcmap.rs", "crates/core/src/limits.rs"],
+    "types": ["crates/core/src/typecheck.rs", "crates/core/src/schema.rs", "crates/core/src/decimal.rs", "crates/core/src/value.rs"],
+    "encoding": ["crates/verify/src/smt.rs", "crates/verify/src/obligations.rs", "crates/verify/src/witness.rs", "crates/verify/src/solver.rs"],
+    "authority": ["crates/server/src/auth.rs"],
+    "security": ["crates/compile/src/host.rs", "crates/compile/src/bundle.rs", "crates/compile/src/zipfile.rs", "crates/compile/src/plugin.rs", "crates/compile/src/runtime.rs"],
+    "python-auth-redaction": ["integrations/mcp/src/contractlens_mcp/server.py", "services/ai-worker/src/contractlens_ai/redact.py"]
+  },
+  "enforced": ["authority"]
+}

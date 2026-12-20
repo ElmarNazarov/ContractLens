@@ -1,0 +1,141 @@
+{
+  "note": "Metric contract shared by the server (exporter) and the dashboards/alerts in this folder (spec \u00a711, \u00a717.3). Labels are bounded enums only: never project, mapping, field, job or user identifiers, schema text, sample values or tokens.",
+  "metrics": {
+    "contractlens_http_requests_total": {
+      "type": "counter",
+      "labels": [
+        "route",
+        "method",
+        "status"
+      ],
+      "help": "HTTP requests by route template (not raw path), method and status code."
+    },
+    "contractlens_http_request_duration_seconds": {
+      "type": "histogram",
+      "labels": [
+        "route"
+      ],
+      "help": "HTTP request latency by route template."
+    },
+    "contractlens_jobs": {
+      "type": "gauge",
+      "labels": [
+        "kind",
+        "state"
+      ],
+      "help": "Jobs by kind (verify, compile, drift, compose, bundle) and state (queued, running, succeeded, failed, cancelled)."
+    },
+    "contractlens_job_duration_seconds": {
+      "type": "histogram",
+      "labels": [
+        "kind",
+        "outcome"
+      ],
+      "help": "Job wall time by kind and outcome."
+    },
+    "contractlens_obligations_total": {
+      "type": "counter",
+      "labels": [
+        "status"
+      ],
+      "help": "Obligation results by status (PROVED, COUNTEREXAMPLE, UNKNOWN, NOT_APPLICABLE, INVALID_DOMAIN)."
+    },
+    "contractlens_solver_duration_seconds": {
+      "type": "histogram",
+      "labels": [],
+      "help": "Solver wall time per obligation."
+    },
+    "contractlens_solver_timeouts_total": {
+      "type": "counter",
+      "labels": [],
+      "help": "Solver runs that hit the time or memory cap."
+    },
+    "contractlens_witnesses_total": {
+      "type": "counter",
+      "labels": [
+        "validated"
+      ],
+      "help": "Solver witnesses replayed by the interpreter; validated=false is an encoder/interpreter inconsistency (P0)."
+    },
+    "contractlens_queue_depth": {
+      "type": "gauge",
+      "labels": [],
+      "help": "Queued jobs waiting for a worker."
+    },
+    "contractlens_lease_expired_total": {
+      "type": "counter",
+      "labels": [],
+      "help": "Job leases that expired before the worker finished (crash or stall)."
+    },
+    "contractlens_stale_results_total": {
+      "type": "counter",
+      "labels": [],
+      "help": "Results and artifacts marked stale by drift or a semantics change."
+    },
+    "contractlens_artifact_bytes_total": {
+      "type": "counter",
+      "labels": [
+        "target"
+      ],
+      "help": "Compiled artifact bytes by target (wasm, python, typescript, bundle)."
+    },
+    "contractlens_provider_calls_total": {
+      "type": "counter",
+      "labels": [
+        "outcome"
+      ],
+      "help": "AI provider calls by outcome (ok, denied, error, timeout, budget)."
+    },
+    "contractlens_cas_bytes": {
+      "type": "gauge",
+      "labels": [],
+      "help": "Bytes held in the content-addressed store."
+    },
+    "contractlens_retention_purged_total": {
+      "type": "counter",
+      "labels": [
+        "class"
+      ],
+      "help": "Objects purged by retention class (evidence, raw, audit)."
+    },
+    "contractlens_backup_last_success_timestamp_seconds": {
+      "type": "gauge",
+      "labels": [],
+      "help": "Unix time of the last successful backup, written by the backup script as a node_exporter textfile."
+    }
+  },
+  "forbiddenLabels": [
+    "project",
+    "project_id",
+    "mapping",
+    "mapping_id",
+    "field",
+    "path",
+    "job",
+    "job_id",
+    "user",
+    "token",
+    "schema",
+    "sample",
+    "value",
+    "tenant"
+  ],
+  "alertTopics": {
+    "backlog": "\u00a717.3 backlog: queue depth above the admission budget",
+    "lease-expiry": "\u00a717.3 lease expiry: crashed or stalled workers",
+    "worker-leak": "\u00a713 worker leaks: running jobs without completions",
+    "resource-limits": "\u00a717.3 resource limits: job failures, API errors and latency",
+    "proof-integrity": "\u00a78.2 a witness that fails interpreter replay (P0)",
+    "solver-timeouts": "\u00a713 solver timeouts and slow solver runs",
+    "stale-artifacts": "\u00a713 stale artifacts and results",
+    "provider-failures": "\u00a717.3 provider failures (AI providers)",
+    "cleanup": "\u00a717.3 cleanup: CAS growth without retention",
+    "backup": "\u00a717.3 backup: stale or missing backups",
+    "data-gap": "\u00a717.3 data gap/coverage: scrape targets or metrics missing"
+  },
+  "severities": [
+    "critical",
+    "warning",
+    "info"
+  ]
+}

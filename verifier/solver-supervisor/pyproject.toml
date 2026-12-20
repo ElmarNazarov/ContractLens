@@ -2,6 +2,6 @@
 name = "contractlens-solver-runner"
 version = "0.1.0"
 description = "Isolated Z3 runner for the ContractLens verifier"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = ["z3-solver==4.13.3.0"]
 license = "Apache-2.0"

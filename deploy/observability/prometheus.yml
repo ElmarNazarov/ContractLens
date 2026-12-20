@@ -1,0 +1,25 @@
+# Reference Prometheus configuration for a ContractLens team stack (spec §6, §13, §17.3).
+# The metrics listener is separate from the public API listener and off by default; point the targets at
+# the metrics address configured for the API and worker roles (see docs/guides/install.md) and keep it
+# reachable only from the monitoring network. Verification workers keep their NetworkPolicy (no ingress)
+# unless the operator adds the scoped monitoring rule from the Helm chart.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+rule_files:
+  - alerts.yml
+scrape_configs:
+  - job_name: contractlens-api
+    metrics_path: /metrics
+    # authorization: {type: Bearer, credentials_file: /etc/prometheus/contractlens-metrics-token}
+    static_configs:
+      - targets: ["api:9464"]
+  - job_name: contractlens-worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["worker:9464"]
+  # scripts/backup.sh writes contractlens_backup_last_success_timestamp_seconds into the node_exporter
+  # textfile collector directory; scrape that node_exporter here.
+  - job_name: contractlens-backup
+    static_configs:
+      - targets: ["node-exporter:9100"]
