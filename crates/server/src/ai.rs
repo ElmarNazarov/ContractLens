@@ -1399,7 +1399,9 @@ pub(crate) async fn job_repairs(
 async fn dry_run(st: &St, ir: contractlens_core::ir::TransformIr, oid: &str) -> Value {
     let solver = st.solver.clone();
     let oid = oid.to_string();
+    let adapters = contractlens_engine::adapters::adapters_of(st.plugins.values());
     let r = tokio::task::spawn_blocking(move || {
+        let _plugins = contractlens_engine::adapters::serve(adapters, None);
         let mut v = contractlens_verify::Verifier::new(solver.as_ref());
         v.profile.timeout_ms = v.profile.timeout_ms.min(5_000);
         v.profile.total_budget_ms = v.profile.total_budget_ms.min(30_000);

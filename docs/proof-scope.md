@@ -92,7 +92,8 @@ Larger limits are a project setting (`profile`) and appear in the report.
 ## Outside the certified fragment (always UNKNOWN)
 
 `concat`, `parse_int`, `to_string`, `ts_date`, `split`, `filter`, `fold` and its accumulator
-`acc`, multiplication of two variables, regex `pattern` constraints on target strings, opaque or
+`acc`, `plugin` (an operation of a [runtime-adapter plugin](guides/plugin-adapters.md)),
+multiplication of two variables, regex `pattern` constraints on target strings, opaque or
 unsupported schema constructs (including those returned by plugins), and lists whose minimum length
 exceeds the profile bound.
 

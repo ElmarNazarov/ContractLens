@@ -18,6 +18,10 @@ fn plugin_wasm() -> Option<PathBuf> {
 #[test]
 fn avro_plugin_is_sandboxed_and_pinned() {
     let Some(wasm) = plugin_wasm() else {
+        assert!(
+            std::env::var("CONTRACTLENS_REQUIRE_PLUGIN").is_err(),
+            "plugins/avro is not built"
+        );
         eprintln!("skipping: build plugins/avro for wasm32 first");
         return;
     };

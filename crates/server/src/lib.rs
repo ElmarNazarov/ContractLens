@@ -10,6 +10,7 @@ pub mod auth;
 pub mod db;
 pub mod lifecycle;
 pub mod metrics;
+pub mod plugins;
 pub mod problem;
 pub mod quota;
 pub mod state;

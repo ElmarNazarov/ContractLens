@@ -7,5 +7,6 @@
   "capabilities": ["schema-import"],
   "formats": ["avro"],
   "wasm": "contractlens_plugin_avro.wasm",
+  "conformance": "conformance.json",
   "description": "Apache Avro record schemas (JSON form) to canonical types"
 }
