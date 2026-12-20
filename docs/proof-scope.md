@@ -2,7 +2,8 @@
 
 A result is only as strong as its scope. This page states the scope exactly; the same facts are
 recorded inside every verification report (`profile`, `assumptions`, `narrowed`,
-`overApproximated`, solver name and version, IR digests).
+`overApproximated`, solver name and version, IR digests). The operations themselves are described in
+the [mapping DSL reference](dsl-reference.md).
 
 ## Statuses
 
