@@ -95,6 +95,9 @@ On Windows without `just`: `./scripts/dcargo.ps1 build --release` and `./scripts
 `just py-test`, `just web` and `just openapi` run on the host and need Python 3.13 and Node 22
 there; `py-test` also needs a Linux `contractlens-server` binary (set `CONTRACTLENS_SERVER_BIN`).
 
+New to ContractLens? [Your first mapping](docs/guides/first-mapping.md) takes about ten minutes, and the
+[documentation index](docs/README.md) has the language reference and the operator guides.
+
 With a built CLI on `PATH` (`just build`, or a release archive, see
 [`docs/guides/install.md`](docs/guides/install.md)), try the reference example:
 
@@ -153,12 +156,14 @@ ContractLens is open source and in active development. This is what you can use 
 
 | You can | With |
 |---|---|
-| 🔍 **Verify** | Totality, target validity, collisions, round trips and lens laws, each as a separate obligation |
+| 🔍 **Verify** | Totality, target validity, collisions, round trips, lens laws and your own invariants, each as a separate obligation |
+| 🧬 **Model real data** | Exact decimals, missing versus null, units and currencies, tagged unions, lists, lookups and bounded joins |
 | 🧩 **Import** | JSON Schema, OpenAPI, GraphQL, SQL DDL, OData and typed CSV, plus Avro as a plugin |
 | 🔗 **Compose** | Multi-hop mappings checked end to end, naming the hop that loses information |
 | 🌊 **Detect drift** | Schema changes that affect a mapping, with the old proofs marked stale |
 | 📦 **Ship** | Sandboxed WebAssembly adapters and Ed25519-signed bundles |
-| 👥 **Work as a team** | Roles, approvals, audit export, webhooks, Compose and Helm deployments |
+| 🔌 **Extend** | Schema importers and runtime adapters as pinned, sandboxed plugins; a plugin operation is never counted as proved |
+| 👥 **Work as a team** | Roles, approvals of weakened contracts, audit export, retention, verified backups, Compose and Helm |
 
 ### Interfaces
 
@@ -168,21 +173,20 @@ ContractLens is open source and in active development. This is what you can use 
 | REST API v1 | [`schemas/openapi.json`](schemas/openapi.json) | problem+json errors, idempotency keys, cursor pagination and live job events |
 | MCP server | [`integrations/mcp`](integrations/mcp) | Typed tools over stdio and authenticated Streamable HTTP |
 | SDKs | [`sdk/python`](sdk/python), [`sdk/typescript`](sdk/typescript) | Typed errors and job waiting |
-| Web UI | [`web/`](web) | English and Russian |
+| Web UI | [`web/`](web) | Counterexample lab, drift, composition, field graph, approvals and project settings, in English and Russian |
 | CI gates | [`deploy/ci`](deploy/ci) | Templates for GitHub Actions and GitLab CI |
-| Plugins | [`plugins/avro`](plugins/avro) | Sandboxed, digest-pinned schema importers |
+| Plugins | [`plugins/`](plugins) | Guides for [schema importers](docs/guides/plugins.md) and [runtime adapters](docs/guides/plugin-adapters.md) |
 
 ## What comes next
 
 These are known gaps, open to contributions. There are no promised dates.
 
-- [ ] **Richer types:** proofs over tagged unions, which are opaque today
-- [ ] **More plugins:** runtime adapters alongside schema importers
-- [ ] **Storage:** continuous tests of the S3 artifact store and published restore times
-- [ ] **Performance:** published latency and throughput on reference hardware
-- [ ] **Accessibility:** automated keyboard and axe checks for the web UI
-- [ ] **Supply chain:** SBOM, dependency audit and signed releases
-- [ ] **Platforms:** CI runs of the CLI on Windows and macOS
+- [ ] **Performance:** published latency and throughput on the reference hardware
+- [ ] **Proofs:** joins, time zone conversions and string building, which run but stay `UNKNOWN`
+- [ ] **Importers:** nullable list items, character sets and timestamp profiles from source schemas
+- [ ] **Units:** a decision on a dedicated type for values with a unit ([ADR-0005](docs/adr/0005-unit-value.md))
+- [ ] **Web UI:** live-server browser tests for every screen
+- [ ] **First release:** an independent clean install, an external security review and signed binaries
 
 The full list, requirement by requirement, is in
 [`traceability.yaml`](docs/specifications/traceability.yaml).
