@@ -3,12 +3,15 @@
 ## Requirements and spec
 
 - Requirement IDs:
-- Feature folder / RFC:
+- Spec link (Master spec section, e.g. `docs/specifications/technical-specification.md` §8.2):
+- Feature folder / RFC (`specs/NNN-name/`, `docs/rfcs/NNNN-*.md`):
+- Tasks (rows of the feature's `tasks.md` this PR completes):
 
 ## Tests
 
 - [ ] Failing test added before the fix or feature
 - [ ] Positive, negative, missing-information and denial cases
+- [ ] No mandatory test is skipped (`CONTRACTLENS_REQUIRE_INTEGRATION=1` in CI)
 - [ ] `python scripts/spec/check.py` passes
 
 ## Contract diff
@@ -16,6 +19,8 @@
 REST / CLI / MCP / bundle format changes, and whether `schemas/openapi.json` was regenerated.
 
 ## Security impact
+
+Threats from `docs/threat-model.md` that this change touches, and new dependencies (license, advisories).
 
 ## Measured evidence
 

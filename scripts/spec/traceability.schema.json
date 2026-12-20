@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contractlens.io/schemas/traceability-v2.json",
+  "title": "ContractLens requirement traceability matrix (spec §16.3, §19)",
+  "type": "object",
+  "required": ["meta"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["spec", "specSha256"],
+      "additionalProperties": false,
+      "properties": {
+        "spec": {"type": "string"},
+        "specSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "protocols": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/protocol"}
+    }
+  },
+  "patternProperties": {
+    "^(CL-(FR|NFR|T)|SD)-[0-9]+$": {"$ref": "#/$defs/entry"}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "status": {"enum": ["planned", "specified", "ready", "implemented", "verified", "accepted", "blocked"]},
+    "ref": {"type": "string", "minLength": 1, "pattern": "^[^\\s]+$"},
+    "testId": {"type": "string", "pattern": "^CL-T-[0-9]+$"},
+    "frId": {"type": "string", "pattern": "^CL-FR-[0-9]+$"},
+    "runArtifact": {
+      "type": "object",
+      "required": ["uri", "sha256", "expires"],
+      "additionalProperties": false,
+      "properties": {
+        "uri": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "expires": {"type": "string", "format": "date"}
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": ["feature", "stage", "status", "evidence", "textSha256"],
+      "additionalProperties": false,
+      "properties": {
+        "feature": {"type": "string", "pattern": "^specs/[0-9]{3}-[a-z0-9-]+$"},
+        "stage": {"type": "integer", "minimum": 0, "maximum": 21},
+        "tests": {"type": "array", "items": {"$ref": "#/$defs/testId"}, "uniqueItems": true},
+        "validates": {"type": "array", "items": {"$ref": "#/$defs/frId"}, "uniqueItems": true},
+        "status": {"$ref": "#/$defs/status"},
+        "measurement": {"enum": ["unmeasured", "measured"]},
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/ref"}},
+        "gap": {"type": "string", "minLength": 1},
+        "blockedBy": {"type": "string", "minLength": 1},
+        "tasks": {"type": "array", "items": {"$ref": "#/$defs/ref"}},
+        "pr": {"type": "string"},
+        "release": {"type": "string"},
+        "runArtifact": {"$ref": "#/$defs/runArtifact"},
+        "approvedBy": {"type": "string", "minLength": 1},
+        "approvedRevision": {"type": "string", "pattern": "^[0-9a-f]{12,64}$"},
+        "textSha256": {"type": "string", "pattern": "^[0-9a-f]{16}$"}
+      }
+    },
+    "protocol": {
+      "type": "object",
+      "required": ["feature", "version", "schema", "conformance", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "feature": {"type": "string", "pattern": "^specs/[0-9]{3}-[a-z0-9-]+$"},
+        "version": {"type": "string"},
+        "schema": {"$ref": "#/$defs/ref"},
+        "conformance": {"type": "array", "items": {"$ref": "#/$defs/ref"}},
+        "status": {"$ref": "#/$defs/status"},
+        "gap": {"type": "string", "minLength": 1},
+        "runArtifact": {"$ref": "#/$defs/runArtifact"}
+      }
+    }
+  }
+}

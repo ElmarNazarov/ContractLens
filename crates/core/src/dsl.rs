@@ -590,7 +590,8 @@ fn path_to_pointer(p: &str) -> String {
                 out.push('/');
                 out.push_str(&s[..i]);
             }
-            let j = s[i..].find(']').map(|j| i + j).unwrap_or(s.len() - 1);
+            // A map key may itself contain an unclosed `[`: take the rest of the segment.
+            let j = s[i..].find(']').map(|j| i + j).unwrap_or(s.len());
             out.push('/');
             out.push_str(&s[i + 1..j]);
             s = &s[(j + 1).min(s.len())..];

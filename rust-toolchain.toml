@@ -1,0 +1,9 @@
+# Pinned Rust toolchain (SD-12, spec §6 "Rustup/lockfiles"): the reference image contractlens-dev:local
+# and the rust:1.100-trixie CI container ship exactly this release, so no download happens there; macOS
+# and Windows runners install it on first use. Branch coverage uses a pinned nightly next to it
+# (scripts/ops/tools.Dockerfile, CI job `coverage`), selected explicitly with `cargo +nightly-...`.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

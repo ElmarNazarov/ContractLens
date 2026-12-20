@@ -304,14 +304,29 @@ pub fn parse(text: &str, limits: &Limits) -> Result<Parsed, Diagnostic> {
         docs: 0,
         limits: limits.clone(),
     };
+    // Pull events one at a time instead of `Parser::load`: its loader recurses once per nesting
+    // level, so deep block nesting (`- - - … x`) overflowed the stack and aborted the process
+    // before the depth limit applied. The parser's own state machine is iterative. Stop at the
+    // first limit or syntax error rather than scanning the rest of the document.
     let mut p = Parser::new_from_str(text);
-    if let Err(e) = p.load(&mut r, true) {
-        let mut d = Diagnostic::error("SYNTAX", "", e.to_string());
-        d.span = Some(Span {
-            line: e.marker().line(),
-            col: e.marker().col() + 1,
-        });
-        return Err(d);
+    loop {
+        match p.next_token() {
+            Ok((ev, mark)) => {
+                let end = ev == Event::StreamEnd;
+                r.on_event(ev, mark);
+                if end || r.err.is_some() {
+                    break;
+                }
+            }
+            Err(e) => {
+                let mut d = Diagnostic::error("SYNTAX", "", e.to_string());
+                d.span = Some(Span {
+                    line: e.marker().line(),
+                    col: e.marker().col() + 1,
+                });
+                return Err(d);
+            }
+        }
     }
     if let Some(e) = r.err {
         return Err(e);
