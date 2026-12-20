@@ -478,10 +478,16 @@ async fn consent_and_locality_gate_every_model_call() {
     );
     t.consent(json!("off")).await;
     assert_eq!(t.suggest(true).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(
-        t.audit("mapping.suggest.model").await[2]["details"]["outcome"],
-        "denied_consent"
-    );
+    // Events of the same millisecond have no defined order, so count outcomes instead.
+    let denied = t.audit("mapping.suggest.model").await;
+    let count = |outcome: &str| {
+        denied
+            .iter()
+            .filter(|a| a["details"]["outcome"] == outcome)
+            .count()
+    };
+    assert_eq!(denied.len(), 3);
+    assert_eq!((count("denied_locality"), count("denied_consent")), (2, 1));
     t.consent(json!("external")).await;
     let (s, v) = t.suggest(true).await;
     assert_eq!(s, StatusCode::OK, "{v}");
@@ -540,10 +546,13 @@ async fn the_daily_budget_limits_model_calls() {
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{v}");
     assert_eq!(v["code"], "RESOURCE_LIMIT");
     assert_eq!(w.calls("suggest").len(), 1);
-    assert_eq!(
-        t.audit("mapping.suggest.model").await[1]["details"]["outcome"],
-        "budget_exceeded"
-    );
+    // Both events may carry the same millisecond, so their order is not defined.
+    let events = t.audit("mapping.suggest.model").await;
+    let exceeded = events
+        .iter()
+        .filter(|a| a["details"]["outcome"] == "budget_exceeded")
+        .count();
+    assert_eq!((events.len(), exceeded), (2, 1));
     // Deterministic suggestions need no budget.
     assert_eq!(t.suggest(false).await.0, StatusCode::OK);
 }
