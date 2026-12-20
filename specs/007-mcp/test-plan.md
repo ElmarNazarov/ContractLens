@@ -8,6 +8,9 @@
 
 - `integrations/mcp/tests/test_tools.py` drives the tools against a real `contractlens-server` binary; CI fails if any test is skipped.
 - Negative cases: cross-project resources, unauthenticated Streamable HTTP; denial: no tool approves, publishes or calls external systems.
+- `integrations/mcp/tests/test_security.py` drives the Streamable HTTP app in process: denied and malformed tokens, an API
+  that cannot vouch for a token, sessions bound to the token that opened them, Host and Origin checks; and the tools
+  without a server: opaque ids, escaped cursors, API errors, caps, incomplete records.
 
 ## Requirements and their acceptance tests
 

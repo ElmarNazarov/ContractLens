@@ -19,7 +19,8 @@ evidence a candidate may cite; it returns a re-ranking, extra candidates as DSL 
 and repair candidates as structured patches. Model output is screened here (allowed DSL
 operations, field paths of the redacted source, target fields, offered evidence only) and
 type-checked again by the API, which renders the draft. A human reviews and approves.
-Requests are authenticated with a shared token (``CONTRACTLENS_AI_TOKEN_FILE``) when configured.
+Requests are authenticated with a shared token (``CONTRACTLENS_AI_TOKEN_FILE``) when configured;
+a configured but empty token file refuses every request instead of turning authentication off.
 Nothing of a request or a prompt is logged: only counts and outcomes.
 """
 
@@ -30,6 +31,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
 from typing import Any, Literal
@@ -115,6 +117,7 @@ SPEC_KEYS = {
 WEAKENING_KEYS = {"domain", "targetDomain", "complement", "lossPolicy", "mode", "preserve"}
 PATCH_KEYS = {"mapping", "inverse", "preserve", "domain", "targetDomain", "lossPolicy", "complement", "mode"}
 CLUSTER_SUFFIXES = (".svc", ".cluster.local", ".internal", ".local", ".localhost")
+NUMERIC_HOST = re.compile(r"\d+|0x[0-9a-f]*")
 
 
 class Side(BaseModel):
@@ -285,6 +288,7 @@ def _settings() -> dict[str, Any]:
         # Credentials come from files only, never from environment values.
         "key": _read(os.environ.get("CONTRACTLENS_AI_KEY_FILE")),
         "token": _read(os.environ.get("CONTRACTLENS_AI_TOKEN_FILE")),
+        "auth_required": bool(os.environ.get("CONTRACTLENS_AI_TOKEN_FILE")),
         "allow_external": os.environ.get("CONTRACTLENS_AI_ALLOW_EXTERNAL") == "1",
         "local_hosts": {h.strip().lower() for h in os.environ.get("CONTRACTLENS_AI_LOCAL_HOSTS", "").split(",") if h.strip()},
         "json_mode": os.environ.get("CONTRACTLENS_AI_JSON_MODE", "1") != "0",
@@ -303,6 +307,8 @@ def locality(cfg: dict[str, Any]) -> Literal["local", "external"]:
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
+        if NUMERIC_HOST.fullmatch(host):
+            return "external"  # resolvers read it as an IPv4 address, so it is not a host name
         if host == "localhost" or "." not in host or host.endswith(CLUSTER_SUFFIXES):
             return "local"
         return "external"
@@ -328,7 +334,7 @@ def validate_expr(e: Any, fields: set[str] | None, depth: int = 0) -> None:
     if isinstance(e, dict):
         op = e.get("op")
         if op is not None:
-            if op not in ALLOWED_OPS:
+            if not isinstance(op, str) or op not in ALLOWED_OPS:
                 raise ValueError(f"operation '{op}' is not part of the DSL")
             if op in LOSS_OPS:
                 raise ValueError(f"operation '{op}' declares loss, which a model may not propose")
@@ -350,14 +356,23 @@ def validate_expr(e: Any, fields: set[str] | None, depth: int = 0) -> None:
             validate_expr(v, fields, depth + 1)
 
 
+class _DraftLoader(yaml.SafeLoader):
+    """Refuses aliases: a small document with nested aliases expands exponentially when it is walked."""
+
+    def compose_node(self, parent: yaml.Node | None, index: int) -> yaml.Node | None:
+        if self.check_event(yaml.AliasEvent):
+            raise ValueError("YAML aliases are not allowed in a draft")
+        return super().compose_node(parent, index)
+
+
 def validate_draft(text: str, source_fields: set[str] | None = None, target_fields: set[str] | None = None) -> list[str]:
     """Screen a whole mapping document a model returned. Returns notes (weakening keys)."""
     if len(text) > MAX_DRAFT:
         raise ValueError("draft too large")
-    doc = yaml.safe_load(text)
+    doc = yaml.load(text, _DraftLoader)
     if not isinstance(doc, dict) or not isinstance(doc.get("mapping"), dict):
         raise ValueError("draft is not a mapping document")
-    unknown = sorted(set(doc) - SPEC_KEYS)
+    unknown = sorted(str(k) for k in set(doc) - SPEC_KEYS)
     if unknown:
         raise ValueError(f"unknown top-level keys {unknown}")
     for k, e in doc["mapping"].items():
@@ -397,17 +412,35 @@ async def chat(cfg: dict[str, Any], system: str, user: str, transport: httpx.Asy
     return text
 
 
+def _finite(s: str) -> float:
+    v = float(s)
+    if not math.isfinite(v):
+        raise ValueError("model output has a number that is not finite")
+    return v
+
+
 def parse_output(text: str) -> dict[str, Any] | str:
-    """A JSON object, or (legacy) a whole YAML mapping document returned as text."""
+    """A JSON object, or (legacy) a whole YAML mapping document returned as text. Raises ValueError
+    for anything else, for numbers JSON cannot carry and for answer keys that are not lists."""
+    try:
+        return _parse_output(text)
+    except RecursionError as e:
+        raise ValueError("model output is nested too deeply") from e
+
+
+def _parse_output(text: str) -> dict[str, Any] | str:
     m = re.search(r"```(?:json|yaml)?[ \t]*\n(.*?)```", text, re.S)
     body = m.group(1) if m else text
     try:
-        v = json.loads(body)
+        v = json.loads(body, parse_float=_finite, parse_constant=_finite)
     except json.JSONDecodeError:
         v = None
     if isinstance(v, dict):
         if isinstance(v.get("mapping"), dict) and "apiVersion" in v:
             return json.dumps(v)
+        for key in ("ranking", "candidates", "questions"):
+            if not isinstance(v.get(key) or [], list):
+                raise ValueError(f"'{key}' is not a list")
         return v
     try:
         doc = yaml.safe_load(body)
@@ -423,6 +456,8 @@ def _catalog(evidence: list[Evidence]) -> set[tuple[str, str]]:
 
 
 def _cited(raw: Any, catalog: set[tuple[str, str]]) -> list[Evidence]:
+    if not isinstance(raw or [], list):
+        raise ValueError("evidence is not a list")
     out = []
     for e in raw or []:
         ev = Evidence.model_validate(e)
@@ -432,17 +467,21 @@ def _cited(raw: Any, catalog: set[tuple[str, str]]) -> list[Evidence]:
     return out
 
 
+def _is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def _confidence(v: Any) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 else None
 
 
 def _questions(raw: Any, fields: set[str], red: Redactor) -> list[Question]:
     out: list[Question] = []
-    for q in raw or []:
+    for q in raw if isinstance(raw, list) else []:
         if not isinstance(q, dict) or not isinstance(q.get("text"), str) or not q["text"].strip():
             continue
         about = q.get("about") if isinstance(q.get("about"), str) else ""
-        if about and about not in fields:
+        if about and (about not in fields or len(about) > 200):
             continue
         out.append(Question(about=about, text=red.text(q["text"].strip()[:500])))
         if len(out) >= 50:
@@ -479,8 +518,11 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
     app = FastAPI(title="ContractLens AI worker", version="0.2.0", docs_url=None, redoc_url=None)
 
     def auth(authorization: str | None = Header(default=None)) -> None:
-        tok = _settings()["token"]
+        cfg = _settings()
+        tok = cfg["token"]
         if tok is None:
+            if cfg["auth_required"]:
+                raise HTTPException(503, "the worker's token file is empty")
             return
         given = (authorization or "").removeprefix("Bearer ").strip()
         if not hmac.compare_digest(given.encode(), tok.encode()):
@@ -535,8 +577,8 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
         else:
             offered = red.strings([c.model_dump() for c in req.candidates])
             context = {
-                "source": {"ref": req.source.ref, "type": src},
-                "target": {"ref": req.target.ref, "type": tgt},
+                "source": {"ref": red.text(req.source.ref), "type": src},
+                "target": {"ref": red.text(req.target.ref), "type": tgt},
                 "offeredCandidates": offered,
                 "offeredEvidence": red.strings([e.model_dump() for e in req.evidence]),
                 "openQuestions": red.strings([q.model_dump() for q in req.questions]),
@@ -551,17 +593,17 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
             if isinstance(out, str):
                 try:
                     resp.notes = validate_draft(out, source_fields, target_fields)
-                except (ValueError, yaml.YAMLError) as e:
+                except (ValueError, yaml.YAMLError, RecursionError) as e:
                     raise HTTPException(502, "provider returned an unusable draft") from e
                 resp.draft = out
             else:
                 for r in out.get("ranking") or []:
-                    if isinstance(r, dict) and r.get("id") in ids and isinstance(r.get("rank"), int):
+                    if isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"] in ids and _is_int(r.get("rank")):
                         resp.ranking.append(Ranked(id=r["id"], rank=r["rank"], confidence=_confidence(r.get("confidence"))))
                 for c in (out.get("candidates") or [])[:200]:
                     target = c.get("target") if isinstance(c, dict) else None
                     try:
-                        if target not in target_fields:
+                        if not isinstance(target, str) or target not in target_fields:
                             raise ValueError("the target is not a field of the requested target entity")
                         ev = _cited(c.get("evidence"), catalog)
                         expr = c.get("expr")
@@ -578,7 +620,7 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
                             evidence=ev,
                             confidence=_confidence(c.get("confidence")),
                             rationale=red.text(str(c.get("rationale") or ""))[:300],
-                            rank=c.get("rank") if isinstance(c.get("rank"), int) else None,
+                            rank=c.get("rank") if _is_int(c.get("rank")) else None,
                         )
                     )
                 resp.questions = _questions(out.get("questions"), source_fields | target_fields, red)
@@ -607,11 +649,11 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
             return resp
         context = {
             "obligation": red.strings(req.obligation.model_dump()),
-            "source": {"ref": req.source.ref, "type": src},
-            "target": {"ref": req.target.ref, "type": tgt},
-            "mode": req.mode,
+            "source": {"ref": red.text(req.source.ref), "type": src},
+            "target": {"ref": red.text(req.target.ref), "type": tgt},
+            "mode": red.text(req.mode),
             "mapping": red.strings(req.mapping),
-            "witnessShape": req.witnessShape.model_dump() if req.witnessShape else None,
+            "witnessShape": red.strings(req.witnessShape.model_dump()) if req.witnessShape else None,
             "deterministicRepairs": red.strings([r.model_dump() for r in req.repairs]),
             "offeredEvidence": red.strings([e.model_dump() for e in req.evidence]),
             "allowedOps": sorted(ALLOWED_OPS),
@@ -637,8 +679,8 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
                     if k in patch:
                         if not isinstance(patch[k], dict):
                             raise ValueError(f"'{k}' must map field names to expressions")
-                        for e in patch[k].values():
-                            validate_expr(e, fields)
+                        for expr in patch[k].values():
+                            validate_expr(expr, fields)
                 ev = _cited(c.get("evidence"), catalog)
                 role = c.get("reviewerRole") if c.get("reviewerRole") in ("none", "domain_reviewer", "target_schema_owner") else "none"
                 weakens = bool(c.get("weakensContract")) or bool(WEAKENING_KEYS & set(patch))
