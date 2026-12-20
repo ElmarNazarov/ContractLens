@@ -68,13 +68,6 @@ commit SHA, CI images by digest, and dependencies by lockfile. Exceptions in `de
 
 ## Known gaps
 
-- **Open denial of service (found 2026-12-20 by the parser fuzz tests):** a mapping, project file or YAML
-  schema with deep block nesting overflows the stack in the YAML loader and aborts the CLI or server
-  process before the depth limit applies. The regression tests
-  `crates/core/tests/fuzz_parsers.rs::deep_nesting_is_rejected_without_crashing` and
-  `crates/import/tests/fuzz_parsers.rs::deep_yaml_nesting_is_rejected_without_crashing` fail until
-  `crates/core/src/srcmap.rs` stops using the recursive loader. Reproduced against a local
-  personal-mode server: one 20 KB YAML schema sent to `POST /v1/projects/{id}/schemas` stopped it.
 - The runtime images still carry the package managers of their base images. A trivy scan on
   2026-12-20 found fixable HIGH advisories in the copies of pip, setuptools, msgpack and urllib3 in
   the MCP and AI-worker images (5 each) and 35 fixable CRITICAL/HIGH advisories in the npm bundled

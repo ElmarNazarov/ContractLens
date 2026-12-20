@@ -15,7 +15,7 @@ CL-FR-07, CL-FR-08, CL-FR-11, CL-FR-12, CL-FR-13, CL-FR-14, CL-FR-15, CL-FR-16, 
 
 ## Conflicts between the Master spec and the implementation
 
-- CL-NFR-02 and §11 require nesting to be rejected by the depth limit, but a mapping or project file with deep block nesting (`- - - … x`, about 2 KB for 1000 levels) overflows the stack in yaml_rust2's recursive `Parser::load`, used by `srcmap::parse`, and aborts the process. `crates/core/tests/fuzz_parsers.rs::deep_nesting_is_rejected_without_crashing` fails until `srcmap::parse` drives the event stream without recursion.
+- Resolved 2026-12-20: CL-NFR-02 and §11 require nesting to be rejected by the depth limit, but a mapping or project file with deep block nesting (`- - - … x`, about 2 KB for 1000 levels) overflowed the stack in yaml_rust2's recursive `Parser::load`, used by `srcmap::parse`, and aborted the process. `srcmap::parse` now pulls events iteratively; `crates/core/tests/fuzz_parsers.rs::deep_nesting_is_rejected_without_crashing` guards it. The same fuzz run found a panic on a key with an unclosed `[` (`keys_with_unclosed_brackets_give_diagnostics`), also fixed.
 - Spec §2 (DSL row) lists keys/join with declared bounds; the DSL offers vmap, split, filter and fold only (CL-FR-15 gap).
 - Spec §7.1 lists UnitValue and TaggedUnion as canonical types; UnitValue is a Decimal with a unit annotation and TaggedUnion is imported as opaque (CL-FR-07 gap).
 

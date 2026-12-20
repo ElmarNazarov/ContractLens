@@ -15,7 +15,7 @@ CL-FR-02, CL-FR-03, CL-FR-04, CL-FR-05, CL-FR-06, CL-FR-26, CL-NFR-02, CL-T-02, 
 
 ## Conflicts between the Master spec and the implementation
 
-- CL-NFR-02 is verified in the RTM, but a JSON Schema or OpenAPI document in YAML with deep block nesting aborts the importer process with a stack overflow (the same `srcmap::parse` defect as in 001-core-semantics). `crates/import/tests/fuzz_parsers.rs::deep_yaml_nesting_is_rejected_without_crashing` fails until it is fixed; the RTM status should return to implemented until then.
+- Resolved 2026-12-20: a JSON Schema or OpenAPI document in YAML with deep block nesting aborted the importer process with a stack overflow (the same `srcmap::parse` defect as in 001-core-semantics). It is fixed; `crates/import/tests/fuzz_parsers.rs::deep_yaml_nesting_is_rejected_without_crashing` guards it.
 - Spec CL-NFR-02 names a default of 1000 nodes; whether every importer enforces it before parsing is tracked by the importer stream (see the RTM entry).
 
 ## Open assumptions
