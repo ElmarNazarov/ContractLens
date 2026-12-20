@@ -7,6 +7,8 @@ param([string]$Cli = "")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $Cli) { $Cli = Join-Path $root "target\release\contractlens.exe" }
+# The smoke runs in a temporary copy of the example, so a relative path must be resolved first.
+$Cli = (Resolve-Path -LiteralPath $Cli).ProviderPath
 $py = if ($env:PYTHON) { $env:PYTHON } else { "python" }
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("cl-smoke-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $work | Out-Null
