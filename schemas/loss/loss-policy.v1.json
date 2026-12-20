@@ -1,0 +1,70 @@
+{
+  "$defs": {
+    "ComplementMode": {
+      "enum": [
+        "disabled",
+        "enabled"
+      ],
+      "type": "string"
+    },
+    "LossSeverity": {
+      "description": "Business severity of an allowed or prohibited loss (CL-FR-18).",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://contractlens.io/schemas/loss/loss-policy.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The `lossPolicy` member of a mapping document (CL-FR-18): allowed and prohibited losses with their reviewer, rationale and severity.",
+  "properties": {
+    "allow": {
+      "default": [],
+      "description": "Source paths whose information may be lost (approved).",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "complement": {
+      "$ref": "#/$defs/ComplementMode",
+      "default": "disabled"
+    },
+    "prohibited": {
+      "default": [],
+      "description": "Source paths whose loss is explicitly prohibited (always verified).",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "rationale": {
+      "description": "Why the declared losses, equivalences and domain rules are acceptable.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reviewer": {
+      "description": "Who reviewed the loss contract. Self-declared in the text: the binding approval is the\nserver's approval of the revision by a reviewer who is not its author.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "severity": {
+      "additionalProperties": {
+        "$ref": "#/$defs/LossSeverity"
+      },
+      "description": "Severity of an allowed or prohibited loss, by its path in `allow` / `prohibited`.",
+      "type": "object"
+    }
+  },
+  "title": "ContractLens loss policy v1",
+  "type": "object"
+}

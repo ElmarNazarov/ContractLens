@@ -25,6 +25,8 @@ First feature-complete build against the Master spec.
 - Optional AI suggestion worker, off by default, with redaction.
 - Python and TypeScript SDKs; Next.js web UI in English and Russian.
 - Docker images, Compose team stack, Helm chart, GitHub workflow and GitLab template, backup script.
+- Published JSON Schemas for mapping documents, loss policies, fixtures, both IRs, obligations and
+  reports, and a reviewed snapshot of the MCP tools, all generated from the code.
 - ContractLensBench: 100 labelled cases with holdout and runner.
 - Sandboxed, digest-pinned schema-import plugins with an Avro reference plugin.
 - Requirements extraction, traceability matrix and SDD gate (`scripts/spec`).

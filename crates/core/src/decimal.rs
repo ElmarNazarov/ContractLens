@@ -11,6 +11,7 @@ pub const I64_MAX: i128 = i64::MAX as i128;
 pub const MAX_SCALE: u32 = 18;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Rounding {
     /// Fail with `E_INEXACT` when the result is not exactly representable.

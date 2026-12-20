@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SolverInfo {
     pub name: String,

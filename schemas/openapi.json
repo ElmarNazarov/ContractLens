@@ -544,6 +544,26 @@
           }
         }
       },
+      "BundleManifest": {
+        "type": "object",
+        "description": "The bundle's manifest.json; its schema is schemas/bundle/manifest.v1.json",
+        "required": [
+          "kind",
+          "irDigest",
+          "files"
+        ],
+        "properties": {
+          "kind": {
+            "const": "contractlens.bundle/v1"
+          },
+          "irDigest": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array"
+          }
+        }
+      },
       "BundlePage": {
         "type": "object",
         "required": [
@@ -632,6 +652,79 @@
         },
         "additionalProperties": false
       },
+      "Capabilities": {
+        "type": "object",
+        "required": [
+          "semantics",
+          "irVersion",
+          "schemaFormats",
+          "modes",
+          "statuses",
+          "empiricalStatuses",
+          "compileTargets",
+          "limits",
+          "modelProvider"
+        ],
+        "properties": {
+          "semantics": {
+            "type": "string"
+          },
+          "irVersion": {
+            "type": "string"
+          },
+          "schemaFormats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "statuses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "empiricalStatuses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "compileTargets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limits": {
+            "type": "object"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "proofFragment": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "defaultProfile": {
+            "type": "object"
+          },
+          "profileCeiling": {
+            "type": "object"
+          }
+        }
+      },
       "CompileArtifacts": {
         "type": "object",
         "required": [
@@ -664,6 +757,57 @@
           },
           "unverified": {
             "type": "boolean"
+          }
+        }
+      },
+      "CompileDiagnostics": {
+        "type": "object",
+        "required": [
+          "state",
+          "error",
+          "diagnostics"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "code",
+                  "message"
+                ],
+                "properties": {
+                  "code": {
+                    "$ref": "#/components/schemas/ErrorCode"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object"
+            }
           }
         }
       },
@@ -925,6 +1069,22 @@
         ],
         "additionalProperties": false
       },
+      "ErrorCode": {
+        "type": "string",
+        "description": "Stable error code (spec 17.1)",
+        "enum": [
+          "APPROVAL_REQUIRED",
+          "CONFLICT",
+          "INCONCLUSIVE",
+          "INTERNAL_ERROR",
+          "INVALID_INPUT",
+          "NOT_FOUND",
+          "POLICY_DENIED",
+          "RESOURCE_LIMIT",
+          "UNAUTHENTICATED",
+          "UNSUPPORTED"
+        ]
+      },
       "Evidence": {
         "type": "object",
         "required": [
@@ -1032,9 +1192,25 @@
             ]
           },
           "error": {
-            "type": [
-              "object",
-              "null"
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "code",
+                  "message"
+                ],
+                "properties": {
+                  "code": {
+                    "$ref": "#/components/schemas/ErrorCode"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "attempts": {
@@ -1504,6 +1680,55 @@
           "createdAt": {
             "type": "integer",
             "description": "Unix time in milliseconds"
+          }
+        }
+      },
+      "MappingCheck": {
+        "type": "object",
+        "required": [
+          "ok",
+          "irDigest",
+          "diagnostics"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "irDigest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "severity",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "error",
+                    "warning",
+                    "info"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -2104,8 +2329,41 @@
         ],
         "additionalProperties": false
       },
-      "Object": {
-        "type": "object"
+      "ObligationPlan": {
+        "type": "object",
+        "required": [
+          "mappingVersionId",
+          "mode",
+          "irDigest",
+          "obligations",
+          "assumptions"
+        ],
+        "properties": {
+          "mappingVersionId": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "irDigest": {
+            "type": "string"
+          },
+          "obligations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "defaultProfile": {
+            "type": "object"
+          }
+        }
       },
       "Policy": {
         "type": "object",
@@ -2333,7 +2591,10 @@
           "type",
           "title",
           "status",
-          "code"
+          "code",
+          "detail",
+          "requestId",
+          "errors"
         ],
         "properties": {
           "type": {
@@ -2910,6 +3171,68 @@
           }
         }
       },
+      "SchemaDiagnostics": {
+        "type": "object",
+        "required": [
+          "diagnostics",
+          "unsupported"
+        ],
+        "properties": {
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "severity",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "error",
+                    "warning",
+                    "info"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "unsupported": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "keyword",
+                "reason"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "keyword": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "value": {}
+              }
+            }
+          }
+        }
+      },
       "SchemaPage": {
         "type": "object",
         "required": [
@@ -3381,6 +3704,49 @@
           }
         }
       },
+      "TestReport": {
+        "type": "object",
+        "required": [
+          "fixturesPassed",
+          "fixturesFailed",
+          "differentialCases",
+          "differentialMismatches",
+          "backend",
+          "seed"
+        ],
+        "properties": {
+          "fixturesPassed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fixturesFailed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "differentialCases": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "differentialMismatches": {
+            "type": "array"
+          },
+          "backend": {
+            "type": "string"
+          },
+          "seed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "TestReq": {
         "type": "object",
         "properties": {
@@ -3404,6 +3770,40 @@
         },
         "additionalProperties": false
       },
+      "Toolchains": {
+        "type": "object",
+        "required": [
+          "compiler",
+          "semantics",
+          "solver",
+          "wasmRuntimeDigest",
+          "metadataBackend"
+        ],
+        "properties": {
+          "compiler": {
+            "type": "string"
+          },
+          "semantics": {
+            "type": "string"
+          },
+          "solver": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "name, version and mode of the configured solver"
+          },
+          "wasmRuntimeDigest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metadataBackend": {
+            "type": "string"
+          }
+        }
+      },
       "TypeCheck": {
         "type": "object",
         "required": [
@@ -3425,11 +3825,78 @@
       "Validation": {
         "type": "object",
         "required": [
-          "valid"
+          "valid",
+          "diagnostics"
         ],
         "properties": {
           "valid": {
             "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "description": "Why the text was refused (valid: false)"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "severity",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "error",
+                    "warning",
+                    "info"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "unsupported": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "keyword",
+                "reason"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "keyword": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "value": {}
+              }
+            }
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -3576,6 +4043,142 @@
             ]
           }
         }
+      },
+      "WebhookReceipt": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "id",
+          "events",
+          "driftJobs"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "driftJobs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Witnesses": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "obligation",
+                "source",
+                "witness"
+              ],
+              "properties": {
+                "obligation": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "solver",
+                    "empirical"
+                  ]
+                },
+                "witness": {
+                  "type": "object",
+                  "required": [
+                    "inputs",
+                    "explanation",
+                    "validated"
+                  ],
+                  "properties": {
+                    "inputs": {
+                      "type": "array"
+                    },
+                    "explanation": {
+                      "type": "string"
+                    },
+                    "validated": {
+                      "type": "boolean"
+                    },
+                    "observed": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "WorkerPools": {
+        "type": "object",
+        "required": [
+          "pools"
+        ],
+        "properties": {
+          "pools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "role",
+                "workers",
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "workers": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "queued": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "running": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "succeeded": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "failed": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cancelled": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -3590,7 +4193,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/Capabilities"
                 }
               }
             }
@@ -3618,7 +4221,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/Toolchains"
                 }
               }
             }
@@ -3646,7 +4249,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/WorkerPools"
                 }
               }
             }
@@ -5252,7 +5855,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/SchemaDiagnostics"
                 }
               }
             }
@@ -5747,7 +6350,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/MappingCheck"
                 }
               }
             }
@@ -6047,7 +6650,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/ObligationPlan"
                 }
               }
             }
@@ -6243,7 +6846,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/TestReport"
                 }
               }
             }
@@ -6516,7 +7119,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/Witnesses"
                 }
               }
             }
@@ -6724,7 +7327,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/CompileDiagnostics"
                 }
               }
             }
@@ -7023,7 +7626,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/JobObligations"
                 }
               }
             }
@@ -7334,7 +7937,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/BundleManifest"
                 }
               }
             }
@@ -7456,12 +8059,12 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "OK",
+          "202": {
+            "description": "Accepted",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Object"
+                  "$ref": "#/components/schemas/WebhookReceipt"
                 }
               }
             }

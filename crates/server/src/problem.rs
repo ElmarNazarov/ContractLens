@@ -3,6 +3,21 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
+/// Every stable error code (§17.1) of problems and of failed jobs. The OpenAPI document and
+/// both SDKs list exactly these; clients match on them, so a code is never renamed.
+pub const CODES: &[&str] = &[
+    "APPROVAL_REQUIRED",
+    "CONFLICT",
+    "INCONCLUSIVE",
+    "INTERNAL_ERROR",
+    "INVALID_INPUT",
+    "NOT_FOUND",
+    "POLICY_DENIED",
+    "RESOURCE_LIMIT",
+    "UNAUTHENTICATED",
+    "UNSUPPORTED",
+];
+
 #[derive(Debug, Clone)]
 pub struct Problem {
     pub status: StatusCode,

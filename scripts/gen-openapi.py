@@ -208,7 +208,126 @@ STALENESS = {
         "properties": {"eligible": {"type": "boolean"}, "reason": {"type": ["string", "null"]}},
     },
 }
+JOB_KIND = {"type": "string", "enum": ["verification", "compile", "drift", "bundle_replay"]}
+JOB_STATE = {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]}
+STRINGS = {"type": "array", "items": {"type": "string"}}
+COUNT = {"type": "integer", "minimum": 0}
+# Why a job failed: the same stable codes as a problem.
+JOB_ERROR = {
+    "anyOf": [
+        {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {"code": ref("ErrorCode"), "message": {"type": "string"}},
+        },
+        {"type": "null"},
+    ]
+}
+NULLABLE_STRING = {"type": ["string", "null"]}
+# One diagnostic of an importer, the mapping parser or the type checker.
+DIAGNOSTICS = {
+    "type": "array",
+    "items": obj(["code", "severity", "message"], {"severity": {"type": "string", "enum": ["error", "warning", "info"]}, "path": {"type": "string"}}),
+}
+# A construct the importer kept but could not model.
+UNSUPPORTED = {"type": "array", "items": obj(["path", "keyword", "reason"], {"value": {}})}
 RESPONSES = {
+    "Capabilities": obj(
+        ["semantics", "irVersion", "schemaFormats", "modes", "statuses", "empiricalStatuses", "compileTargets", "limits", "modelProvider"],
+        {
+            "schemaFormats": STRINGS,
+            "modes": STRINGS,
+            "statuses": STRINGS,
+            "empiricalStatuses": STRINGS,
+            "proofFragment": {"type": "object", "additionalProperties": STRINGS},
+            "compileTargets": STRINGS,
+            "defaultProfile": {"type": "object"},
+            "profileCeiling": {"type": "object"},
+            "limits": {"type": "object"},
+        },
+    ),
+    "Toolchains": obj(
+        ["compiler", "semantics", "solver", "wasmRuntimeDigest", "metadataBackend"],
+        {
+            "solver": {"type": ["object", "null"], "description": "name, version and mode of the configured solver"},
+            "wasmRuntimeDigest": NULLABLE_STRING,
+        },
+    ),
+    "WorkerPools": {
+        "type": "object",
+        "required": ["pools"],
+        "properties": {
+            "pools": {
+                "type": "array",
+                "items": obj(
+                    ["name", "role", "workers", "queued", "running", "succeeded", "failed", "cancelled"],
+                    {k: COUNT for k in ("workers", "queued", "running", "succeeded", "failed", "cancelled")},
+                ),
+            }
+        },
+    },
+    "SchemaDiagnostics": {
+        "type": "object",
+        "required": ["diagnostics", "unsupported"],
+        "properties": {"diagnostics": DIAGNOSTICS, "unsupported": UNSUPPORTED},
+    },
+    "MappingCheck": {
+        "type": "object",
+        "required": ["ok", "irDigest", "diagnostics"],
+        "properties": {"ok": {"type": "boolean"}, "irDigest": NULLABLE_STRING, "diagnostics": DIAGNOSTICS},
+    },
+    "ObligationPlan": obj(
+        ["mappingVersionId", "mode", "irDigest", "obligations", "assumptions"],
+        {"obligations": STRINGS, "assumptions": STRINGS, "defaultProfile": {"type": "object"}},
+    ),
+    "TestReport": obj(
+        ["fixturesPassed", "fixturesFailed", "differentialCases", "differentialMismatches", "backend", "seed"],
+        {
+            "fixturesPassed": COUNT,
+            "fixturesFailed": STRINGS,
+            "differentialCases": COUNT,
+            "differentialMismatches": {"type": "array"},
+            "seed": COUNT,
+            "warnings": STRINGS,
+        },
+    ),
+    "Witnesses": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": obj(
+                    ["obligation", "source", "witness"],
+                    {
+                        "source": {"type": "string", "enum": ["solver", "empirical"]},
+                        "witness": obj(
+                            ["inputs", "explanation", "validated"],
+                            {"inputs": {"type": "array"}, "observed": {}, "validated": {"type": "boolean"}},
+                        ),
+                    },
+                ),
+            }
+        },
+    },
+    "CompileDiagnostics": {
+        "type": "object",
+        "required": ["state", "error", "diagnostics"],
+        "properties": {
+            "state": JOB_STATE,
+            "error": JOB_ERROR,
+            "diagnostics": {"type": ["array", "null"], "items": {"type": "object"}},
+        },
+    },
+    "BundleManifest": {
+        "type": "object",
+        "description": "The bundle's manifest.json; its schema is schemas/bundle/manifest.v1.json",
+        "required": ["kind", "irDigest", "files"],
+        "properties": {"kind": {"const": "contractlens.bundle/v1"}, "irDigest": {"type": "string"}, "files": {"type": "array"}},
+    },
+    "WebhookReceipt": obj(
+        ["accepted", "id", "events", "driftJobs"], {"accepted": {"const": True}, "events": STRINGS, "driftJobs": STRINGS}
+    ),
     "Project": obj(
         ["id", "name", "createdBy"],
         {
@@ -348,11 +467,11 @@ RESPONSES = {
     "Job": obj(
         ["id", "projectId", "kind", "state"],
         {
-            "kind": {"type": "string", "enum": ["verification", "compile", "drift", "bundle_replay"]},
-            "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
+            "kind": JOB_KIND,
+            "state": JOB_STATE,
             "input": {"type": "object"},
             "result": {"type": ["object", "null"]},
-            "error": {"type": ["object", "null"]},
+            "error": JOB_ERROR,
             "attempts": {"type": "integer"},
             "cancelRequested": {"type": "boolean"},
             "createdAt": TS,
@@ -368,8 +487,8 @@ RESPONSES = {
     "JobSummary": obj(
         ["id", "kind", "state", "stale", "staleReason", "gate"],
         {
-            "kind": {"type": "string", "enum": ["verification", "compile", "drift", "bundle_replay"]},
-            "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
+            "kind": JOB_KIND,
+            "state": JOB_STATE,
             "verdict": {"type": ["string", "null"]},
             "createdAt": TS,
             **STALENESS,
@@ -378,8 +497,8 @@ RESPONSES = {
     "JobObligations": obj(
         ["jobId", "kind", "state", "verdict", "stale", "staleReason", "gate", "obligations"],
         {
-            "kind": {"type": "string", "enum": ["verification", "compile", "drift", "bundle_replay"]},
-            "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
+            "kind": JOB_KIND,
+            "state": JOB_STATE,
             "verdict": {"type": ["string", "null"], "enum": ["verified", "rejected", "inconclusive", None]},
             "summary": {"type": ["object", "null"]},
             "assumptions": {"type": ["array", "null"], "items": {"type": "string"}},
@@ -397,8 +516,8 @@ RESPONSES = {
     "ProjectJob": obj(
         ["id", "kind", "state"],
         {
-            "kind": {"type": "string", "enum": ["verification", "compile", "drift", "bundle_replay"]},
-            "state": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
+            "kind": JOB_KIND,
+            "state": JOB_STATE,
             "verdict": {"type": ["string", "null"]},
             "versionId": {"type": ["string", "null"]},
             "createdAt": TS,
@@ -480,7 +599,18 @@ RESPONSES = {
         {"createdAt": TS, "auth": {"type": "string", "enum": ["hmac", "gitlab-token"]}},
     ),
     "AuditEvent": obj(["id", "projectId", "principal", "action", "target"], {"at": TS, "details": {"type": "object"}}),
-    "Validation": {"type": "object", "required": ["valid"], "properties": {"valid": {"type": "boolean"}}},
+    "Validation": {
+        "type": "object",
+        "required": ["valid", "diagnostics"],
+        "properties": {
+            "valid": {"type": "boolean"},
+            "message": {"type": "string", "description": "Why the text was refused (valid: false)"},
+            "digest": {"type": "string"},
+            "diagnostics": DIAGNOSTICS,
+            "unsupported": UNSUPPORTED,
+            "entities": STRINGS,
+        },
+    },
     "BundleVerification": {
         "type": "object",
         "required": ["valid"],
@@ -526,7 +656,6 @@ RESPONSES = {
             "token": {"type": "string", "description": "Returned once, on create and rotate; only its hash is stored"},
         },
     ),
-    "Object": {"type": "object"},
     # AI-assisted suggestions and repairs (crates/server/src/ai.rs; CL-FR-09, CL-FR-27).
     "Evidence": {
         "type": "object",
@@ -648,9 +777,9 @@ for item in [
 
 # Response document of each handler (component name). Handlers missing here fail generation.
 RESPONSE_OF = {
-    "capabilities": "Object",
-    "toolchains": "Object",
-    "worker_pools": "Object",
+    "capabilities": "Capabilities",
+    "toolchains": "Toolchains",
+    "worker_pools": "WorkerPools",
     "create_project": "Project",
     "list_projects": "ProjectPage",
     "get_project": "Project",
@@ -686,46 +815,46 @@ RESPONSE_OF = {
     "add_schema_revision": "SchemaRevision",
     "validate_schema": "Validation",
     "get_schema_revision": "SchemaRevision",
-    "schema_revision_diagnostics": "Object",
+    "schema_revision_diagnostics": "SchemaDiagnostics",
     "create_mapping": "MappingWithRevision",
     "list_mappings": "MappingPage",
     "get_mapping": "Mapping",
     "list_mapping_revisions": "MappingRevisionPage",
     "add_mapping_revision": "MappingRevision",
-    "validate_mapping": "Object",
+    "validate_mapping": "MappingCheck",
     "suggest_mapping": "Suggestion",
     "approve_mapping": "MappingVersion",
     "list_versions": "MappingVersionPage",
     "get_version": "MappingVersion",
     "create_verification_job": "Job",
-    "plan_obligations": "Object",
+    "plan_obligations": "ObligationPlan",
     "revoke_version": "MappingVersion",
     "list_version_jobs": "JobSummaryPage",
     "create_compile_job": "Job",
-    "test_version": "Object",
+    "test_version": "TestReport",
     "create_bundle": "Bundle",
     "get_job": "JobView",
     "job_events": None,
     "job_obligations": "JobObligations",
-    "job_witnesses": "Object",
+    "job_witnesses": "Witnesses",
     "job_repairs": "RepairCandidates",
     "cancel_job": "Job",
-    "compile_diagnostics": "Object",
+    "compile_diagnostics": "CompileDiagnostics",
     "compile_artifacts": "CompileArtifacts",
     "download_artifact": None,
     "create_composition": "CompositionWithJob",
     "list_compositions": "CompositionPage",
     "get_composition": "Composition",
-    "composition_obligations": "Object",
+    "composition_obligations": "JobObligations",
     "create_drift_check": "DriftCheck",
     "drift_results": "DriftCheck",
     "get_bundle": "Bundle",
-    "bundle_manifest": "Object",
+    "bundle_manifest": "BundleManifest",
     "bundle_download": None,
     "bundle_verify": "BundleVerification",
     "create_webhook_binding": "WebhookBinding",
     "list_webhook_bindings": "WebhookBindingPage",
-    "webhook": "Object",
+    "webhook": "WebhookReceipt",
     "get_quota": "ProjectQuota",
     "put_quota": "ProjectQuota",
     "create_service_principal": "ServicePrincipal",
@@ -748,7 +877,8 @@ def success(fn: str, code: str) -> dict:
     codes = set()
     if "created(" in code:
         codes.add("201")
-    if "enqueue(" in code or "StatusCode::ACCEPTED" in code:
+    # record_webhook builds the 202 answer of an accepted webhook delivery.
+    if "enqueue(" in code or "StatusCode::ACCEPTED" in code or "record_webhook(" in code:
         codes.add("202")
     if re.search(r"-> ApiResult<Json<", code) or re.search(r"Ok\(Json\(", code) or not codes:
         codes.add("200")
@@ -784,7 +914,10 @@ def request_body(code: str) -> dict | None:
 
 def problem_codes() -> list:
     src = (root / "crates/server/src/problem.rs").read_text(encoding="utf-8")
-    return sorted(set(re.findall(r'"([A-Z][A-Z_]+)"', src)))
+    codes = re.search(r"pub const CODES: &\[&str\] = &\[(.*?)\];", src, re.S)
+    if not codes:
+        raise SystemExit("gen-openapi: no CODES table in problem.rs")
+    return sorted(set(re.findall(r'"([A-Z_]+)"', codes.group(1))))
 
 
 def build() -> dict:
@@ -829,7 +962,7 @@ def build() -> dict:
                         "name": "kind",
                         "in": "query",
                         "required": False,
-                        "schema": {"type": "string", "enum": ["verification", "compile", "drift", "bundle_replay"]},
+                        "schema": JOB_KIND,
                     }
                 )
                 op["parameters"].append(
@@ -837,7 +970,7 @@ def build() -> dict:
                         "name": "state",
                         "in": "query",
                         "required": False,
-                        "schema": {"type": "string", "enum": ["queued", "running", "succeeded", "failed", "cancelled"]},
+                        "schema": JOB_STATE,
                     }
                 )
             if meth in ("post", "put", "patch"):
@@ -862,9 +995,10 @@ def build() -> dict:
             raise SystemExit(f"gen-openapi: no operations parsed for route {p}")
         paths["/v1" + p] = ops
     schemas = {
+        "ErrorCode": {"type": "string", "description": "Stable error code (spec 17.1)", "enum": problem_codes()},
         "Problem": {
             "type": "object",
-            "required": ["type", "title", "status", "code"],
+            "required": ["type", "title", "status", "code", "detail", "requestId", "errors"],
             "properties": {
                 "type": {"type": "string"},
                 "title": {"type": "string"},

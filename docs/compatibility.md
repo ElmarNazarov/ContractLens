@@ -49,10 +49,16 @@ A row marked "no run recorded yet" turns into evidence only when a CI run of tha
 | Interface | Version | Contract |
 |---|---|---|
 | REST API | v1 | [`schemas/openapi.json`](../schemas/openapi.json) |
-| Mapping DSL | `contractlens.io/v1` | `crates/core/src/dsl.rs`, [`docs/proof-scope.md`](proof-scope.md) |
-| Contract bundle | manifest v1 | `crates/compile/src/bundle.rs` |
+| JSON Schemas (2020-12) | v1 | [`schemas/`](../schemas): mapping document, loss policy, fixture file, schema IR, transform IR, obligation, verification report, stored result, bundle manifest |
+| MCP tools | v1 | [`schemas/mcp/tools.v1.json`](../schemas/mcp/tools.v1.json) |
+| Mapping DSL | `contractlens.io/v1` | [`schemas/mapping/mapping.v1.json`](../schemas/mapping/mapping.v1.json), `crates/core/src/dsl.rs`, [`docs/proof-scope.md`](proof-scope.md) |
+| Contract bundle | manifest v1 | [`schemas/bundle/manifest.v1.json`](../schemas/bundle/manifest.v1.json) |
 | WASM runtime ABI | pinned by runtime digest (`CONTRACTLENS_RUNTIME_SHA256`) | `crates/compile/src/runtime.rs` |
 | CLI | exit codes 0/2/3/4/5 | [`docs/reference/cli.md`](reference/cli.md) |
+
+The contracts are generated from the code and checked by the tests; `just contracts` regenerates them.
+An editor can validate a mapping while you type, for example with the YAML language server:
+`# yaml-language-server: $schema=<path or URL of mapping.v1.json>`.
 
 The status of each contract is listed under `protocols` in `traceability.yaml`.
 

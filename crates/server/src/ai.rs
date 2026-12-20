@@ -1175,6 +1175,8 @@ pub(crate) async fn job_repairs(
     raw: Bytes,
 ) -> ApiResult<Json<Value>> {
     let p = who(&st, &h)?;
+    // Access first: the answer for a job the caller cannot see never depends on the body.
+    let (job, proj) = scoped(&st, &p, "job", &id, Perm::Read).await?;
     let b: RepairReq = if raw.is_empty() {
         RepairReq {
             obligation: None,
@@ -1183,8 +1185,9 @@ pub(crate) async fn job_repairs(
     } else {
         body(&raw)?
     };
-    let perm = if b.use_model { Perm::Write } else { Perm::Read };
-    let (job, proj) = scoped(&st, &p, "job", &id, perm).await?;
+    if b.use_model {
+        require(&proj, &p, Perm::Write)?;
+    }
     let pid = job["projectId"].as_str().unwrap_or("").to_string();
     if job["kind"] != "verification" || job["state"] != "succeeded" {
         return Err(Problem::conflict(

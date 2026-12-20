@@ -722,8 +722,8 @@ SD-04:
   feature: specs/006-server-api
   stage: 1
   status: implemented
-  evidence: [scripts/gen-openapi.py, schemas/openapi.json, crates/server/tests/openapi.rs::committed_openapi_matches_regeneration, crates/server/tests/openapi.rs::live_responses_match_the_document, crates/server/tests/openapi.rs::problem_codes_cover_the_specified_set]
-  gap: "crates/server/tests/openapi.rs checks live responses for a subset of the documented operations only; the JSON Schemas listed in spec §10 (schema-ir, mapping, loss, obligation, result, bundle) are not published under schemas/."
+  evidence: [scripts/gen-openapi.py, schemas/openapi.json, crates/server/tests/openapi.rs::committed_openapi_matches_regeneration, crates/server/tests/openapi.rs::live_responses_match_the_document, crates/server/tests/openapi.rs::problem_codes_cover_the_specified_set, crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/server/tests/openapi.rs::router_and_extractor_errors_are_problems, crates/server/tests/error_codes.rs::every_code_in_the_sources_is_listed, crates/cli/tests/schemas.rs::committed_schemas_match_the_rust_types, crates/cli/tests/schemas.rs::schemas_are_as_strict_as_the_parsers, integrations/mcp/tests/test_contract.py::test_the_tool_surface_matches_the_reviewed_snapshot]
+  gap: "The previous release's contracts are not compared automatically for breaking changes: v1 stays additive by review of the schemas/ diff."
   textSha256: 5f3eebca41929f71
 SD-05:
   feature: specs/000-sdd
@@ -785,23 +785,23 @@ protocols:
     feature: specs/006-server-api
     version: v1
     schema: schemas/openapi.json
-    conformance: [crates/server/tests/openapi.rs::committed_openapi_matches_regeneration, crates/server/tests/openapi.rs::live_responses_match_the_document, crates/server/tests/openapi.rs::problem_codes_cover_the_specified_set]
+    conformance: [crates/server/tests/openapi.rs::committed_openapi_matches_regeneration, crates/server/tests/openapi.rs::live_responses_match_the_document, crates/server/tests/openapi.rs::problem_codes_cover_the_specified_set, crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/server/tests/error_codes.rs::the_document_and_both_sdks_list_every_code]
     status: implemented
-    gap: "Live responses are checked against the document for a subset of the documented operations only (see SD-04)."
+    gap: "See SD-04: breaking changes against the previous release are found by review only."
   mcp-tools:
     feature: specs/007-mcp
     version: contractlens-mcp 0.1.0
-    schema: integrations/mcp/src/contractlens_mcp/server.py
-    conformance: [integrations/mcp/tests/test_tools.py::test_tools_lifecycle, integrations/mcp/tests/test_tools.py::test_streamable_http_requires_api_token, integrations/mcp/tests/test_tools.py::test_resource_rejects_cross_project]
+    schema: schemas/mcp/tools.v1.json
+    conformance: [integrations/mcp/tests/test_contract.py::test_the_tool_surface_matches_the_reviewed_snapshot, integrations/mcp/tests/test_tools.py::test_tools_lifecycle, integrations/mcp/tests/test_tools.py::test_streamable_http_requires_api_token, integrations/mcp/tests/test_tools.py::test_resource_rejects_cross_project]
     status: implemented
-    gap: "Tool input/output schemas are derived from the Python signatures at runtime; no committed tool-schema snapshot is diffed in CI."
+    gap: "See SD-04: breaking changes against the previous release are found by review only."
   bundle-manifest-v1:
     feature: specs/004-compiler-bundles
     version: manifest v1
-    schema: crates/compile/src/bundle.rs
-    conformance: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, crates/compile/src/zipfile.rs::roundtrip_and_crc]
+    schema: schemas/bundle/manifest.v1.json
+    conformance: [crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, crates/compile/src/zipfile.rs::roundtrip_and_crc]
     status: implemented
-    gap: "The manifest is defined by the Rust type only; no published JSON Schema under schemas/ (spec §10 lists schemas/bundle)."
+    gap: "See SD-04: breaking changes against the previous release are found by review only."
   wasm-runtime-abi:
     feature: specs/004-compiler-bundles
     version: cl_alloc/cl_forward/cl_backward/cl_lens_get exports
@@ -825,8 +825,8 @@ protocols:
     gap: "Exit codes are asserted by scripts/e2e.sh; the cancellation (128+N) convention of spec §17.1 is not implemented or documented."
   spec-schemas:
     feature: specs/006-server-api
-    version: none
-    schema: schemas/openapi.json
-    conformance: []
-    status: planned
-    gap: "The JSON Schemas listed in spec §10 (schema-ir, mapping, loss, obligation, result, bundle) are not published under schemas/."
+    version: v1
+    schema: schemas/mapping/mapping.v1.json
+    conformance: [crates/cli/tests/schemas.rs::committed_schemas_match_the_rust_types, crates/cli/tests/schemas.rs::examples_and_benchmark_cases_validate, crates/cli/tests/schemas.rs::cli_output_validates, crates/cli/tests/schemas.rs::invalid_documents_are_rejected, crates/cli/tests/schemas.rs::schemas_are_as_strict_as_the_parsers]
+    status: implemented
+    gap: "See SD-04: breaking changes against the previous release are found by review only. The schemas cover the shape of a document; paths, types and operator arity are checked by the tools."

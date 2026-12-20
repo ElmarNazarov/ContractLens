@@ -1,0 +1,1817 @@
+{
+  "description": "Tools and resource templates of the ContractLens MCP server v1",
+  "resourceTemplates": [
+    {
+      "description": "Latest verification evidence for a mapping version, including UNKNOWN results verbatim\nand STALE next to the verdict of a result that no longer stands.",
+      "mimeType": "text/markdown",
+      "name": "mapping_evidence",
+      "uriTemplate": "contractlens://project/{project_id}/mapping/{rev}/evidence"
+    },
+    {
+      "description": "Human-readable summary of an immutable mapping version.",
+      "mimeType": "text/markdown",
+      "name": "mapping_summary",
+      "uriTemplate": "contractlens://project/{project_id}/mapping/{rev}/summary"
+    }
+  ],
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Request cancellation of a queued or running job (idempotent).",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "name": "cancel_job",
+      "outputSchema": {
+        "properties": {
+          "cancelRequested": {
+            "type": "boolean"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "state",
+          "cancelRequested"
+        ],
+        "title": "CancelResult",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Compare two schema revisions and list mapping versions whose proofs become stale or break.\nChanges are capped: when truncated, page with get_drift_check(id, offset=nextOffset).",
+      "inputSchema": {
+        "properties": {
+          "from_revision_id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "to_revision_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "from_revision_id",
+          "to_revision_id"
+        ],
+        "type": "object"
+      },
+      "name": "check_drift",
+      "outputSchema": {
+        "$defs": {
+          "AffectedVersion": {
+            "properties": {
+              "mapping": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "mappingVersionId": {
+                "type": "string"
+              },
+              "staleJobs": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "staleProof": {
+                "type": "boolean"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "mappingVersionId",
+              "mapping",
+              "status",
+              "staleProof",
+              "staleJobs"
+            ],
+            "title": "AffectedVersion",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "affectedMappingVersions": {
+            "items": {
+              "$ref": "#/$defs/AffectedVersion"
+            },
+            "type": "array"
+          },
+          "changes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "nextOffset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "total",
+          "offset",
+          "truncated",
+          "nextOffset",
+          "ref",
+          "id",
+          "changes",
+          "affectedMappingVersions"
+        ],
+        "title": "DriftResult",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Start a compile job for a verified mapping version. Unverified or stale versions are refused by policy.",
+      "inputSchema": {
+        "properties": {
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "mapping_version_id": {
+            "type": "string"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "wasm",
+                    "python",
+                    "typescript"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "mapping_version_id"
+        ],
+        "type": "object"
+      },
+      "name": "compile_adapter",
+      "outputSchema": {
+        "properties": {
+          "jobId": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "state"
+        ],
+        "title": "JobHandle",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Verify an ordered chain of mapping versions end to end. Returns the composition and its job.",
+      "inputSchema": {
+        "properties": {
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project_id",
+          "name",
+          "stages"
+        ],
+        "type": "object"
+      },
+      "name": "compose_contracts",
+      "outputSchema": {
+        "properties": {
+          "compositionId": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "compositionId",
+          "jobId",
+          "warnings"
+        ],
+        "title": "CompositionHandle",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Export a signed evidence bundle for a verified mapping version. Returns its id and digest, not bytes.",
+      "inputSchema": {
+        "properties": {
+          "mapping_version_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mapping_version_id"
+        ],
+        "type": "object"
+      },
+      "name": "export_contract_bundle",
+      "outputSchema": {
+        "properties": {
+          "bundleId": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "signed": {
+            "type": "boolean"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bundleId",
+          "sha256",
+          "size",
+          "signed"
+        ],
+        "title": "BundleRef",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List the proof obligations a verification of this immutable mapping version will check.",
+      "inputSchema": {
+        "properties": {
+          "mapping_version_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mapping_version_id"
+        ],
+        "type": "object"
+      },
+      "name": "generate_obligations",
+      "outputSchema": {
+        "properties": {
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "irDigest": {
+            "type": "string"
+          },
+          "mappingVersionId": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "obligations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "mappingVersionId",
+          "mode",
+          "irDigest",
+          "obligations",
+          "assumptions"
+        ],
+        "title": "Plan",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Artifact references (path, target, sha256, size) of a finished compile job; bytes are\ndownloaded from the REST API, never through MCP.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_artifacts",
+      "outputSchema": {
+        "$defs": {
+          "ArtifactRef": {
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "target",
+              "sha256",
+              "size"
+            ],
+            "title": "ArtifactRef",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "artifacts": {
+            "items": {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            "type": "array"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "nextOffset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "total",
+          "offset",
+          "truncated",
+          "nextOffset",
+          "ref",
+          "jobId",
+          "state",
+          "artifacts"
+        ],
+        "title": "Artifacts",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Interpreter-validated witnesses (solver) and empirical failures, labelled separately.\nCapped: when truncated, call again with offset=nextOffset (or read ref).",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_counterexamples",
+      "outputSchema": {
+        "$defs": {
+          "WitnessItem": {
+            "properties": {
+              "obligation": {
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "solver",
+                  "empirical"
+                ],
+                "type": "string"
+              },
+              "witness": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "obligation",
+              "source",
+              "witness"
+            ],
+            "title": "WitnessItem",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/WitnessItem"
+            },
+            "type": "array"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "nextOffset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "total",
+          "offset",
+          "truncated",
+          "nextOffset",
+          "ref",
+          "jobId",
+          "items"
+        ],
+        "title": "Witnesses",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "A stored drift check, with its changes from offset (read-only; nothing is re-run).",
+      "inputSchema": {
+        "properties": {
+          "drift_check_id": {
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "drift_check_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_drift_check",
+      "outputSchema": {
+        "$defs": {
+          "AffectedVersion": {
+            "properties": {
+              "mapping": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "mappingVersionId": {
+                "type": "string"
+              },
+              "staleJobs": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "staleProof": {
+                "type": "boolean"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "mappingVersionId",
+              "mapping",
+              "status",
+              "staleProof",
+              "staleJobs"
+            ],
+            "title": "AffectedVersion",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "affectedMappingVersions": {
+            "items": {
+              "$ref": "#/$defs/AffectedVersion"
+            },
+            "type": "array"
+          },
+          "changes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "nextOffset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "total",
+          "offset",
+          "truncated",
+          "nextOffset",
+          "ref",
+          "id",
+          "changes",
+          "affectedMappingVersions"
+        ],
+        "title": "DriftResult",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "State and verdict of a verification or compilation job. stale=true means the result no\nlonger stands (schema drift, or another semantics, compiler or solver): its verdict is kept\nas recorded but it cannot gate compilation (gate.eligible false). A non-empty narrowedScope\nlists the narrowings of the legal domain the proofs rely on (verdict inconclusive).",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_job",
+      "outputSchema": {
+        "$defs": {
+          "Gate": {
+            "description": "Whether the job may gate compilation and bundle export, and why not.",
+            "properties": {
+              "eligible": {
+                "type": "boolean"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "eligible",
+              "reason"
+            ],
+            "title": "Gate",
+            "type": "object"
+          },
+          "JobError": {
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "title": "JobError",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/JobError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gate": {
+            "$ref": "#/$defs/Gate"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "verification",
+              "compile",
+              "drift",
+              "bundle_replay"
+            ],
+            "type": "string"
+          },
+          "narrowedScope": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "staleReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "verified",
+                  "rejected",
+                  "inconclusive"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "jobId",
+          "kind",
+          "state",
+          "verdict",
+          "summary",
+          "narrowedScope",
+          "stale",
+          "staleReason",
+          "gate",
+          "error"
+        ],
+        "title": "JobStatus",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Exact scope of a result: per-obligation status, domain assumptions, profile, solver,\nsemantics, compiler, IR digests and mapping versions it is bound to, and whether it is\nstale. Obligations are capped: when truncated, call again with offset=nextOffset.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_proof_scope",
+      "outputSchema": {
+        "$defs": {
+          "EmpiricalResult": {
+            "properties": {
+              "samples": {
+                "type": "integer"
+              },
+              "seed": {
+                "type": "integer"
+              },
+              "status": {
+                "enum": [
+                  "TESTED_PASS",
+                  "TESTED_FAIL"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "samples",
+              "seed"
+            ],
+            "title": "EmpiricalResult",
+            "type": "object"
+          },
+          "Gate": {
+            "description": "Whether the job may gate compilation and bundle export, and why not.",
+            "properties": {
+              "eligible": {
+                "type": "boolean"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "eligible",
+              "reason"
+            ],
+            "title": "Gate",
+            "type": "object"
+          },
+          "ObligationResult": {
+            "properties": {
+              "empirical": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EmpiricalResult"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "narrowed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "overApproximated": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "PROVED",
+                  "COUNTEREXAMPLE",
+                  "UNKNOWN",
+                  "NOT_APPLICABLE",
+                  "INVALID_DOMAIN"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "status",
+              "reason",
+              "empirical",
+              "narrowed",
+              "overApproximated"
+            ],
+            "title": "ObligationResult",
+            "type": "object"
+          },
+          "SolverInfo": {
+            "properties": {
+              "mode": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "version",
+              "mode"
+            ],
+            "title": "SolverInfo",
+            "type": "object"
+          }
+        },
+        "description": "Exactly what a result is bound to: per-obligation statuses, versions, toolchain, profile.",
+        "properties": {
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "compiler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gate": {
+            "$ref": "#/$defs/Gate"
+          },
+          "irDigests": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "verification",
+              "compile",
+              "drift",
+              "bundle_replay"
+            ],
+            "type": "string"
+          },
+          "narrowedScope": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nextOffset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "obligations": {
+            "items": {
+              "$ref": "#/$defs/ObligationResult"
+            },
+            "type": "array"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ref": {
+            "type": "string"
+          },
+          "semantics": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "solver": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SolverInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "staleReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "verified",
+                  "rejected",
+                  "inconclusive"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "versionIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "total",
+          "offset",
+          "truncated",
+          "nextOffset",
+          "ref",
+          "jobId",
+          "kind",
+          "state",
+          "verdict",
+          "summary",
+          "obligations",
+          "assumptions",
+          "profile",
+          "solver",
+          "semantics",
+          "compiler",
+          "irDigests",
+          "versionIds",
+          "narrowedScope",
+          "stale",
+          "staleReason",
+          "gate"
+        ],
+        "title": "ProofScope",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Inspect a schema's latest revision, or dry-run import a candidate text against it (nothing is stored).",
+      "inputSchema": {
+        "properties": {
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "schema_id": {
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "schema_id"
+        ],
+        "type": "object"
+      },
+      "name": "inspect_schema",
+      "outputSchema": {
+        "description": "A stored revision (dryRun false) or a dry-run import of candidate text (nothing stored).",
+        "properties": {
+          "diagnostics": {
+            "items": {},
+            "type": "array"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "entities": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entityNames": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revisionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schema": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "unsupported": {
+            "items": {},
+            "type": "array"
+          },
+          "valid": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dryRun",
+          "valid",
+          "schema",
+          "revisionId",
+          "digest",
+          "format",
+          "entityNames",
+          "entities",
+          "diagnostics",
+          "unsupported",
+          "message",
+          "truncated",
+          "ref"
+        ],
+        "title": "SchemaInspection",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Schemas and mappings of a project, with latest revision ids. Each list is paginated:\npass schemasNextCursor / mappingsNextCursor back as schema_cursor / mapping_cursor.",
+      "inputSchema": {
+        "properties": {
+          "mapping_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "schema_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "type": "object"
+      },
+      "name": "list_project_contents",
+      "outputSchema": {
+        "$defs": {
+          "ObjectRef": {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "latestRevisionId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "latestRevisionId"
+            ],
+            "title": "ObjectRef",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "mappings": {
+            "items": {
+              "$ref": "#/$defs/ObjectRef"
+            },
+            "type": "array"
+          },
+          "mappingsNextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schemas": {
+            "items": {
+              "$ref": "#/$defs/ObjectRef"
+            },
+            "type": "array"
+          },
+          "schemasNextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "schemas",
+          "schemasNextCursor",
+          "mappings",
+          "mappingsNextCursor"
+        ],
+        "title": "ProjectContents",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List the projects the caller can read (paginated: pass nextCursor back as cursor).",
+      "inputSchema": {
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_projects",
+      "outputSchema": {
+        "$defs": {
+          "ProjectRef": {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "title": "ProjectRef",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/ProjectRef"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "title": "ProjectList",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Suggest a mapping: typed candidates (DSL AST, origin, rank, evidence, source refs, type check),\nquestions and a draft projected from the selected candidates. Nothing is stored; drafts are\nuntrusted and need human review and approval.\n\nWith use_model=true the redacted schema structure and the deterministic candidates are sent to\nthe AI worker (only if the server enables one, the project's aiConsent covers the provider's\nlocality and the daily budget allows); the model may re-rank and add, never remove, and every\nattempt is audited.\n",
+      "inputSchema": {
+        "properties": {
+          "mapping_id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "use_model": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mapping_id",
+          "source",
+          "target"
+        ],
+        "type": "object"
+      },
+      "name": "suggest_mapping",
+      "outputSchema": {
+        "description": "An untrusted draft: reviewRequired is always true; nothing is approved.",
+        "properties": {
+          "candidates": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "draft": {
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "deterministic",
+              "model"
+            ],
+            "type": "string"
+          },
+          "questions": {
+            "items": {},
+            "type": "array"
+          },
+          "reviewRequired": {
+            "type": "boolean"
+          },
+          "suggestionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "typeCheck": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "origin",
+          "reviewRequired",
+          "draft",
+          "suggestionId",
+          "candidates",
+          "questions",
+          "typeCheck"
+        ],
+        "title": "Suggestion",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Parse and type-check mapping text against the project's schemas (nothing is stored).",
+      "inputSchema": {
+        "properties": {
+          "mapping_id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mapping_id",
+          "text"
+        ],
+        "type": "object"
+      },
+      "name": "validate_mapping",
+      "outputSchema": {
+        "properties": {
+          "diagnostics": {
+            "items": {},
+            "type": "array"
+          },
+          "irDigest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "irDigest",
+          "diagnostics"
+        ],
+        "title": "MappingCheck",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Start a verification job (bounded, isolated solver). Returns a job handle; poll get_job.\nThe same idempotency_key returns the same job.",
+      "inputSchema": {
+        "properties": {
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "mapping_version_id": {
+            "type": "string"
+          },
+          "samples": {
+            "default": 2000,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mapping_version_id"
+        ],
+        "type": "object"
+      },
+      "name": "verify_mapping",
+      "outputSchema": {
+        "properties": {
+          "jobId": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "state"
+        ],
+        "title": "JobHandle",
+        "type": "object"
+      }
+    }
+  ]
+}
