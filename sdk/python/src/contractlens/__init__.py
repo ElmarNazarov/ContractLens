@@ -21,6 +21,7 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
+from urllib.parse import quote
 
 import httpx
 
@@ -245,6 +246,8 @@ class Client:
             try:
                 p = r.json()
             except ValueError:
+                p = None
+            if not isinstance(p, dict):  # not a problem document, e.g. a proxy's own error page
                 p = {"code": "INTERNAL_ERROR", "detail": r.text[:500]}
             code = p.get("code", "INTERNAL_ERROR")
             raise ERRORS.get(code, ContractLensError)(r.status_code, code, p.get("detail", ""), p.get("requestId"), p.get("errors"))
@@ -260,7 +263,7 @@ class Client:
         cursor = None
         while True:
             sep = "&" if "?" in path else "?"
-            page = self.request("GET", f"{path}{sep}limit={limit}" + (f"&cursor={cursor}" if cursor else ""))
+            page = self.request("GET", f"{path}{sep}limit={limit}" + (f"&cursor={quote(cursor, safe='')}" if cursor else ""))
             yield from page["items"]
             cursor = page.get("nextCursor")
             if not cursor:
