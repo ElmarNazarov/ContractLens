@@ -26,6 +26,14 @@ serde_json = { version = "1", features = ["arbitrary_precision"] }
 clap = { version = "4.6.10", features = ["derive"] }
 hex = "0.4"
 
+# Cancellation by signal (src/cancel.rs).
+[target.'cfg(unix)'.dependencies]
+signal-hook-registry = "1.4"
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
 [[bin]]
 name = "contractlens-bench"
 path = "src/bin/bench.rs"
