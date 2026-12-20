@@ -1,0 +1,17 @@
+name: solver
+description: Install the pinned Z3 4.13.3 on a Linux runner, set CONTRACTLENS_SOLVER, and check it with `contractlens doctor`
+inputs:
+  cli: {description: Path to the contractlens binary, required: true}
+runs:
+  using: composite
+  steps:
+    # The z3-solver wheel ships the z3 executable; its own environment keeps it apart from the job's Python.
+    - shell: bash
+      env: {CLI: "${{ inputs.cli }}"}
+      run: |
+        python3 -m venv "$RUNNER_TEMP/z3"
+        "$RUNNER_TEMP/z3/bin/pip" install --quiet --no-cache-dir z3-solver==4.13.3.0
+        export CONTRACTLENS_SOLVER="$RUNNER_TEMP/z3/bin/z3"
+        echo "CONTRACTLENS_SOLVER=$CONTRACTLENS_SOLVER" >> "$GITHUB_ENV"
+        chmod +x "$CLI"
+        bash .github/scripts/check-solver.sh "$CLI"

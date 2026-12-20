@@ -1,0 +1,35 @@
+name: coverage
+# Branch coverage (CL-NFR-18) on the pinned nightly, called by ci.yml and nightly.yml after they uploaded
+# the `server-bin` artifact. Every group is reported with its measured value; the groups listed as
+# enforced in scripts/ops/coverage-policy.json fail the job below 85%.
+on:
+  workflow_call:
+permissions: {contents: read}
+
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    container: {image: "rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"}
+    env: {CONTRACTLENS_REQUIRE_INTEGRATION: "1", CONTRACTLENS_REQUIRE_WRAPPER_TESTS: "1", CONTRACTLENS_REQUIRE_PLUGIN: "1", CONTRACTLENS_SOLVER: z3, CONTRACTLENS_COVERAGE_TOOLCHAIN: nightly-2026-12-01, CONTRACTLENS_TEST_PYTHON: /opt/venv/bin/python}
+    defaults: {run: {shell: bash}}
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 python3 python3-venv nodejs npm
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with: {name: server-bin, path: /opt/contractlens}
+      - run: |
+          rustup target add wasm32-unknown-unknown
+          rustup toolchain install "$CONTRACTLENS_COVERAGE_TOOLCHAIN" --profile minimal --component llvm-tools-preview
+          cargo install --locked cargo-llvm-cov@0.9.4
+      - run: |
+          python3 -m venv /opt/tools && /opt/tools/bin/pip install --no-cache-dir uv==0.14.0
+          UV_PROJECT_ENVIRONMENT=/opt/venv /opt/tools/bin/uv sync --frozen
+      - run: |
+          chmod +x /opt/contractlens/release/contractlens /opt/contractlens/release/contractlens-server
+          bash .github/scripts/check-solver.sh /opt/contractlens/release/contractlens
+          PATH=/opt/venv/bin:$PATH PYTHON=/opt/venv/bin/python CONTRACTLENS_SERVER_BIN=/opt/contractlens/release/contractlens-server bash scripts/ops/coverage.sh
+      - run: cat target/coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
+        if: always()
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        if: always()
+        with: {name: coverage, path: target/coverage/}

@@ -15,7 +15,7 @@ CL-FR-36, CL-FR-38, CL-NFR-18, CL-NFR-20, CL-NFR-21, CL-NFR-22, CL-T-32, CL-T-34
 
 ## Conflicts between the Master spec and the implementation
 
-- Spec §6 names pnpm; web/ and sdk/typescript use npm lockfiles (an ADR is owned by the web stream).
+- Spec §6 names pnpm; web/ uses it, sdk/typescript keeps an npm lockfile.
 - Spec §2 names macOS arm64 and Windows toolchain smoke; they are smoke-only, never 'certified', in docs/compatibility.md.
 
 ## Open assumptions

@@ -6,8 +6,9 @@
 
 ## Strategy
 
-- CI (`.github/workflows/ci.yml`): fmt/clippy/tests, e2e, benchmark, SDD gate, Compose config, Helm lint and NetworkPolicy assertion, image builds, contract gate, supply-chain job (cargo-deny, cargo-audit, pip-audit, npm audit, gitleaks, SBOMs, image scan), coverage job, docs smoke, portable smoke on macOS arm64 and Windows, `promtool check rules` on the alert rules.
-- Release workflow (`.github/workflows/release.yml`) is a dry run until the owner provides a signing identity and registry; `scripts/release/verify.sh` is tested against a locally signed sample and a tampered one (`scripts/release/test-verify.sh`).
+- CI (`.github/workflows/ci.yml`): fmt/clippy/tests, e2e, benchmark, SDD gate, Compose config, Helm lint and NetworkPolicy assertion, image builds, contract gate, supply-chain job (cargo-deny, cargo-audit, pip-audit, npm audit, gitleaks, SBOMs, image scan), CL-T-30 conformance of the CLI, REST, both SDKs and MCP (`scripts/conformance.py`), web unit and Playwright/axe tests with the keyboard walkthrough against the real server, workflow and shell lint, coverage job, docs smoke, portable smoke on macOS arm64 and Windows, `promtool check rules` on the alert rules.
+- Release workflow (`.github/workflows/release.yml`) is a dry run until the maintainer enables it: it signs with a throwaway key, pushes to a registry inside the job and verifies the result; `scripts/release/verify.sh` is tested against a locally signed sample and a tampered one (`scripts/release/test-verify.sh`).
+- Nightly (`.github/workflows/nightly.yml`): live identity provider, Helm install/upgrade/uninstall on kind with one verification job, S3 store, restore drill, coverage.
 - Negative cases: a GPL crate or vulnerable version fails cargo-deny; a skipped mandatory test fails CI; a tampered artifact fails verify.sh.
 
 ## Requirements and their acceptance tests
