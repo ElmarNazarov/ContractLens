@@ -1,0 +1,92 @@
+name: nightly
+# Slower checks that need real services, on main every night and on demand: a live identity provider,
+# a Kubernetes install, the S3 store, the timed restore drill and branch coverage (CL-FR-38, CL-NFR-18,
+# CL-NFR-21). No secrets: every service is a local container with random credentials.
+on:
+  schedule: [{cron: "17 2 * * *"}]
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: "nightly-${{ github.ref }}", cancel-in-progress: false}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: {image: "rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro --profile wasm --target wasm32-unknown-unknown
+      - run: cargo build --locked --release -p contractlens-cli -p contractlens-server
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with: {name: server-bin, path: "target/release/contractlens-server\ntarget/release/contractlens\ntarget/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm\ntarget/wasm32-unknown-unknown/wasm/contractlens_plugin_avro.wasm"}
+
+  # Tokens of a self-hosted Keycloak against a pinned JWKS: audience, signature, key rotation, membership.
+  identity-provider:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with: {name: server-bin, path: bin}
+      - uses: ./.github/actions/solver
+        with: {cli: bin/release/contractlens}
+      - run: chmod +x bin/release/contractlens-server && bash scripts/oidc-keycloak-test.sh bin/release/contractlens-server
+        env: {KEYCLOAK_IMAGE: "quay.io/keycloak/keycloak:26.0.7@sha256:4388e2379b7e870a447adbe7b80bd61f5fbf04e925832b19669fda4957f05a81"}
+
+  coverage:
+    needs: build
+    uses: ./.github/workflows/coverage.yml
+
+  # The chart on a throwaway kind cluster: install, one verification job, web proxy, upgrade, uninstall.
+  helm-install:
+    runs-on: ubuntu-24.04
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with: {version: v4.3.3}
+      - run: |
+          curl -fsSL -o /tmp/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  /tmp/kind" | sha256sum -c -
+          sudo install -m 0755 /tmp/kind /usr/local/bin/kind
+      - run: docker build -f deploy/docker/server.Dockerfile -t contractlens/server:nightly .
+      - run: docker build -f deploy/docker/web.Dockerfile -t contractlens/web:nightly .
+      - run: bash scripts/ops/helm-kind-smoke.sh contractlens/server:nightly contractlens/web:nightly
+
+  # The two jobs below start as soon as their scripts are in the repository; from then on any failure,
+  # including a broken script, fails the run.
+  s3-store:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - id: script
+        run: |
+          if [ -e scripts/test-s3.sh ]; then echo "present=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::scripts/test-s3.sh is not in this revision: the S3 store was NOT tested"; fi
+      - if: steps.script.outputs.present == 'true'
+        run: docker build -t contractlens-dev:local -f deploy/docker/dev.Dockerfile deploy/docker
+      - if: steps.script.outputs.present == 'true'
+        run: bash scripts/test-s3.sh
+
+  restore-drill:
+    runs-on: ubuntu-24.04
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - id: script
+        run: |
+          if [ -e scripts/restore-drill.sh ]; then echo "present=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::scripts/restore-drill.sh is not in this revision: the restore was NOT tested"; fi
+      # The drill wipes the stack it runs on: a Compose stack that exists only on this runner.
+      - if: steps.script.outputs.present == 'true'
+        run: |
+          token="$(sh deploy/compose/init.sh | sed -n 's/^API token (store it now, it is not saved): //p')"
+          test -n "$token"
+          echo "::add-mask::$token"
+          docker compose -f deploy/compose/docker-compose.yml up -d --build --wait --wait-timeout 900
+          CONTRACTLENS_TOKEN="$token" bash scripts/restore-drill.sh --report restore-drill-report.json
+      - if: failure() && steps.script.outputs.present == 'true'
+        run: docker compose -f deploy/compose/docker-compose.yml logs --tail 100
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        if: always() && steps.script.outputs.present == 'true'
+        with: {name: restore-drill, path: restore-drill-report.json}
