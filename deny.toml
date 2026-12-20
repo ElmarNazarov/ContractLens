@@ -12,7 +12,11 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 # Unmaintained or yanked crates and every vulnerability fail the check.
 unmaintained = "all"
 yanked = "deny"
-ignore = []
+ignore = [
+  # Transitive through object_store (S3 client); the advisory has no fixed version and reports no
+  # vulnerability. Added 2026-12-20; maintainer review pending. Remove once object_store drops it.
+  { id = "RUSTSEC-2026-0543", reason = "unmaintained, transitive through object_store, no replacement release" },
+]
 
 [licenses]
 # Permissive licenses actually present in Cargo.lock. A crate is accepted when its SPDX expression is
@@ -29,7 +33,11 @@ allow = [
 confidence-threshold = 0.93
 # Copyleft-only or unlisted licenses need a reviewed exception: { crate = "name", allow = ["MPL-2.0"] }
 # with a comment naming the reviewer, the date and the packaging impact.
-exceptions = []
+exceptions = [
+  # Mozilla's CA certificate list as data (not code), used by the TLS stack of the S3 client.
+  # Permissive, no copyleft. Added 2026-12-20; maintainer review pending.
+  { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

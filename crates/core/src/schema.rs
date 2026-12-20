@@ -673,15 +673,17 @@ impl Ty {
         let mut hi = p - 1;
         lo = lo.max(crate::decimal::I64_MIN);
         hi = hi.min(crate::decimal::I64_MAX);
+        // A bound too large for exact arithmetic at this scale lies beyond every value of the
+        // type: on the excluding side it leaves an empty range, it is never ignored.
         if let Some(m) = min
             && let Ok((u, s)) = parse_decimal(m)
-            && let Some(v) = ceil_rescale(u, s, *scale)
+            && let Some(v) = ceil_rescale(u, s, *scale).or((u > 0).then_some(p))
         {
             lo = lo.max(v);
         }
         if let Some(m) = max
             && let Ok((u, s)) = parse_decimal(m)
-            && let Some(v) = floor_rescale(u, s, *scale)
+            && let Some(v) = floor_rescale(u, s, *scale).or((u < 0).then_some(-p))
         {
             hi = hi.min(v);
         }
@@ -916,6 +918,14 @@ impl Ty {
                         && let Err(e) = crate::regex_subset::charset_to_rust(cs)
                     {
                         bad(e);
+                    }
+                }
+                Ty::Decimal { min, max, .. } => {
+                    // An unreadable bound would otherwise be dropped from the domain silently.
+                    for (k, b) in [("min", min), ("max", max)] {
+                        if let Some(Err(e)) = b.as_deref().map(parse_decimal) {
+                            bad(format!("decimal {k} is not an exact bound: {e}"));
+                        }
                     }
                 }
                 Ty::Identifier {
