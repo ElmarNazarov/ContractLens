@@ -1,0 +1,20 @@
+{
+ "id": "F4-csv-drift-precision-narrowed",
+ "category": "formats_drift_multihop",
+ "kind": "drift",
+ "expect": {
+  "exit": 4
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "drift": {
+  "old": "old.csv",
+  "new": "new.csv"
+ },
+ "note": "the proof is stale but not broken",
+ "formats": [
+  "csv"
+ ],
+ "holdout": true
+}

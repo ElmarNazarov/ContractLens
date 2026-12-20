@@ -1,0 +1,20 @@
+{
+ "id": "F1-postgresql-minor-units",
+ "category": "formats_valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "totality": "PROVED",
+   "collision:amount": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "a scale-2 decimal becomes integer cents exactly; the target holds every 12-digit value",
+ "formats": [
+  "postgresql"
+ ],
+ "holdout": false
+}

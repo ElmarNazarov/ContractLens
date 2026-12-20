@@ -1,0 +1,20 @@
+{
+ "id": "F1-graphql-native-int",
+ "category": "formats_valid",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "target_validity": "PROVED",
+   "collision:n": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the target range is exactly the range of the native integer type",
+ "formats": [
+  "graphql"
+ ],
+ "holdout": false
+}

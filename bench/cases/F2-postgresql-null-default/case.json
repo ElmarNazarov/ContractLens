@@ -1,0 +1,19 @@
+{
+ "id": "F2-postgresql-null-default",
+ "category": "formats_counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "collision:memo": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "null becomes the literal 'none', which is also a legal text value",
+ "formats": [
+  "postgresql"
+ ],
+ "holdout": true
+}

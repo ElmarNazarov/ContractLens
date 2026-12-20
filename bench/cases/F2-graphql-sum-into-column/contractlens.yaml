@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F2-graphql-sum-into-column",
+ "schemas": {
+  "src": {
+   "file": "src.json"
+  },
+  "tgt": {
+   "file": "tgt.graphql"
+  }
+ }
+}

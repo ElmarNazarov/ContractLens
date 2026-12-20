@@ -1,0 +1,20 @@
+{
+ "id": "F5-mysql-empty-domain",
+ "category": "formats_unsupported_empty",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "domain_sat": "INVALID_DOMAIN",
+   "totality": "NOT_APPLICABLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the domain rule contradicts itself, so nothing is proved vacuously",
+ "formats": [
+  "mysql"
+ ],
+ "holdout": false
+}

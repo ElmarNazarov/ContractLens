@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F3-mysql-approved-merge",
+ "schemas": {
+  "src": {
+   "file": "src.sql"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

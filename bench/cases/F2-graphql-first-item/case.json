@@ -1,0 +1,19 @@
+{
+ "id": "F2-graphql-first-item",
+ "category": "formats_counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "totality": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "[String!]! allows an empty list, which has no first item",
+ "formats": [
+  "graphql"
+ ],
+ "holdout": false
+}
