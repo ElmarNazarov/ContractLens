@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F4-odata-drift-text-widened",
+ "schemas": {
+  "old": {
+   "file": "old.xml"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

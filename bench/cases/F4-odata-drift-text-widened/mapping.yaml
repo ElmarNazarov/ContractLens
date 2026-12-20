@@ -1,0 +1,11 @@
+apiVersion: contractlens.io/v1
+name: drift
+source: old#Item
+target: tgt#T
+mode: preserve_selected
+preserve: [id, status, memo]
+mapping:
+  id: {op: field, path: id}
+  state: {op: map_enum, value: {op: field, path: status}, cases: {new: N, paid: P, void: V}}
+  text: {op: field, path: memo}
+  cents: {op: exact_minor_units, value: {op: field, path: amount}, scale: 2}

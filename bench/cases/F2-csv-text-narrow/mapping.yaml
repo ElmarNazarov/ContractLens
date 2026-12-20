@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: text-narrow
+source: src#Row
+target: tgt#T
+mode: preserve_selected
+preserve: [memo]
+mapping:
+  text: {op: field, path: memo}

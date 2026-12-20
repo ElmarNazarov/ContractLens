@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: int-overflow
+source: src#Row
+target: tgt#T
+mode: preserve_selected
+preserve: [n]
+mapping:
+  m: {op: field, path: n}

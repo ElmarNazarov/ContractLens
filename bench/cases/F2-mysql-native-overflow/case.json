@@ -1,0 +1,19 @@
+{
+ "id": "F2-mysql-native-overflow",
+ "category": "formats_counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "target_validity": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the source range ends one above the maximum of the native integer type",
+ "formats": [
+  "mysql"
+ ],
+ "holdout": false
+}

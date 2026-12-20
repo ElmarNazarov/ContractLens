@@ -1,0 +1,19 @@
+{
+ "id": "F2-csv-native-overflow",
+ "category": "formats_counterexample",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "target_validity": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "decimal(5,2) ends at 999.99, prices reach 1000.00",
+ "formats": [
+  "csv"
+ ],
+ "holdout": true
+}

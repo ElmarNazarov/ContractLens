@@ -7,6 +7,8 @@
 ## Strategy
 
 - `contractlens-bench` over `bench/cases` with the locked holdout; the run fails on any false PROVED or unreplayed counterexample.
+- Every supported schema format has positive and negative cases (`formats_*` groups, 20 per format).
+- `cargo test -p contractlens-cli --bin contractlens-bench` covers the rename baseline and the suggestion comparison, including rejection of untrusted provider output.
 - Negative controls are part of the corpus (labels from construction, not from running ContractLens).
 - Performance harness: unit tests cover the statistics, the profile and machine checks, the verdicts and the refusal to certify (`crates/cli/src/bin/perf`), and the queue fairness check (`bench/perf/fairness.test.mjs`); `scripts/perf.sh --smoke` runs every part.
 

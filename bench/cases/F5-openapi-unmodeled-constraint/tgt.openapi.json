@@ -1,0 +1,31 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "Bench",
+  "version": "1",
+  "description": "Synthetic benchmark schema"
+ },
+ "paths": {},
+ "components": {
+  "schemas": {
+   "Item": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "code"
+    ],
+    "properties": {
+     "code": {
+      "type": "string",
+      "maxLength": 6,
+      "not": {
+       "enum": [
+        "XX"
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}
