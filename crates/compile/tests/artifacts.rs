@@ -5,7 +5,7 @@ use contractlens_core::interp::{backward_json, forward_json};
 use contractlens_core::ir::TransformIr;
 use contractlens_core::limits::Limits;
 use contractlens_core::schema::{Field, SchemaIr, Ty};
-use contractlens_core::typecheck::{CompileInput, compile};
+use contractlens_core::typecheck::{CompileInput, compile, compile_with};
 use contractlens_core::value::canonical_json;
 use contractlens_verify::sample::{Gen, Rng};
 use serde_json::json;
@@ -1160,12 +1160,26 @@ fn oversized_ir_is_typed_unsupported() {
     for f in &fields {
         y.push_str(&format!("  {}: {{op: field, path: {}}}\n", f.name, f.name));
     }
-    let (spec, d) = parse_mapping(&y, &Limits::for_mappings()).unwrap_or_else(|e| panic!("{e:?}"));
-    let (ir, d2) = compile(&CompileInput {
-        spec: &spec,
-        source: &a,
-        target: &b,
-    });
+    // The default node budget refuses such a mapping earlier; an approved override lets it through
+    // to the artifact capacity check under test.
+    assert_eq!(
+        parse_mapping(&y, &Limits::for_mappings()).unwrap_err()[0].code,
+        "LIMIT_EXPR_NODES"
+    );
+    let approved = Limits {
+        max_expr_nodes: 10_000,
+        max_type_nodes: 20_000,
+        ..Limits::for_mappings()
+    };
+    let (spec, d) = parse_mapping(&y, &approved).unwrap_or_else(|e| panic!("{e:?}"));
+    let (ir, d2) = compile_with(
+        &CompileInput {
+            spec: &spec,
+            source: &a,
+            target: &b,
+        },
+        &approved,
+    );
     let ir = ir.unwrap_or_else(|| panic!("{d:?} {d2:?}"));
     match runtime::patch(&runtime::load().unwrap(), &ir) {
         Err(runtime::PatchError::TooLarge { bytes, capacity }) => {

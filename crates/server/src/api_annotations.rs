@@ -139,7 +139,9 @@ pub(crate) async fn create_annotation_set(
         schema: probe.name.clone(),
         schema_digest: digest.clone(),
         revision: 0,
-        reviewer: None,
+        // Structural probe only: the submitter stands in for the reviewer, the stored set stays
+        // pending, and `core_set` later takes the reviewer from the real approval.
+        reviewer: Some(p.id.clone()),
         approved: true,
         fields: b.fields.clone(),
     };
