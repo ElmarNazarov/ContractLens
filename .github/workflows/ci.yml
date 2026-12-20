@@ -12,6 +12,12 @@ env:
   CONTRACTLENS_REQUIRE_INTEGRATION: "1"
   CONTRACTLENS_REQUIRE_WRAPPER_TESTS: "1"
   CONTRACTLENS_REQUIRE_PLUGIN: "1"
+  # Tests build the release profile without whole-program LTO and with parallel code generation: the
+  # same optimisation level, a fraction of the link time. Release artifacts (release.yml) and the
+  # performance harness keep the profile of Cargo.toml; the WASM runtime keeps one codegen unit.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_WASM_CODEGEN_UNITS: "1"
 
 jobs:
   # Workflow syntax and every shell script (actionlint also runs shellcheck on the inline steps).
@@ -39,6 +45,15 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 python3 python3-venv nodejs npm
+      # Registry and build outputs of the previous run on the same lock file and toolchain.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /usr/local/cargo/registry
+            /usr/local/cargo/git
+            target
+          key: rust-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: rust-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
       # rust-toolchain.toml pins 1.100.1, the toolchain this image ships.
       - run: rustup show active-toolchain && rustup target add wasm32-unknown-unknown && rustup component add clippy rustfmt
       - run: python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir wasmtime==51.0.0
