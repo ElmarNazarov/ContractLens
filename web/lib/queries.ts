@@ -52,15 +52,15 @@ export function useVerdictContext(): VerdictContext {
 }
 
 export const useProjects = () => useQuery({ queryKey: keys.projects, queryFn: all("/v1/projects") });
-export const useProject = (id: string) => useQuery({ queryKey: keys.project(id), queryFn: get(`/v1/projects/${id}`) });
+export const useProject = (id: string, enabled = true) => useQuery({ queryKey: keys.project(id), queryFn: get(`/v1/projects/${id}`), enabled });
 export const useSchemas = (pid: string) => useQuery({ queryKey: keys.schemas(pid), queryFn: all(`/v1/projects/${pid}/schemas`) });
 export const useSchemaRevisions = (sid: string) => useQuery({ queryKey: keys.schemaRevisions(sid), queryFn: all(`/v1/schemas/${sid}/revisions`) });
 export const useSchemaRevision = (rid: string | null | undefined) =>
   useQuery({ queryKey: keys.schemaRevision(rid ?? ""), queryFn: get(`/v1/schema-revisions/${rid}`), enabled: !!rid, staleTime: Infinity });
 export const useMappings = (pid: string) => useQuery({ queryKey: keys.mappings(pid), queryFn: all(`/v1/projects/${pid}/mappings`) });
-export const useMapping = (id: string) => useQuery({ queryKey: keys.mapping(id), queryFn: get(`/v1/mappings/${id}`) });
-export const useMappingRevisions = (id: string) => useQuery({ queryKey: keys.mappingRevisions(id), queryFn: all(`/v1/mappings/${id}/revisions`) });
-export const useVersions = (mid: string) => useQuery({ queryKey: keys.versions(mid), queryFn: all(`/v1/mappings/${mid}/versions`) });
+export const useMapping = (id: string, enabled = true) => useQuery({ queryKey: keys.mapping(id), queryFn: get(`/v1/mappings/${id}`), enabled });
+export const useMappingRevisions = (id: string, enabled = true) => useQuery({ queryKey: keys.mappingRevisions(id), queryFn: all(`/v1/mappings/${id}/revisions`), enabled });
+export const useVersions = (mid: string, enabled = true) => useQuery({ queryKey: keys.versions(mid), queryFn: all(`/v1/mappings/${mid}/versions`), enabled });
 export const useVersion = (vid: string | null | undefined) =>
   useQuery({ queryKey: ["version", vid ?? ""], queryFn: get(`/v1/mapping-versions/${vid}`), enabled: !!vid, staleTime: Infinity });
 export const usePlan = (vid: string, enabled: boolean) => useQuery({ queryKey: keys.plan(vid), queryFn: get(`/v1/mapping-versions/${vid}/obligations`), enabled, staleTime: Infinity });

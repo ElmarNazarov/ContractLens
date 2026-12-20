@@ -20,3 +20,16 @@ Reversible defaults chosen during implementation (D0). Architecture decisions li
 - The Counterexample Lab shows only witnesses the interpreter replayed, never invents a
   severity, and says so when the server does not report an intermediate value. Repair
   suggestions can be copied, never applied.
+- The contract editor works on the server's parsed `spec` of a saved revision, rewrites only the
+  changed top-level sections (`preserve`, `lossPolicy`, `complement`) and leaves every other byte
+  of the text alone. Comments inside a rewritten section are listed before saving. A text whose
+  sections cannot be located exactly is refused and edited as text. After saving, the server's
+  reading is compared with what was entered, and a difference is reported.
+- The weakening preview follows `crates/core/src/weakening.rs` (a unit test keeps the kinds equal);
+  the server's comparison at approval is the binding one. Domain rules the server does not
+  compare (`closed`, `decimalScale`, `minMinor`, `maxMinor`) are shown as "check by hand".
+- An approval is never drawn in the proved colour: it is a decision, not a proof.
+- A policy change that relaxes a safeguard needs an explicit confirmation and carries the policy
+  version it was based on, so a concurrent change is refused with 409.
+- A service principal token is held in component state only until it is dismissed: no query or
+  mutation cache, URL, log or browser storage.

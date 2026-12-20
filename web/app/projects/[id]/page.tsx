@@ -10,6 +10,7 @@ import { ErrorBox, Loading, Where } from "../../ui";
 import { SchemaViewer } from "../../components/SchemaViewer";
 import { CodeEditor, type CodeEditorHandle } from "../../components/CodeEditor";
 import { CheckResult } from "../../components/Diagnostics";
+import { ProjectNav } from "../../components/gov/shared";
 
 type Json = Record<string, any>;
 
@@ -114,6 +115,7 @@ export default function Project() {
     <>
       <p><Link href="/">{t("nav.projects")}</Link></p>
       <h1>{project.data.name}</h1>
+      <ProjectNav projectId={id} />
       <ErrorBox error={schemas.error ?? mappings.error} />
       <div className="split">
         <section aria-labelledby="schemas">
