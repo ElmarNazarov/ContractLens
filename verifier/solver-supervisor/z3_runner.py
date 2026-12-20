@@ -26,8 +26,16 @@ def main() -> int:
     ctx = z3.Context()
     try:
         out = z3.Z3_eval_smtlib2_string(ctx.ref(), script)
-    except z3.Z3Exception as e:  # malformed input or resource exhaustion -> UNKNOWN upstream
-        sys.stdout.write(f'(error "{e}")\n')
+    except z3.Z3Exception as e:
+        # libz3 reports an error inside the script (such as `get-value` after `unsat`) by raising
+        # with the whole response as bytes; that text is what `z3 -in -smt2` prints, so pass it
+        # on unchanged and let the supervisor judge it. Anything else becomes one error line,
+        # which the supervisor reports as UNKNOWN.
+        msg = e.value.decode("utf-8", "replace") if isinstance(e.value, bytes) else str(e.value)
+        if msg.lstrip().startswith(("sat", "unsat", "unknown", "(")):
+            sys.stdout.write(msg if msg.endswith("\n") else msg + "\n")
+        else:
+            sys.stdout.write('(error "%s")\n' % msg.replace('"', "'"))
         return 0
     sys.stdout.write(out)
     return 0
