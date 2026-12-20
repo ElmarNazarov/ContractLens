@@ -16,6 +16,9 @@ pub struct SchemaEntry {
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Licence of the schema (SPDX id or free text), recorded in bundle manifests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -54,7 +57,8 @@ pub struct ProjectFile {
     pub name: String,
     #[serde(default)]
     pub schemas: BTreeMap<String, SchemaEntry>,
-    /// Approved annotation sets (files), applied only when their schema digest matches.
+    /// Approved annotation sets (files). A set applies to the schema it names; a set whose
+    /// schema digest no longer matches is stale and blocks (CL-FR-08).
     #[serde(default)]
     pub annotations: Vec<String>,
     /// Remote `$ref`s approved by URI with a pinned digest and a local copy.
@@ -240,7 +244,7 @@ impl Project {
         let mut s = import(&stem, &text, fmt, &o).map_err(|d| {
             Failure::invalid(format!("{} could not be imported", path.display())).with_diags(d)
         })?;
-        self.apply_annotations(&mut s)?;
+        self.apply_annotations(&mut s, path)?;
         Ok(s)
     }
 
@@ -266,11 +270,29 @@ impl Project {
             .map_err(|d| {
                 Failure::invalid(format!("{} could not be imported", path.display())).with_diags(d)
             })?;
-        self.apply_annotations(&mut s)?;
+        self.apply_annotations(&mut s, path)?;
         Ok(s)
     }
 
-    fn apply_annotations(&self, s: &mut SchemaIr) -> Res<()> {
+    /// Apply the annotation sets that name this schema (by its project schema name, or by the
+    /// file stem for a schema file outside `schemas`). A set for this schema whose digest no
+    /// longer matches reports `ANNOTATIONS_STALE`, which blocks compilation (CL-FR-08).
+    fn apply_annotations(&self, s: &mut SchemaIr, path: &Path) -> Res<()> {
+        let same = |a: &Path, b: &Path| {
+            a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+        };
+        let mut names: Vec<String> = self
+            .file
+            .as_ref()
+            .map(|f| {
+                f.schemas
+                    .iter()
+                    .filter(|(_, e)| same(&self.root.join(&e.file), path))
+                    .map(|(n, _)| n.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.push(s.name.clone());
         for a in self
             .file
             .as_ref()
@@ -278,7 +300,7 @@ impl Project {
             .unwrap_or_default()
         {
             let set: AnnotationSet = parse_config(&read_text(&self.root.join(&a))?, &a)?;
-            if set.schema_digest == s.source_digest {
+            if names.iter().any(|n| set.names(n)) {
                 let d = set.apply(s);
                 s.diagnostics.extend(d);
             }

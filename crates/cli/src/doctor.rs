@@ -252,6 +252,11 @@ pub fn doctor_with(project: &Project, solver: Result<Solver, String>) -> Vec<Che
             format!("{e}; proofs will be UNKNOWN (set CONTRACTLENS_SOLVER)"),
         )),
     }
+    // Pin status first: a build that requires the pin refuses to load any other runtime.
+    if let Ok(b) = runtime::locate().and_then(|p| std::fs::read(&p).map_err(|e| e.to_string())) {
+        let (ok, detail) = runtime::pin_status(&b);
+        out.push(check("wasm-runtime-pin", ok, true, detail));
+    }
     match runtime::locate().and_then(|p| runtime::load().map(|b| (p, b))) {
         Ok((p, rt)) => {
             out.push(check(
@@ -259,14 +264,9 @@ pub fn doctor_with(project: &Project, solver: Result<Solver, String>) -> Vec<Che
                 true,
                 true,
                 format!(
-                    "{} ({}, {})",
+                    "{} ({})",
                     p.display(),
-                    contractlens_core::digest::sha256(&rt),
-                    if runtime::pinned_digest().is_some() {
-                        "digest pinned"
-                    } else {
-                        "digest not pinned: set CONTRACTLENS_RUNTIME_SHA256"
-                    }
+                    contractlens_core::digest::sha256(&rt)
                 ),
             ));
             out.push(match sandbox_self_test(&rt) {

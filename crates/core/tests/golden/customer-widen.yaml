@@ -1,0 +1,17 @@
+# Bijective rename with widening copies (synthesized exact inverse, closed open source).
+apiVersion: contractlens.io/v1
+name: customer-widen
+source: customer-v1#Customer
+target: customer-v2#Customer
+mode: bijective
+domain:
+  $: {closed: true}
+mapping:
+  customer_id: {op: field, path: id}
+  tier: {op: field, path: tier}
+  credit_limit: {op: field, path: credit}
+  rate: {op: field, path: rate}
+  customer_since: {op: field, path: since}
+lossPolicy:
+  reviewer: golden-reviewer
+  rationale: rename and widening only

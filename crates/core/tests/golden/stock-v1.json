@@ -1,0 +1,19 @@
+{
+  "kind": "contractlens.schema-ir/v1",
+  "name": "stock-v1",
+  "format": "jsonschema",
+  "formatVersion": "2020-12",
+  "sourceDigest": "sha256:golden-stock-v1",
+  "entities": {
+    "Item": {
+      "kind": "record",
+      "closed": true,
+      "fields": [
+        {"name": "sku", "type": {"kind": "string", "maxLen": 16}, "required": true},
+        {"name": "status", "type": {"kind": "enum", "values": ["pending", "reserved", "shipped"]}, "required": true},
+        {"name": "warehouse", "type": {"kind": "string", "maxLen": 8}, "required": true},
+        {"name": "lines", "type": {"kind": "vector", "maxLen": 10, "item": {"kind": "decimal", "precision": 10, "scale": 2}}, "required": true}
+      ]
+    }
+  }
+}

@@ -12,14 +12,71 @@
 //! * `cl_lens_put(ptr, len)` `{"view", "snapshot", "expectedVersion"?, "now"?}` -> `{"ok": source}`;
 //!   the snapshot is checked against mapping revision, integrity hash, version, TTL and
 //!   entity key (§8.4) before it is used
-//! * `cl_info()` -> `{"irDigest", "semantics", "mode", "irBytes"}`
+//! * `cl_oom()` -> `1` when an allocation was refused (the memory cap) since instantiation, so
+//!   hosts without a resource limiter can type the resulting trap as `E_LIMIT`
+//! * `cl_info()` -> `{"abiVersion", "irDigest", "semantics", "mode", "hasInverse", "irBytes"}`
+//!   (not wrapped in an envelope; `{"error": ...}` when no IR is patched in)
+//!
+//! Hosts refuse a module whose `abiVersion` differs from theirs (docs/guides/artifact-abi.md).
 use contractlens_core::interp::{
     RtError, backward_json, forward_json, lens_get_json, lens_put_json,
 };
 use contractlens_core::ir::TransformIr;
 
+/// Allocator wrapper that records a refused allocation (memory cap reached) before the runtime
+/// aborts, for [`cl_oom`].
+#[cfg(target_arch = "wasm32")]
+mod guard {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    pub static OOM: AtomicBool = AtomicBool::new(false);
+
+    pub struct Guarded;
+
+    fn note(p: *mut u8) -> *mut u8 {
+        if p.is_null() {
+            OOM.store(true, Ordering::Relaxed);
+        }
+        p
+    }
+
+    unsafe impl GlobalAlloc for Guarded {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            note(unsafe { System.alloc(l) })
+        }
+        unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+            note(unsafe { System.alloc_zeroed(l) })
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            unsafe { System.dealloc(p, l) }
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+            note(unsafe { System.realloc(p, l, n) })
+        }
+    }
+
+    #[global_allocator]
+    static A: Guarded = Guarded;
+}
+
+/// 1 when an allocation was refused since instantiation (see the module docs), else 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn cl_oom() -> u32 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        guard::OOM.load(std::sync::atomic::Ordering::Relaxed) as u32
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        0
+    }
+}
+
 pub const MAGIC: &[u8; 32] = b"CONTRACTLENS::IR-BLOB::v1\0\0\0\0\0\0\0";
 pub const CAPACITY: usize = 256 * 1024;
+/// Artifact ABI version (must equal `contractlens_compile::abi::ABI_VERSION`).
+pub const ABI_VERSION: u32 = 1;
 
 #[repr(C)]
 pub struct IrBlob {
@@ -147,6 +204,7 @@ pub extern "C" fn cl_lens_put(ptr: *const u8, len: usize) -> u64 {
 pub extern "C" fn cl_info() -> u64 {
     let out = match load_ir() {
         Ok(ir) => serde_json::json!({
+            "abiVersion": ABI_VERSION,
             "irDigest": ir.digest(),
             "semantics": ir.semantics,
             "mode": ir.mode,
