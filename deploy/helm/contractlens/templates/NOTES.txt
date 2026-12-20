@@ -1,0 +1,25 @@
+ContractLens {{ .Chart.AppVersion }} is deployed as release {{ .Release.Name }}.
+{{- if not .Values.signingKeySecret }}
+
+WARNING: signingKeySecret is empty. Bundles exported by this deployment are UNSIGNED
+("signed": false) and the server logs a warning at startup. Create a Secret with key
+signing.key (64 hex characters, a 32-byte Ed25519 seed) and set signingKeySecret.
+{{- end }}
+{{- if eq .Values.tls.terminatedBy "proxy" }}
+{{- if not .Values.tls.certSecret }}
+
+TLS is declared to end at a proxy in front of the API (tls.terminatedBy: proxy). Keep the API
+Service internal and reach it only through that proxy or the ingress.
+{{- end }}
+{{- end }}
+{{- if .Values.ingress.enabled }}
+
+API: https://{{ .Values.ingress.host }}/v1
+{{- else }}
+
+API (no ingress): kubectl port-forward svc/{{ .Release.Name }}-api 8080:8080
+{{- end }}
+
+Health: /health (liveness), /ready (503 while draining or when the database is unreachable).
+Metrics: {{ if .Values.metrics.enabled }}port {{ .Values.metrics.port }} of the api and worker pods{{ else }}/metrics on the API with an operator token{{ end }}.
+Operations: docs/operations/runbook.md

@@ -1,41 +1,102 @@
-//! Durable job worker: claims jobs with a lease, runs verification or compilation in a
-//! blocking task (and webhook-queued drift checks), streams per-obligation progress events
-//! and honours cancellation.
+//! Durable job worker: claims jobs fairly across projects with a lease, runs verification,
+//! compilation or bundle replay in a blocking task (and webhook-queued drift checks),
+//! streams per-obligation progress events and honours cancellation.
 //! Jobs whose lease expires (worker crash) are reclaimed by any worker. Every write a worker
 //! makes to a job is fenced by its lease: once another worker holds the job, the old one
 //! stops and its results are dropped.
+//! A draining worker (SIGTERM) claims nothing more, lets running jobs finish within the drain
+//! timeout and then hands them back to the queue: state `queued`, no lease, a `released`
+//! event, and the attempt not counted against the retry budget (CL-NFR-16).
 use crate::db::now_ms;
 use crate::state::St;
 use contractlens_core::ir::TransformIr;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+use tokio::sync::watch;
+use tracing::Instrument;
 
-const LEASE_MS: u64 = 120_000;
 const MAX_ATTEMPTS: u64 = 3;
 
-pub fn spawn(st: St) {
-    for n in 0..st.cfg.workers.max(1) {
-        let st = st.clone();
-        tokio::spawn(async move {
-            let me = format!("{}-{n}", st.worker_id);
-            loop {
-                match st.db.claim_job(&me, LEASE_MS).await {
-                    Ok(Some(job)) => run(&st, job).await,
-                    Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
-                    Err(e) => {
-                        eprintln!("worker {me}: {e}");
-                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+struct Shared {
+    stop: watch::Sender<bool>,
+    grace_ms: AtomicU64,
+}
+
+/// Handle on a pool of worker loops. Dropping it leaves the loops running.
+pub struct Workers {
+    shared: Arc<Shared>,
+    handles: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Workers {
+    /// Stop claiming; running jobs get `grace` to finish, then their leases are released.
+    /// Returns once every loop has stopped.
+    pub async fn drain(self, grace: Duration) {
+        self.shared
+            .grace_ms
+            .store(grace.as_millis() as u64, Ordering::SeqCst);
+        self.shared.stop.send_replace(true);
+        for h in self.handles {
+            let _ = h.await;
+        }
+    }
+}
+
+/// Wait `d`, or less if the drain begins.
+async fn idle(shared: &Shared, d: Duration) {
+    let mut rx = shared.stop.subscribe();
+    tokio::select! {
+        _ = tokio::time::sleep(d) => {}
+        _ = rx.wait_for(|s| *s) => {}
+    }
+}
+
+/// Resolves `grace` after the drain began (never while the pool runs normally).
+async fn release_deadline(shared: &Shared) {
+    let mut rx = shared.stop.subscribe();
+    let _ = rx.wait_for(|s| *s).await;
+    tokio::time::sleep(Duration::from_millis(
+        shared.grace_ms.load(Ordering::SeqCst),
+    ))
+    .await;
+}
+
+pub fn spawn(st: St) -> Workers {
+    let shared = Arc::new(Shared {
+        stop: watch::channel(false).0,
+        grace_ms: AtomicU64::new(0),
+    });
+    let handles = (0..st.cfg.workers.max(1))
+        .map(|n| {
+            let st = st.clone();
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                let me = format!("{}-{n}", st.worker_id);
+                let cap = st.cfg.quotas.max_running_jobs_per_project.max(1);
+                loop {
+                    if *shared.stop.borrow() {
+                        break;
+                    }
+                    match st.db.claim_job_capped(&me, st.cfg.lease_ms, cap).await {
+                        Ok(Some(job)) => run(&st, &shared, job).await,
+                        Ok(None) => idle(&shared, Duration::from_millis(250)).await,
+                        Err(e) => {
+                            tracing::warn!(worker = %me, error = %crate::telemetry::redact(&e), "claim failed");
+                            idle(&shared, Duration::from_secs(2)).await;
+                        }
                     }
                 }
-            }
-        });
-    }
+            })
+        })
+        .collect();
+    Workers { shared, handles }
 }
 
 async fn event(st: &St, id: &str, v: Value) {
     if let Err(e) = st.db.append_event(id, v).await {
-        eprintln!("event {id}: {e}");
+        tracing::warn!(job_id = %id, error = %crate::telemetry::redact(&e), "event not recorded");
     }
 }
 
@@ -71,11 +132,11 @@ pub async fn finish(
     match written {
         Ok(Some(_)) => {}
         Ok(None) => {
-            eprintln!("job {id}: lease lost; result of {owner} dropped");
+            tracing::warn!(job_id = %id, worker = %owner, "lease lost; result dropped");
             return false;
         }
         Err(e) => {
-            eprintln!("job {id}: {e}");
+            tracing::error!(job_id = %id, error = %crate::telemetry::redact(&e), "terminal state not written");
             return false;
         }
     }
@@ -86,6 +147,43 @@ pub async fn finish(
     )
     .await;
     true
+}
+
+/// Hand a job this worker still holds back to the queue (drain): state `queued`, lease
+/// cleared, the attempt not counted. Lease-fenced like [`finish`]; false when the lease was
+/// already lost (then another worker owns the job and nothing is written).
+pub async fn release(st: &St, id: &str, owner: &str) -> bool {
+    let released = st
+        .db
+        .update("job", id, |j| {
+            if !owned_by(j, owner) {
+                return false;
+            }
+            j["state"] = json!("queued");
+            j["lease"] = Value::Null;
+            j["attempts"] = j["attempts"].as_u64().unwrap_or(1).saturating_sub(1).into();
+            j["releases"] = (j["releases"].as_u64().unwrap_or(0) + 1).into();
+            true
+        })
+        .await;
+    match released {
+        Ok(Some(_)) => {
+            crate::metrics::job_released();
+            tracing::info!(job_id = %id, "job released to the queue (worker draining)");
+            event(
+                st,
+                id,
+                json!({"type": "released", "at": now_ms(), "reason": "worker shutdown"}),
+            )
+            .await;
+            true
+        }
+        Ok(None) => false,
+        Err(e) => {
+            tracing::error!(job_id = %id, error = %crate::telemetry::redact(&e), "release not written; the lease will expire");
+            false
+        }
+    }
 }
 
 fn failure(code: &str, message: impl std::fmt::Display) -> Value {
@@ -122,7 +220,31 @@ async fn load_irs(st: &St, ids: &[Value]) -> Result<Vec<(TransformIr, Value)>, V
     Ok(out)
 }
 
-async fn run(st: &St, job: Value) {
+async fn run(st: &St, shared: &Shared, job: Value) {
+    let trace = crate::telemetry::job_trace(&job);
+    let span = tracing::info_span!(
+        "job",
+        job_id = %job["id"].as_str().unwrap_or(""),
+        project_id = %job["projectId"].as_str().unwrap_or(""),
+        kind = %crate::metrics::one_of(job["kind"].as_str().unwrap_or(""), crate::metrics::JOB_KINDS),
+        trace_id = %trace.trace_id,
+        span_id = %trace.span_id,
+    );
+    let start_ns = crate::telemetry::span_start();
+    let started = std::time::Instant::now();
+    let outcome = run_job(st, shared, &job).instrument(span).await;
+    crate::metrics::job_finished(
+        job["kind"].as_str().unwrap_or(""),
+        outcome,
+        started.elapsed().as_secs_f64(),
+    );
+    crate::telemetry::job_span(trace, &job, outcome, start_ns);
+}
+
+/// Run one claimed job; returns its outcome label (`succeeded`, `failed`, `cancelled`,
+/// `released` or `lost`).
+async fn run_job(st: &St, shared: &Shared, job: &Value) -> &'static str {
+    let job = job.clone();
     let id = job["id"].as_str().unwrap_or("").to_string();
     let owner = job["lease"]["owner"].as_str().unwrap_or("").to_string();
     if job["attempts"].as_u64().unwrap_or(0) > MAX_ATTEMPTS {
@@ -135,11 +257,11 @@ async fn run(st: &St, job: Value) {
             json!({"code": "INTERNAL_ERROR", "message": "job exceeded its retry budget"}),
         )
         .await;
-        return;
+        return "failed";
     }
     if job["cancelRequested"] == json!(true) {
         finish(st, &id, &owner, "cancelled", Value::Null, Value::Null).await;
-        return;
+        return "cancelled";
     }
     let cancel = Arc::new(AtomicBool::new(false));
     st.cancels.lock().await.insert(id.clone(), cancel.clone());
@@ -154,6 +276,7 @@ async fn run(st: &St, job: Value) {
     // (never rewrites the rest of the job, so a concurrent cancel is kept); when the lease
     // is gone the run is stopped and its result dropped.
     let lost = Arc::new(AtomicBool::new(false));
+    let lease_ms = st.cfg.lease_ms.max(1_000);
     let hb = {
         let st = st.clone();
         let id = id.clone();
@@ -167,7 +290,7 @@ async fn run(st: &St, job: Value) {
                     Ok(Some(j)) => j,
                     Ok(None) => return,
                     Err(e) => {
-                        eprintln!("job {id}: heartbeat: {e}");
+                        tracing::warn!(job_id = %id, error = %crate::telemetry::redact(&e), "heartbeat read failed");
                         continue;
                     }
                 };
@@ -180,14 +303,14 @@ async fn run(st: &St, job: Value) {
                     cancel.store(true, Ordering::SeqCst);
                 }
                 let exp = j["lease"]["expiresAt"].as_u64().unwrap_or(0);
-                if exp < now_ms() + LEASE_MS / 2 {
+                if exp < now_ms() + lease_ms / 2 {
                     let renewed = st
                         .db
                         .update("job", &id, |j| {
                             if !owned_by(j, &owner) {
                                 return false;
                             }
-                            j["lease"]["expiresAt"] = (now_ms() + LEASE_MS).into();
+                            j["lease"]["expiresAt"] = (now_ms() + lease_ms).into();
                             true
                         })
                         .await;
@@ -198,31 +321,63 @@ async fn run(st: &St, job: Value) {
                             cancel.store(true, Ordering::SeqCst);
                             return;
                         }
-                        Err(e) => eprintln!("job {id}: lease renewal: {e}"),
+                        Err(e) => {
+                            tracing::warn!(job_id = %id, error = %crate::telemetry::redact(&e), "lease renewal failed")
+                        }
                     }
                 }
             }
         })
     };
 
-    let outcome = match job["kind"].as_str() {
-        Some("verification") => verify(st, &id, &job, cancel.clone()).await,
-        Some("compile") => compile(st, &id, &job).await,
-        Some("drift") => drift(st, &job).await,
-        _ => Err(json!({"code": "INTERNAL_ERROR", "message": "unknown job kind"})),
+    let work = async {
+        match job["kind"].as_str() {
+            Some("verification") => verify(st, &id, &job, cancel.clone()).await,
+            Some("compile") => compile(st, &id, &job).await,
+            Some("drift") => drift(st, &job).await,
+            Some("bundle_replay") => bundle_replay(st, &job).await,
+            _ => Err(json!({"code": "INTERNAL_ERROR", "message": "unknown job kind"})),
+        }
+    };
+    // A drain gives the job `drainTimeoutMs` to finish; after that it goes back to the queue.
+    let outcome = tokio::select! {
+        o = work => Some(o),
+        _ = release_deadline(shared) => None,
     };
     hb.abort();
     st.cancels.lock().await.remove(&id);
+    let Some(outcome) = outcome else {
+        // Stop the verifier at its next obligation; whatever it still produces is dropped.
+        cancel.store(true, Ordering::SeqCst);
+        return if release(st, &id, &owner).await {
+            "released"
+        } else {
+            "lost"
+        };
+    };
     if lost.load(Ordering::SeqCst) {
-        eprintln!("job {id}: lease lost; result of {owner} dropped");
-        return;
+        tracing::warn!(job_id = %id, worker = %owner, "lease lost; result dropped");
+        return "lost";
     }
     let cancelled = cancel.load(Ordering::SeqCst);
-    match outcome {
-        Ok(r) if cancelled => finish(st, &id, &owner, "cancelled", r, Value::Null).await,
-        Ok(r) => finish(st, &id, &owner, "succeeded", r, Value::Null).await,
-        Err(e) => finish(st, &id, &owner, "failed", Value::Null, e).await,
+    let (state, written) = match outcome {
+        Ok(r) if cancelled => (
+            "cancelled",
+            finish(st, &id, &owner, "cancelled", r, Value::Null).await,
+        ),
+        Ok(r) => (
+            "succeeded",
+            finish(st, &id, &owner, "succeeded", r, Value::Null).await,
+        ),
+        Err(e) => {
+            tracing::warn!(job_id = %id, code = %e["code"].as_str().unwrap_or(""), "job failed");
+            (
+                "failed",
+                finish(st, &id, &owner, "failed", Value::Null, e).await,
+            )
+        }
     };
+    if written { state } else { "lost" }
 }
 
 async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Result<Value, Value> {
@@ -245,6 +400,13 @@ async fn verify(st: &St, id: &str, job: &Value, cancel: Arc<AtomicBool>) -> Resu
         v.cancel = Some(cancel);
         let tx2 = tx.clone();
         v.on_result = Some(Box::new(move |n, total, r| {
+            let status = serde_json::to_value(r.status).unwrap_or_default();
+            crate::metrics::obligation(
+                status.as_str().unwrap_or(""),
+                r.elapsed_ms,
+                r.reason.as_deref(),
+                r.witness.as_ref().map(|w| w.validated),
+            );
             let _ = tx2.send(json!({"type": "obligation", "at": now_ms(), "index": n, "total": total, "obligation": r.id, "status": r.status,
                                     "empirical": r.empirical.as_ref().map(|e| &e.status), "elapsedMs": r.elapsed_ms}));
         }));
@@ -355,10 +517,53 @@ async fn compile(st: &St, _id: &str, job: &Value) -> Result<Value, Value> {
         let d = st
             .cas_put(bytes)
             .map_err(|p| json!({"code": p.code, "message": p.message}))?;
+        crate::metrics::artifact_bytes(t, bytes.len());
         artifacts.push(json!({"path": path, "target": t, "sha256": d, "size": bytes.len()}));
     }
     Ok(
         json!({"artifacts": artifacts, "runtimeDigest": compiled.runtime_digest, "irDigest": ir.digest(), "differential": {"cases": test.differential_cases, "backend": test.backend},
               "diagnostics": [], "verificationJobId": job["input"]["verificationJobId"]}),
     )
+}
+
+/// Replay a stored bundle (signature, digests and every recorded obligation) in the worker,
+/// never in the API process (CL-FR-38 "separated API/worker roles").
+async fn bundle_replay(st: &St, job: &Value) -> Result<Value, Value> {
+    let bid = job["input"]["bundleId"].as_str().unwrap_or("");
+    let b = st
+        .db
+        .get("bundle", bid)
+        .await
+        .map_err(|e| failure("INTERNAL_ERROR", e))?
+        .ok_or_else(|| failure("INVALID_INPUT", "the bundle disappeared"))?;
+    if b["projectId"] != job["projectId"] {
+        return Err(failure(
+            "INVALID_INPUT",
+            "the bundle belongs to another project",
+        ));
+    }
+    let zip = st
+        .cas_get(b["sha256"].as_str().unwrap_or(""))
+        .map_err(|p| failure(p.code, p.message))?;
+    let mut keys = vec![];
+    for k in job["input"]["trustedKeys"].as_array().into_iter().flatten() {
+        keys.push(
+            contractlens_compile::bundle::verifying_key_from_hex(k.as_str().unwrap_or(""))
+                .map_err(|e| failure("INVALID_INPUT", e))?,
+        );
+    }
+    if let Some(k) = &st.signing_key {
+        keys.push(k.verifying_key());
+    }
+    let require_sig = b["signed"] == json!(true);
+    let solver = st.solver.clone();
+    let r = tokio::task::spawn_blocking(move || {
+        contractlens_engine::replay_bundle(&zip, &keys, require_sig, solver.as_ref())
+    })
+    .await
+    .map_err(|e| failure("INTERNAL_ERROR", e))?;
+    Ok(match r {
+        Ok(r) => json!({"valid": true, "replay": r}),
+        Err(e) => json!({"valid": false, "message": e.message}),
+    })
 }

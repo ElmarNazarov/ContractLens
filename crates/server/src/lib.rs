@@ -7,8 +7,12 @@ pub mod api_lists;
 pub mod api_policy;
 pub mod auth;
 pub mod db;
+pub mod lifecycle;
+pub mod metrics;
 pub mod problem;
+pub mod quota;
 pub mod state;
+pub mod telemetry;
 pub mod worker;
 
 use axum::http::HeaderValue;

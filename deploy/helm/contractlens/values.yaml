@@ -5,23 +5,129 @@ image:
   aiWorker: contractlens/ai-worker:0.1.0
   pullPolicy: IfNotPresent
 
-# Existing secret with keys: database-url, tokens (principal:sha256[:operator],...)
+# Existing secret with the server credentials. Its keys are mounted as files under
+# /etc/contractlens/secrets (never injected as environment variables):
+#   database-url       PostgreSQL URL (the password may live in the key below instead)
+#   tokens             hashed API tokens, one `principal:sha256hex[:operator][:exp=UNIXSECONDS]`
+#                      per line (contractlens-server hash-token TOKEN); re-read when it changes
+#   database-password  optional, see secretKeys.databasePassword
 existingSecret: contractlens
-# Optional secret with key signing.key (hex Ed25519) for signed bundles.
+secretKeys:
+  databaseUrl: database-url
+  tokens: tokens
+  # Key holding the database password, kept out of the URL. Empty: the URL carries it.
+  databasePassword: ""
+# Optional secret with key signing.key (hex Ed25519 seed, 32 bytes) that signs exported
+# bundles. Empty: bundles are exported unsigned and the server logs a warning at startup.
 signingKeySecret: ""
+
+# Optional server configuration (docs/operations/configuration.md), rendered into a Secret and
+# mounted at /etc/contractlens/server.yaml (CONTRACTLENS_SERVER_CONFIG). Environment variables
+# set by this chart take precedence over it.
+serverConfig: {}
+
+# OIDC bearer tokens validated against a pinned JWKS (no network fetch).
+oidc:
+  enabled: false
+  issuer: ""
+  audience: ""
+  principalClaim: sub
+  # Accepted JWS algorithms; empty: RS*/PS*/ES256/ES384/EdDSA (never HMAC or none).
+  algorithms: []
+  # Secret with key jwks.json; rotate keys by updating it (reloaded on change).
+  jwksSecret: ""
+
+# Signed webhooks (API only).
+webhooks:
+  # Secret with key webhook-secret (instance-wide signing secret; add webhook-secret.previous
+  # during a rotation).
+  secretSecret: ""
+  # Secret mounted as the per-binding secret directory (one key per secretRef; add
+  # <ref>.previous during a rotation).
+  secretsDirSecret: ""
+
+# Per-project limits (instance defaults; operators override them per project).
+quotas:
+  maxQueuedJobsPerProject: 50
+  maxRunningJobsPerProject: 4
+  maxStorageBytesPerProject: 1073741824
+  maxModelCallsPerDay: 200
+  # Largest solver memory a verification profile may request (MiB); keep it at or below the
+  # worker memory limit.
+  maxSolverMemoryMb: 1024
+
+# Transport security of the API listener. Team mode refuses plain HTTP on a non-loopback bind
+# unless TLS is configured here or a TLS-terminating proxy (the ingress) is declared.
+tls:
+  # Secret of type kubernetes.io/tls (tls.crt, tls.key): the API serves HTTPS itself (an
+  # ingress in front must then speak HTTPS to the backend; that annotation is controller-specific).
+  certSecret: ""
+  # "proxy": TLS ends at the ingress or a service mesh in front of the API. Set to "" with
+  # certSecret to serve HTTPS from the API pods.
+  terminatedBy: proxy
+
+logging:
+  format: json          # json | text
+  level: info           # RUST_LOG-style filter, e.g. info,contractlens_server=debug
+  # OTLP/HTTP collector base URL for traces (e.g. http://otel-collector.observability:4318).
+  # Empty: no export. Add the collector to networkPolicy.otlp.to.
+  otlpEndpoint: ""
+
+metrics:
+  # Prometheus metrics on a separate unauthenticated port (9464) of the API and worker pods.
+  # Disabled: /metrics on the API port, operator tokens only.
+  enabled: false
+  port: 9464
+  # NetworkPolicyPeer list allowed to scrape (e.g. the Prometheus namespace). Required when
+  # enabled; this is the only ingress the worker pods then accept.
+  from: []
 
 api:
   replicas: 2
   resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
+  # Seconds between SIGTERM and SIGKILL; the API stops accepting work, ends event streams
+  # and finishes open requests.
+  terminationGracePeriodSeconds: 30
+  # Delay before SIGTERM so endpoints drop the pod before it stops listening.
+  preStopSleepSeconds: 5
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podDisruptionBudget: {enabled: true, minAvailable: 1}
+  autoscaling: {enabled: false, minReplicas: 2, maxReplicas: 6, targetCPUUtilizationPercentage: 70}
+
 worker:
   replicas: 2
   threads: 2
   resources: {requests: {cpu: "1", memory: 1Gi}, limits: {cpu: "2", memory: 2Gi}}
+  # Running jobs get this long to finish after SIGTERM, then go back to the queue (lease
+  # released, attempt not counted) for another worker.
+  drainTimeoutSeconds: 60
+  # Must exceed drainTimeoutSeconds.
+  terminationGracePeriodSeconds: 75
+  # Lease of a claimed job; a crashed worker's job is reclaimed after it lapses.
+  leaseMs: 120000
+  # Sandboxed runtime for solver workers (e.g. gvisor, kata); empty: the cluster default.
+  runtimeClassName: ""
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podDisruptionBudget: {enabled: true, minAvailable: 1}
+  autoscaling: {enabled: false, minReplicas: 2, maxReplicas: 8, targetCPUUtilizationPercentage: 70}
+
+# Schema migrations as a pre-install/pre-upgrade hook Job (`contractlens-server migrate`).
+# Servers also migrate at startup under an advisory lock and refuse a newer schema.
+migrations:
+  job: true
+  resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 500m, memory: 256Mi}}
+
 web:
   enabled: true
   replicas: 1
+  resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 500m, memory: 512Mi}}
 mcp:
   enabled: false
+  resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 256Mi}}
 aiWorker:
   enabled: false
   provider: ""          # off; "heuristic" or "openai-compatible"
@@ -36,8 +142,8 @@ aiWorker:
   # Existing secret with key ai-key: the provider API key, mounted as a file
   # (CONTRACTLENS_AI_KEY_FILE); never an environment value.
   keySecret: ""
-  # Model-backed calls (suggestions and repair candidates) per project per UTC day.
-  callsPerProjectPerDay: 200
+  # Model-backed calls per project per UTC day: quotas.maxModelCallsPerDay.
+  resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
   # Existing secret with key ai-token: the shared bearer token the API presents to the AI
   # worker (CONTRACTLENS_AI_TOKEN_FILE on both). Empty: the worker accepts any caller in the cluster.
   tokenSecret: ""
@@ -58,6 +164,10 @@ networkPolicy:
     to:
       - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
         podSelector: {matchLabels: {k8s-app: kube-dns}}
+  otlp:
+    # OTLP collector peers (required when logging.otlpEndpoint is set) and its port.
+    port: 4318
+    to: []
 
 storage:
   # Shared content-addressed store for API and workers (ReadWriteMany).
@@ -65,6 +175,7 @@ storage:
   storageClassName: ""
 
 ingress:
+  # Rendering fails unless tlsSecret is set: tokens must not cross the network in clear text.
   enabled: false
   className: ""
   host: contractlens.example.internal
