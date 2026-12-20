@@ -1,0 +1,3 @@
+# Trivy ignore list for the CI image scan (CL-NFR-20). One CVE id per line, each preceded by a comment
+# naming the image, why the finding does not apply or cannot be fixed yet, the reviewer and the date.
+# Entries are maintainer-reviewed decisions; never add one only to make CI pass.

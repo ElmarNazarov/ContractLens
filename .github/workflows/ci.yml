@@ -2,71 +2,112 @@ name: ci
 on:
   push: {branches: [main]}
   pull_request:
+# PR workflows never get publish secrets or write tokens (spec §17.4). Actions are pinned by commit SHA
+# and container images by digest (SD-12); .github/dependabot.yml proposes the updates.
 permissions: {contents: read}
 concurrency: {group: "ci-${{ github.ref }}", cancel-in-progress: true}
+env:
+  # A missing tool or artifact fails mandatory tests instead of skipping them (SD-08). The
+  # .github/scripts/no_skips.py steps also fail on any skip a runner still reports.
+  CONTRACTLENS_REQUIRE_INTEGRATION: "1"
+  CONTRACTLENS_REQUIRE_WRAPPER_TESTS: "1"
+  CONTRACTLENS_REQUIRE_PLUGIN: "1"
 
 jobs:
   rust:
     runs-on: ubuntu-24.04
-    container: {image: "rust:1.100-trixie"}
+    container: {image: "rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"}
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env: {POSTGRES_PASSWORD: cl, POSTGRES_DB: contractlens}
     env:
       CONTRACTLENS_SOLVER: z3
       CONTRACTLENS_TEST_DATABASE_URL: postgres://postgres:cl@postgres/contractlens
+      # The generated Python wrapper tests run during `cargo test` and need wasmtime there.
+      CONTRACTLENS_TEST_PYTHON: /opt/venv/bin/python
+    defaults: {run: {shell: bash}}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 python3 python3-venv nodejs npm
-      - run: rustup target add wasm32-unknown-unknown && rustup component add clippy rustfmt
+      # rust-toolchain.toml pins 1.100.1, the toolchain this image ships.
+      - run: rustup show active-toolchain && rustup target add wasm32-unknown-unknown && rustup component add clippy rustfmt
+      - run: python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir wasmtime==51.0.0
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro --profile wasm --target wasm32-unknown-unknown
-      - run: cargo test --workspace --locked --release
-      - run: cargo test -p contractlens-server --locked --release --test api postgres_backend_lifecycle
-      - run: CONTRACTLENS_SOLVER=z3 cargo run --locked --release -p contractlens-cli --bin contractlens-bench -- bench/cases --baseline --out bench/results
-      - run: python3 -m venv /opt/venv && /opt/venv/bin/pip install wasmtime==51.0.0 && PATH=/opt/venv/bin:$PATH bash scripts/e2e.sh
-      - uses: actions/upload-artifact@v5
-        with: {name: server-bin, path: "target/release/contractlens-server\ntarget/release/contractlens\ntarget/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm"}
+      - run: cargo test --workspace --locked --release -- --nocapture 2>&1 | tee cargo-test.log
+      - run: cargo test -p contractlens-server --locked --release --test api postgres_backend_lifecycle -- --nocapture 2>&1 | tee cargo-pg.log
+      - run: python3 .github/scripts/no_skips.py --log cargo-test.log --log cargo-pg.log
+      - run: cargo run --locked --release -p contractlens-cli --bin contractlens-bench -- bench/cases --baseline --out bench/results
+      - run: PATH=/opt/venv/bin:$PATH bash scripts/e2e.sh 2>&1 | tee e2e.log
+      - run: python3 .github/scripts/no_skips.py --log e2e.log
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with: {name: server-bin, path: "target/release/contractlens-server\ntarget/release/contractlens\ntarget/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm\ntarget/wasm32-unknown-unknown/wasm/contractlens_plugin_avro.wasm"}
+
+  # Bounded parser fuzzing (CL-NFR-18; spec §6 "proptest fuzz parser"): generated and mutated inputs for
+  # the DSL, source maps and the schema importers must give a typed result or error, never a panic.
+  fuzz:
+    runs-on: ubuntu-24.04
+    container: {image: "rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"}
+    env: {CONTRACTLENS_FUZZ_ITERATIONS: "20000"}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: cargo test --locked --release -p contractlens-core --test fuzz_parsers
+      - run: cargo test --locked --release -p contractlens-import --test fuzz_parsers
 
   python:
     needs: rust
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: {python: ["3.12", "3.13"]}  # spec §6: Python >=3.12
+    env: {UV_PYTHON: "${{ matrix.python }}"}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with: {python-version: "3.13"}
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "${{ matrix.python }}"}
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with: {name: server-bin, path: bin}
       - run: chmod +x bin/release/contractlens-server && cp bin/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm bin/release/contractlens_runtime.wasm
-      - run: pip install -e "integrations/mcp[test]" -e "services/ai-worker[test]" -e "sdk/python[test]" ruff
-      - run: ruff check integrations services sdk/python bench scripts examples
-      - run: pip install pyyaml==6.0.3 && python scripts/spec/check.py --report
-      - run: CONTRACTLENS_SERVER_BIN=$PWD/bin/release/contractlens-server pytest -q integrations/mcp services/ai-worker sdk/python examples/odata-mock/gateway
+      - run: pip install uv==0.14.0
+      # uv.lock must match every pyproject.toml; install exactly the locked versions.
+      - run: uv lock --check && uv sync --frozen
+      - run: uv run --frozen ruff check integrations services sdk/python bench scripts examples verifier deploy .github/scripts
+      - run: uv run --frozen mypy -p contractlens_mcp -p contractlens_ai -p contractlens
+      - run: uv run --frozen mypy scripts/spec scripts/ops deploy/observability .github/scripts
+      - run: uv run --frozen python scripts/spec/check.py --report
+      - run: uv run --frozen pytest -q -p no:cacheprovider scripts/spec scripts/ops scripts/test_docs_smoke.py .github/scripts deploy/observability
+      - run: CONTRACTLENS_SERVER_BIN=$PWD/bin/release/contractlens-server uv run --frozen pytest -q -rs --junitxml=pytest.xml integrations/mcp services/ai-worker sdk/python examples/odata-mock/gateway
+      - run: uv run --frozen python .github/scripts/no_skips.py --junit pytest.xml
 
   node:
     needs: rust
     runs-on: ubuntu-24.04
+    defaults: {run: {shell: bash}}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: {node-version: "22"}
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with: {name: server-bin, path: bin}
       - run: chmod +x bin/release/contractlens-server && cp bin/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm bin/release/contractlens_runtime.wasm
-      - run: cd sdk/typescript && npm ci && CONTRACTLENS_SERVER_BIN=$GITHUB_WORKSPACE/bin/release/contractlens-server npm test
-      - run: cd web && npm ci && npm test && npx next build
+      - run: |
+          cd sdk/typescript && npm ci && npx tsc -p .
+          CONTRACTLENS_SERVER_BIN=$GITHUB_WORKSPACE/bin/release/contractlens-server node --test --test-reporter=tap test/*.test.mjs | tee "$GITHUB_WORKSPACE/sdk-test.tap"
+      - run: cd web && npm ci && node --test --test-reporter=tap tests/*.test.mjs | tee "$GITHUB_WORKSPACE/web-test.tap" && npx next build
+      - run: python3 .github/scripts/no_skips.py --tap sdk-test.tap --tap web-test.tap
 
   deploy:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: docker compose -f deploy/compose/docker-compose.yml config -q
         env: {PG_PASSWORD: x, CONTRACTLENS_TOKENS: "a:0000000000000000000000000000000000000000000000000000000000000000"}
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with: {version: v4.3.3}
       - run: helm lint deploy/helm/contractlens --set mcp.enabled=true --set aiWorker.enabled=true
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with: {python-version: "3.13"}
       - run: pip install pyyaml==6.0.3
       # Every Deployment has a NetworkPolicy and no egress rule is open to any destination.
@@ -81,12 +122,157 @@ jobs:
           assert deps <= covered, f"deployments without a NetworkPolicy: {sorted(deps - covered)}"
           assert not open_rules, f"egress rules without a to: selector in {open_rules}"
           '
+      # Alert rules and scrape config (spec §13, §17.3): syntax, rule unit tests, and the metric contract
+      # (only documented metric names, no unbounded or content-bearing labels).
+      - run: |
+          promtool="docker run --rm -v $PWD/deploy/observability:/w:ro -w /w --entrypoint promtool prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c"
+          $promtool check rules alerts.yml
+          $promtool test rules alerts_test.yml
+          $promtool check config prometheus.yml
+          python deploy/observability/check_contract.py
       # Build every image, not only render the manifests (a missing workspace member broke the server image).
       - run: docker build -f deploy/docker/server.Dockerfile -t contractlens/server:ci .
       - run: docker run --rm --entrypoint contractlens contractlens/server:ci --version
       - run: docker build -f deploy/docker/web.Dockerfile -t contractlens/web:ci .
       - run: docker build -f deploy/docker/python.Dockerfile --build-arg PKG=integrations/mcp -t contractlens/mcp:ci .
       - run: docker build -f deploy/docker/python.Dockerfile --build-arg PKG=services/ai-worker -t contractlens/ai-worker:ci .
+      # Image SBOMs (CycloneDX, OS packages included) and a critical/high scan of fixable findings.
+      # .trivyignore holds only maintainer-reviewed entries (CL-NFR-20).
+      - run: |
+          mkdir -p sbom
+          for img in server web mcp ai-worker; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03 \
+              "contractlens/$img:ci" -o cyclonedx-json > "sbom/image-$img.cdx.json"
+          done
+          python .github/scripts/check_sbom.py sbom/image-*.cdx.json
+      - run: |
+          for img in server web mcp ai-worker; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/.trivyignore:/work/.trivyignore:ro" -w /work \
+              aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+              image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --no-progress "contractlens/$img:ci" || exit 1
+          done
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with: {name: sbom-images, path: sbom/}
+
+  # License policy, dependency advisories, secret scan and source SBOMs (CL-NFR-20; spec §14, §17.4).
+  supply-chain:
+    runs-on: ubuntu-24.04
+    container: {image: "rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"}
+    defaults: {run: {shell: bash}}
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends python3 python3-venv nodejs npm git ca-certificates
+      # Debian ships npm 9.2, which has no `npm sbom`; pin npm 10 (supports the image's Node 20).
+      - run: npm install -g --no-audit --no-fund npm@10.9.11
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {fetch-depth: 0}
+      - run: cargo install --locked cargo-deny@0.22.3 cargo-audit@0.23.0 cargo-cyclonedx@0.5.10
+      - run: cargo deny check
+      # Negative controls: the policy rejects a GPL-only crate and a crate with a RustSec advisory.
+      - run: bash .github/scripts/test-deny-policy.sh
+      - run: cargo audit
+      - run: python3 -m venv /opt/tools && /opt/tools/bin/pip install --no-cache-dir uv==0.14.0 pip-audit==2.10.1
+      - run: |
+          /opt/tools/bin/uv export --frozen --no-emit-workspace --all-groups -o /tmp/requirements.txt
+          /opt/tools/bin/pip-audit --strict --disable-pip --progress-spinner off -r /tmp/requirements.txt
+      - run: cd web && npm audit --package-lock-only --audit-level=high
+      - run: cd sdk/typescript && npm audit --package-lock-only --audit-level=high
+      # Secret scan of the full history with a pinned, checksum-verified gitleaks (.gitleaks.toml), plus a
+      # negative control that the allowlist is narrow.
+      - run: |
+          curl -fsSL -o /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          gitleaks git --no-banner --redact --exit-code 1 --log-opts="--all" .
+          bash .github/scripts/test-gitleaks-config.sh
+      - run: UV=/opt/tools/bin/uv bash scripts/ops/sbom.sh sbom
+      # Release verification (scripts/release/verify.sh) against locally signed samples, offline.
+      - run: |
+          curl -fsSL -o /usr/local/bin/cosign https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64
+          echo "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe  /usr/local/bin/cosign" | sha256sum -c -
+          chmod +x /usr/local/bin/cosign
+          bash scripts/release/test-verify.sh
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with: {name: sbom-source, path: sbom/}
+
+  # Branch coverage (CL-NFR-18) on the pinned nightly. Every group is reported with its measured value;
+  # the groups listed as enforced in scripts/ops/coverage-policy.json fail the job below 85%.
+  coverage:
+    needs: rust
+    runs-on: ubuntu-24.04
+    container: {image: "rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"}
+    env: {CONTRACTLENS_SOLVER: z3, CONTRACTLENS_COVERAGE_TOOLCHAIN: nightly-2026-12-01, CONTRACTLENS_TEST_PYTHON: /opt/venv/bin/python}
+    defaults: {run: {shell: bash}}
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 python3 python3-venv nodejs npm
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with: {name: server-bin, path: /opt/contractlens}
+      - run: |
+          rustup target add wasm32-unknown-unknown
+          rustup toolchain install "$CONTRACTLENS_COVERAGE_TOOLCHAIN" --profile minimal --component llvm-tools-preview
+          cargo install --locked cargo-llvm-cov@0.9.4
+      - run: |
+          python3 -m venv /opt/tools && /opt/tools/bin/pip install --no-cache-dir uv==0.14.0
+          UV_PROJECT_ENVIRONMENT=/opt/venv /opt/tools/bin/uv sync --frozen
+      - run: |
+          chmod +x /opt/contractlens/release/contractlens-server
+          PATH=/opt/venv/bin:$PATH PYTHON=/opt/venv/bin/python CONTRACTLENS_SERVER_BIN=/opt/contractlens/release/contractlens-server bash scripts/ops/coverage.sh
+      - run: cat target/coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
+        if: always()
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        if: always()
+        with: {name: coverage, path: target/coverage/}
+
+  # Documentation commands (spec §17.4 "docs command smoke", §18 "README walkthrough runs"): the marked
+  # blocks of the README, CONTRIBUTING and guides run against the built binaries, relative links resolve,
+  # and docs/reference/cli.md matches the binary's --help.
+  docs-smoke:
+    needs: rust
+    runs-on: ubuntu-24.04
+    container: {image: "debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747"}
+    defaults: {run: {shell: bash}}
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 python3 git ca-certificates
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with: {name: server-bin, path: /opt/contractlens}
+      - run: chmod +x /opt/contractlens/release/contractlens /opt/contractlens/release/contractlens-server
+      - run: |
+          export CONTRACTLENS_SOLVER=z3 CONTRACTLENS_RUNTIME_WASM=/opt/contractlens/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm
+          bash scripts/docs-smoke.sh --bin-dir /opt/contractlens/release
+
+  # Compose team stack from a clean checkout: up, health, one verification job through the API, down.
+  compose-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: bash scripts/docs-smoke.sh --compose
+
+  # macOS arm64 and Windows toolchain smoke (spec §2, §10, §18): reported as smoke, never "certified".
+  portable-smoke:
+    strategy:
+      fail-fast: false
+      matrix: {os: [macos-14, windows-2025]}
+    runs-on: ${{ matrix.os }}
+    env: {CONTRACTLENS_PYTHON: python}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.13"}
+      # The pinned Z3 through the python runner (ADR 0002): the Windows wheel ships no z3 executable.
+      - run: pip install z3-solver==4.13.3.0
+      # rust-toolchain.toml selects 1.100.1; rustup installs it on first use.
+      - run: rustup show active-toolchain
+      - run: cargo build --locked --release -p contractlens-cli
+      - if: runner.os != 'Windows'
+        run: CONTRACTLENS_SOLVER="python:$PWD/verifier/solver-supervisor/z3_runner.py" bash scripts/smoke-portable.sh target/release/contractlens
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:CONTRACTLENS_SOLVER = "python:" + (Join-Path $PWD "verifier/solver-supervisor/z3_runner.py")
+          ./scripts/smoke-portable.ps1 -Cli target/release/contractlens.exe
 
   # Contract gate example for downstream repositories (the same steps as deploy/ci/gitlab-ci.yml),
   # run on examples/odata-mock: fails on validated violations or inconclusive proofs and, on
@@ -94,15 +280,15 @@ jobs:
   contract-gate:
     needs: rust
     runs-on: ubuntu-24.04
-    container: {image: "debian:trixie-slim"}
+    container: {image: "debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747"}
     env: {CONTRACTLENS_SOLVER: z3}
     defaults: {run: {shell: bash, working-directory: examples/odata-mock}}
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 git ca-certificates
         working-directory: /
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: {fetch-depth: 0}
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with: {name: server-bin, path: /opt/contractlens}
       - run: |
           chmod +x /opt/contractlens/release/contractlens && echo /opt/contractlens/release >> "$GITHUB_PATH"
