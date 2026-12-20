@@ -80,6 +80,10 @@ bench-compile:
 bench-parity:
     {{dev}} cargo run --release --locked -p contractlens-cli --bin contractlens-bench -- --runtime-parity examples bench/cases --out bench/results
 
+# Numeric performance targets of spec §5; run on an idle machine (`just perf --smoke` only checks the harness).
+perf *args:
+    {{dev}} bash scripts/perf.sh {{args}}
+
 openapi:
     {{python}} scripts/gen-openapi.py
 

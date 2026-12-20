@@ -8,6 +8,8 @@ First feature-complete build against the Master spec.
 
 ### Added
 
+- `just perf` measures the numeric performance targets (parse/check, compile, transform throughput,
+  API latency under load, restore times) and records the machine, load and build profile.
 - Canonical type system with distinct missing and null, exact scaled decimals, enums, identifiers,
   bounded vectors and records.
 - Mapping DSL with spans and limits, type checker, canonical transform IR, reference interpreter,
