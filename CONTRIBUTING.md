@@ -11,7 +11,8 @@ ContractLens follows spec-driven development (Master spec §16). The short versi
 3. **Implement**, keeping the interpreter the reference semantics: anything the SMT encoder, the WASM
    runtime or the wrappers do must match it (differential tests).
 4. **Update evidence.** Add the test to `docs/specifications/traceability.yaml`; run
-   `python scripts/spec/check.py`. Public contract changes regenerate `schemas/openapi.json`
+   `python scripts/spec/check.py` (after a Master spec change, rerun the evidence, then
+   `python scripts/spec/check.py --stamp`). Public contract changes regenerate `schemas/openapi.json`
    (`python scripts/gen-openapi.py`) in the same change (SD-04).
 5. **Open a pull request** with the template filled in. CI must pass; a maintainer reviews the
    semantics. Agents and CI never stand in for that review (SD-08).
@@ -20,16 +21,31 @@ ContractLens follows spec-driven development (Master spec §16). The short versi
 
 ```sh
 just image          # once
-just lint           # rustfmt and clippy -D warnings (and ruff for Python)
-just test           # Rust workspace
+just lint           # rustfmt and clippy -D warnings, inside the image
+just py-lint        # ruff and mypy --strict for the Python packages (uv sync --frozen first)
+just test           # Rust workspace, wrapper tests required (CONTRACTLENS_REQUIRE_WRAPPER_TESTS=1)
 just e2e            # CLI end to end over all examples
 just py-test        # MCP, AI worker, Python SDK
 just web            # web UI tests and build
 just bench          # ContractLensBench, must report zero false PROVED
 just spec-check     # requirement traceability gate
+just docs-smoke     # documentation links and anchors, offline
+just docs-smoke-full  # documented commands and the CLI reference, against the release build
 ```
 
-On Windows, Rust commands run through `./scripts/dcargo.ps1 <cargo args>`.
+On Windows, Rust commands run through `./scripts/dcargo.ps1 <cargo args>`. Python tools come from
+the uv workspace: `uv sync --frozen` installs the locked versions (`uv.lock`).
+
+CI runs with `CONTRACTLENS_REQUIRE_INTEGRATION=1`, so a test that would skip because a tool, the
+database or the server binary is missing fails instead. Install the tool; do not skip the test.
+
+A fresh CLI build answers these two before anything else:
+
+<!-- smoke -->
+```sh
+contractlens --version
+cd examples/status-collision && contractlens schema inspect --file schemas/accounting.schema.json
+```
 
 ## Rules that are easy to break
 

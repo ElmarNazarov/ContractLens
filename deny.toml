@@ -1,0 +1,46 @@
+# cargo-deny policy (CL-NFR-20; spec §14 "GPL/copyleft dependency/source review before packaging").
+# Run: cargo deny check (CI job `supply-chain`, `just supply-chain`).
+#
+# Exceptions and ignores are maintainer-reviewed decisions (D2): each entry names the crate or advisory,
+# the reason, the reviewer and the date. Never add one only to make CI pass.
+
+[graph]
+all-features = true
+
+[advisories]
+db-urls = ["https://github.com/rustsec/advisory-db"]
+# Unmaintained or yanked crates and every vulnerability fail the check.
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licenses actually present in Cargo.lock. A crate is accepted when its SPDX expression is
+# satisfiable with these (e.g. "MIT OR Apache-2.0 OR LGPL-2.1-or-later" passes through MIT).
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.93
+# Copyleft-only or unlisted licenses need a reviewed exception: { crate = "name", allow = ["MPL-2.0"] }
+# with a comment naming the reviewer, the date and the packaging impact.
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+# Internal path dependencies between the unpublished workspace crates are reported as wildcards;
+# registry versions are pinned by Cargo.lock and every build uses --locked. Switch to "deny" once the
+# workspace crates declare `publish = false`.
+wildcards = "warn"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

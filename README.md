@@ -95,6 +95,17 @@ On Windows without `just`: `./scripts/dcargo.ps1 build --release` and `./scripts
 `just py-test`, `just web` and `just openapi` run on the host and need Python 3.13 and Node 22
 there; `py-test` also needs a Linux `contractlens-server` binary (set `CONTRACTLENS_SERVER_BIN`).
 
+With a built CLI on `PATH` (`just build`, or a release archive, see
+[`docs/guides/install.md`](docs/guides/install.md)), try the reference example:
+
+<!-- smoke -->
+```sh
+cd examples/status-collision
+contractlens doctor
+contractlens verify mappings/order-to-invoice.yaml || test $? -eq 3   # 3: validated counterexample
+contractlens verify mappings/order-to-invoice.explicit-loss.yaml       # 0: the approved loss verifies
+```
+
 Team stack (API, worker, PostgreSQL, web UI, MCP, AI worker with the provider off):
 
 ```sh
@@ -190,8 +201,8 @@ crates/server        REST API, auth, storage, worker
 integrations/mcp     MCP server          services/ai-worker  optional suggestion service
 sdk/                 Python and TypeScript clients        web/  Next.js UI
 deploy/              Docker images, Compose, Helm, CI templates
-docs/                Master spec, requirements, traceability, ADRs
-specs/               feature folders (spec, plan, tasks, acceptance, decisions)
+docs/                Master spec, requirements, traceability, ADRs, guides, CLI reference
+specs/               feature folders (spec, plan, tasks, acceptance, decisions, checklist, test plan)
 ```
 
 </details>
