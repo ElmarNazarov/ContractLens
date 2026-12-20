@@ -141,7 +141,7 @@ pub fn plausible(ty: &Ty) -> J {
         Ty::String { min_len, .. } => json!("a".repeat((*min_len).max(1) as usize)),
         Ty::Identifier { .. } => json!("id1"),
         Ty::Date => json!("2024-02-29"),
-        Ty::Timestamp => json!("2024-02-29T12:00:00Z"),
+        Ty::Timestamp { .. } => json!("2024-02-29T12:00:00Z"),
         Ty::Record { fields, .. } => {
             let mut m = serde_json::Map::new();
             for f in fields {
@@ -154,6 +154,14 @@ pub fn plausible(ty: &Ty) -> J {
         Ty::Vector { item, min_len, .. } => {
             J::Array((0..(*min_len).max(1)).map(|_| plausible(item)).collect())
         }
+        Ty::Nullable { of } => plausible(of),
+        Ty::TaggedUnion {
+            discriminator,
+            cases,
+        } => cases
+            .first()
+            .and_then(|c| Ty::union_case_record(discriminator, c))
+            .map_or(J::Null, |t| plausible(&t)),
         _ => J::Null,
     }
 }
@@ -284,7 +292,7 @@ fn scalar_edges(ty: &Ty) -> Vec<(String, J)> {
                 v.push((l.into(), json!(s)));
             }
         }
-        Ty::Timestamp => {
+        Ty::Timestamp { .. } => {
             for (l, s) in [
                 ("utc", "2024-02-29T23:59:59Z"),
                 ("offset", "2024-03-01T01:59:59+02:00"),
@@ -316,7 +324,11 @@ fn wrong_type(ty: &Ty) -> Vec<(&'static str, J)> {
             ("bool for number", json!(false)),
             ("array for number", json!([1])),
         ],
-        Ty::Enum { .. } | Ty::String { .. } | Ty::Identifier { .. } | Ty::Date | Ty::Timestamp => {
+        Ty::Enum { .. }
+        | Ty::String { .. }
+        | Ty::Identifier { .. }
+        | Ty::Date
+        | Ty::Timestamp { .. } => {
             vec![
                 ("number for string", json!(42)),
                 ("object for string", json!({})),
@@ -326,6 +338,12 @@ fn wrong_type(ty: &Ty) -> Vec<(&'static str, J)> {
             ("array for record", json!([])),
             ("string for record", json!("x")),
         ],
+        Ty::TaggedUnion { .. } => vec![
+            ("array for union", json!([])),
+            ("string for union", json!("x")),
+            ("union without a tag", json!({})),
+        ],
+        Ty::Nullable { of } => wrong_type(of),
         Ty::Vector { .. } => vec![
             ("object for list", json!({})),
             ("string for list", json!("x")),
@@ -457,6 +475,32 @@ fn walk(ty: &Ty, path: &mut Vec<Step>, base: &J, out: &mut Out, invalid: bool, d
             path.push(Step::Index(0));
             walk(item, path, &b, out, invalid, depth + 1);
             path.pop();
+        }
+        Ty::Nullable { of } => {
+            out.push(format!("{here}: null"), set_at(base, path, Some(J::Null)));
+            walk(of, path, base, out, invalid, depth + 1);
+        }
+        // Every case in turn, each with its own field edges, and a tag outside the closed set.
+        Ty::TaggedUnion {
+            discriminator,
+            cases,
+        } => {
+            for t in cases
+                .iter()
+                .filter_map(|c| Ty::union_case_record(discriminator, c))
+            {
+                let b = set_at(base, path, Some(plausible(&t)));
+                walk(&t, path, &b, out, invalid, depth + 1);
+            }
+            if invalid && let Some(c) = cases.first() {
+                let mut v = Ty::union_case_record(discriminator, c)
+                    .map_or_else(|| json!({}), |t| plausible(&t));
+                v[discriminator.as_str()] = json!("__undeclared_tag__");
+                out.push(
+                    format!("{here}: undeclared tag"),
+                    set_at(base, path, Some(v)),
+                );
+            }
         }
         _ => {}
     }
@@ -1055,6 +1099,7 @@ mod tests {
                         max_len: Some(3),
                         pattern: None,
                         format: None,
+                        charset: None,
                     },
                     false,
                     true,

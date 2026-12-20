@@ -7,7 +7,9 @@
 //! the declared loss and the retained complement. [`diff`] lists every change of a revision
 //! that makes that promise weaker than the previously approved one, so an approval can require
 //! a domain reviewer for it. Changes to the transformation itself are not listed: they are
-//! re-proved against the contract.
+//! re-proved against the contract. The exception is `join`: its declared loss and match bound
+//! are promises of the author that no proof covers (the operation is runtime-only), so a new or
+//! looser one is listed.
 //!
 //! The comparison is deliberately conservative: a change whose direction cannot be decided
 //! (an unparsable bound, a domain rule that is both widened and narrowed, any change of mode)
@@ -54,6 +56,9 @@ pub enum WeakeningKind {
     ComplementSensitiveAllowed,
     /// The complement is kept longer than before (or without expiry).
     ComplementRetentionExtended,
+    /// A `join` declares a loss that was not approved before, or a stricter match bound (more
+    /// inputs fail with `E_JOIN_BOUND`).
+    JoinLossDeclared,
 }
 
 impl WeakeningKind {
@@ -75,6 +80,7 @@ impl WeakeningKind {
             WeakeningKind::ComplementFieldAdded => "complement_field_added",
             WeakeningKind::ComplementSensitiveAllowed => "complement_sensitive_allowed",
             WeakeningKind::ComplementRetentionExtended => "complement_retention_extended",
+            WeakeningKind::JoinLossDeclared => "join_loss_declared",
         }
     }
 }
@@ -162,6 +168,34 @@ fn narrowed_keys(old: Option<&DomainRule>, new: &DomainRule) -> Vec<&'static str
     if smaller(new.max_len, old.max_len) {
         out.push("maxLen");
     }
+    if new.closed && !old.closed {
+        out.push("closed");
+    }
+    if smaller(new.decimal_scale, old.decimal_scale) {
+        out.push("decimalScale");
+    }
+    // Minor-unit bounds are compared as exact amounts; without a usable scale they cannot be
+    // compared, which counts as narrowed.
+    let minor = |v: Option<i64>, scale: Option<u32>| {
+        v.map(|v| match scale.and_then(|s| i32::try_from(s).ok()) {
+            Some(s) if (0..=38).contains(&s) => {
+                crate::decimal::fmt_decimal(i128::from(v), s as u32)
+            }
+            _ => "incomparable".to_string(),
+        })
+    };
+    if lower(
+        &minor(new.min_minor, new.decimal_scale),
+        &minor(old.min_minor, old.decimal_scale),
+    ) {
+        out.push("minMinor");
+    }
+    if upper(
+        &minor(new.max_minor, new.decimal_scale),
+        &minor(old.max_minor, old.decimal_scale),
+    ) {
+        out.push("maxMinor");
+    }
     if new.not_null && !old.not_null {
         out.push("notNull");
     }
@@ -205,6 +239,38 @@ fn merged_pairs(classes: &Option<Vec<Vec<String>>>) -> BTreeSet<(String, String)
                     out.insert((x.clone(), y.clone()));
                 }
             }
+        }
+    }
+    out
+}
+
+/// The joins of a mapping by location: declared loss, match bound, whether unmatched left
+/// items are kept.
+fn joins(s: &MappingSpec) -> BTreeMap<String, (String, u32, bool)> {
+    fn go(e: &Expr, at: &str, out: &mut BTreeMap<String, (String, u32, bool)>) {
+        if let Expr::Join {
+            loss,
+            max_matches,
+            keep_unmatched,
+            ..
+        } = e
+        {
+            out.insert(
+                at.to_string(),
+                (loss.clone(), *max_matches, *keep_unmatched),
+            );
+        }
+        for (k, c) in e.children() {
+            go(c, &format!("{at}{k}"), out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (base, m) in [
+        ("/mapping", Some(&s.mapping)),
+        ("/inverse", s.inverse.as_ref()),
+    ] {
+        for (k, e) in m.into_iter().flatten() {
+            go(e, &format!("{base}/{}", esc(k)), &mut out);
         }
     }
     out
@@ -424,6 +490,21 @@ pub fn diff(prev: Option<&MappingSpec>, next: &MappingSpec) -> Vec<Weakening> {
             }
         }
     }
+
+    // Joins: a declared loss is an approved assumption, not a proved property.
+    let before = prev.map(joins).unwrap_or_default();
+    for (at, (loss, max, keep)) in joins(next) {
+        let detail = match before.get(&at) {
+            None => format!("a join drops items: {loss}"),
+            Some((l, _, _)) if *l != loss => format!("the declared loss changed to: {loss}"),
+            Some((_, _, true)) if !keep => "unmatched left items are no longer kept".into(),
+            Some((_, m, _)) if *m > max => {
+                format!("the bound on matches per item is lowered from {m} to {max}")
+            }
+            _ => continue,
+        };
+        push(WeakeningKind::JoinLossDeclared, at, detail);
+    }
     out.sort_by(|a, b| (a.at.as_str(), a.kind).cmp(&(b.at.as_str(), b.kind)));
     out.dedup();
     out
@@ -496,6 +577,56 @@ mod tests {
         // Splitting a class is a strengthening.
         assert!(diff(Some(&c), &b).is_empty());
         assert!(diff(Some(&b), &a).is_empty());
+    }
+
+    #[test]
+    fn closing_a_record_and_minor_unit_bounds_are_narrowings() {
+        let d = |r: &str| {
+            spec(&format!(
+                "mode: preserve_selected\npreserve: [x]\ndomain: {{n: {r}}}"
+            ))
+        };
+        let narrowed = |old: &str, new: &str| {
+            let w = diff(Some(&d(old)), &d(new));
+            assert!(
+                w.iter().all(|w| w.kind == WeakeningKind::DomainNarrowed),
+                "{w:?}"
+            );
+            !w.is_empty()
+        };
+        assert!(narrowed(
+            "{required: true}",
+            "{required: true, closed: true}"
+        ));
+        assert!(!narrowed("{closed: true}", "{closed: true}"));
+        assert!(!narrowed(
+            "{required: true, closed: true}",
+            "{required: true}"
+        ));
+        let base = "{decimalScale: 2, minMinor: 0, maxMinor: 10000}";
+        assert!(!narrowed(base, base));
+        assert!(!narrowed(
+            base,
+            "{decimalScale: 2, minMinor: -5, maxMinor: 10001}"
+        ));
+        // The same amounts written at a finer scale are not narrower.
+        assert!(!narrowed(
+            base,
+            "{decimalScale: 3, minMinor: 0, maxMinor: 100000}"
+        ));
+        for tighter in [
+            "{decimalScale: 1, minMinor: 0, maxMinor: 1000}",
+            "{decimalScale: 2, minMinor: 1, maxMinor: 10000}",
+            "{decimalScale: 2, minMinor: 0, maxMinor: 9999}",
+            // 10000 thousandths are only 10.000, not 100.00.
+            "{decimalScale: 3, minMinor: 0, maxMinor: 10000}",
+        ] {
+            assert!(narrowed(base, tighter), "{tighter}");
+        }
+        assert!(narrowed(
+            "{required: true}",
+            "{required: true, decimalScale: 2, minMinor: 0}"
+        ));
     }
 
     #[test]

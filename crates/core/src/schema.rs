@@ -49,6 +49,10 @@ pub enum Ty {
         pattern: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         format: Option<String>,
+        /// Alphabet of the string: one character class of the certified regex subset
+        /// ([`crate::regex_subset`]), e.g. `[A-Z0-9]`. Every character must belong to it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        charset: Option<String>,
     },
     /// External identifier; compared as exact strings (leading zeros significant).
     Identifier {
@@ -59,8 +63,15 @@ pub enum Ty {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pattern: Option<String>,
     },
-    /// RFC 3339 timestamp with explicit offset.
-    Timestamp,
+    /// RFC 3339 timestamp with an explicit profile (spec 7.1 "Timestamp(profile explicit)"):
+    /// at most `precision` fraction-of-second digits (any of 0..=9 when absent) and an offset
+    /// policy. The default profile (`{"kind":"timestamp"}`) is RFC 3339 with any offset.
+    Timestamp {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        precision: Option<u32>,
+        #[serde(default, skip_serializing_if = "TsOffset::is_required")]
+        offset: TsOffset,
+    },
     /// ISO calendar date YYYY-MM-DD.
     Date,
     Record {
@@ -77,6 +88,18 @@ pub enum Ty {
         #[serde(default, skip_serializing_if = "is_false")]
         unique: bool,
     },
+    /// `Nullable<T>` (spec 7.1): `null` or a value of `of`. Used for vector items, which have
+    /// no field flags; record fields keep their `nullable` flag (D-001-11).
+    Nullable {
+        of: Box<Ty>,
+    },
+    /// `TaggedUnion(discriminator, cases)` (spec 7.1): an object whose `discriminator` property
+    /// is a string naming one case; the other properties are those of that case's record. The
+    /// set of cases is closed: any other tag is outside the domain (D-001-11).
+    TaggedUnion {
+        discriminator: String,
+        cases: Vec<UnionCase>,
+    },
     /// Type of the `null` literal (internal).
     Null,
     Ref {
@@ -86,6 +109,35 @@ pub enum Ty {
     Opaque {
         reason: String,
     },
+}
+
+/// `Nullable<T>` as a field type would give a field two ways to allow null.
+pub const NULLABLE_FIELD: &str = "a record field uses its 'nullable' flag, not a nullable type";
+
+/// Offset policy of a timestamp profile.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TsOffset {
+    /// Any RFC 3339 offset (`Z` or `+hh:mm`/`-hh:mm`) must be present.
+    #[default]
+    Required,
+    /// The timestamp must be in UTC: offset `Z` (either case) or `+00:00`.
+    Utc,
+}
+
+impl TsOffset {
+    pub fn is_required(&self) -> bool {
+        *self == TsOffset::Required
+    }
+}
+
+/// One case of a [`Ty::TaggedUnion`]: the tag value and the record of the other properties.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct UnionCase {
+    pub tag: String,
+    #[serde(rename = "type")]
+    pub ty: Ty,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
@@ -315,6 +367,22 @@ impl SchemaIr {
                 max_len: *max_len,
                 unique: *unique,
             },
+            Ty::Nullable { of } => Ty::Nullable {
+                of: Box::new(self.expand(of, stack, depth + 1, budget)),
+            },
+            Ty::TaggedUnion {
+                discriminator,
+                cases,
+            } => Ty::TaggedUnion {
+                discriminator: discriminator.clone(),
+                cases: cases
+                    .iter()
+                    .map(|c| UnionCase {
+                        tag: c.tag.clone(),
+                        ty: self.expand(&c.ty, stack, depth + 1, budget),
+                    })
+                    .collect(),
+            },
             other => other.clone(),
         }
     }
@@ -327,21 +395,52 @@ thread_local! {
     static RE_CACHE: std::cell::RefCell<BTreeMap<String, Option<regex::Regex>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
-/// Full-match a pattern (Rust `regex` syntax; linear time, no backreferences).
-pub fn pattern_matches(pat: &str, s: &str) -> Result<bool, String> {
+fn cached_match(
+    key: String,
+    rust: impl FnOnce() -> Result<String, String>,
+    s: &str,
+) -> Result<bool, String> {
     RE_CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        let re = c.entry(pat.to_string()).or_insert_with(|| {
-            regex::RegexBuilder::new(&format!("^(?:{pat})$"))
-                .size_limit(1 << 20)
-                .build()
-                .ok()
+        let re = c.entry(key.clone()).or_insert_with(|| {
+            rust().ok().and_then(|r| {
+                regex::RegexBuilder::new(&r)
+                    .size_limit(1 << 20)
+                    .build()
+                    .ok()
+            })
         });
         match re {
             Some(r) => Ok(r.is_match(s)),
-            None => Err(format!("unsupported pattern '{pat}'")),
+            None => Err(format!("unsupported {key}")),
         }
     })
+}
+
+/// Whole-string match of an IR pattern in the certified regex subset
+/// ([`crate::regex_subset`]: ECMA-262 syntax and meaning, ASCII `\d \w \b`; linear time).
+/// A pattern outside the subset is an error, never approximated.
+pub fn pattern_matches(pat: &str, s: &str) -> Result<bool, String> {
+    cached_match(
+        format!("pattern '{pat}'"),
+        || crate::regex_subset::to_rust(pat),
+        s,
+    )
+}
+
+/// Why an IR pattern cannot be enforced: outside the certified subset, or too large to compile.
+fn pattern_error(pat: &str) -> Result<(), String> {
+    crate::regex_subset::to_rust(pat).map_err(|e| format!("pattern '{pat}': {e}"))?;
+    pattern_matches(pat, "").map(|_| ())
+}
+
+/// Whether every character of `s` belongs to the charset (one class of the certified subset).
+pub fn charset_matches(cs: &str, s: &str) -> Result<bool, String> {
+    cached_match(
+        format!("charset '{cs}'"),
+        || crate::regex_subset::charset_to_rust(cs),
+        s,
+    )
 }
 
 fn days_in_month(y: i64, m: u32) -> u32 {
@@ -383,6 +482,16 @@ pub fn parse_date(s: &str) -> Option<(i64, u32, u32)> {
 
 /// Parse RFC 3339 `YYYY-MM-DDTHH:MM:SS[.f]Z|±HH:MM`. Returns (date, seconds-of-day, offset-seconds).
 pub fn parse_timestamp(s: &str) -> Option<((i64, u32, u32), i64, i64)> {
+    parse_timestamp_profile(s).map(|(d, secs, off, _, _)| (d, secs, off))
+}
+
+/// Number of fraction-of-second digits and whether the offset is UTC (`Z`, `z` or `+00:00`) of
+/// an RFC 3339 timestamp.
+pub fn timestamp_profile_of(s: &str) -> Option<(u32, bool)> {
+    parse_timestamp_profile(s).map(|(_, _, _, f, utc)| (f, utc))
+}
+
+fn parse_timestamp_profile(s: &str) -> Option<((i64, u32, u32), i64, i64, u32, bool)> {
     if !s.is_ascii() || s.len() < 20 {
         return None;
     }
@@ -402,13 +511,16 @@ pub fn parse_timestamp(s: &str) -> Option<((i64, u32, u32), i64, i64)> {
         return None;
     }
     let mut tail = &t[8..];
+    let mut frac = 0;
     if let Some(f) = tail.strip_prefix('.') {
         let n = f.bytes().take_while(|b| b.is_ascii_digit()).count();
         if n == 0 || n > 9 {
             return None;
         }
+        frac = n as u32;
         tail = &f[n..];
     }
+    let utc = matches!(tail, "Z" | "z" | "+00:00");
     let off = if tail == "Z" || tail == "z" {
         0
     } else {
@@ -427,7 +539,7 @@ pub fn parse_timestamp(s: &str) -> Option<((i64, u32, u32), i64, i64)> {
         }
         sign * (oh * 3600 + om * 60)
     };
-    Some((date, (hh * 3600 + mm * 60 + ss) as i64, off))
+    Some((date, (hh * 3600 + mm * 60 + ss) as i64, off, frac, utc))
 }
 
 impl Ty {
@@ -439,10 +551,12 @@ impl Ty {
             Ty::Enum { .. } => "enum",
             Ty::String { .. } => "string",
             Ty::Identifier { .. } => "identifier",
-            Ty::Timestamp => "timestamp",
+            Ty::Timestamp { .. } => "timestamp",
             Ty::Date => "date",
             Ty::Record { .. } => "record",
             Ty::Vector { .. } => "vector",
+            Ty::Nullable { .. } => "nullable",
+            Ty::TaggedUnion { .. } => "tagged_union",
             Ty::Null => "null",
             Ty::Ref { .. } => "ref",
             Ty::Opaque { .. } => "opaque",
@@ -454,7 +568,57 @@ impl Ty {
             max_len: None,
             pattern: None,
             format: None,
+            charset: None,
         }
+    }
+    /// Timestamp with the default profile (any RFC 3339 offset, 0..=9 fraction digits).
+    pub fn timestamp() -> Ty {
+        Ty::Timestamp {
+            precision: None,
+            offset: TsOffset::Required,
+        }
+    }
+    /// Whether every timestamp of profile `self` also satisfies profile `other` (both must be
+    /// timestamps). Used for static assignability and chain hand-offs: the encoder does not
+    /// model timestamp contents, so a narrower target profile is never "proved" by it.
+    pub fn timestamp_within(&self, other: &Ty) -> bool {
+        match (self, other) {
+            (
+                Ty::Timestamp {
+                    precision: p1,
+                    offset: o1,
+                },
+                Ty::Timestamp {
+                    precision: p2,
+                    offset: o2,
+                },
+            ) => {
+                let digits_ok = p1.unwrap_or(9) <= p2.unwrap_or(9);
+                let offset_ok = o2.is_required() || *o1 == TsOffset::Utc;
+                digits_ok && offset_ok
+            }
+            _ => false,
+        }
+    }
+    /// The record type of a union case, with the discriminator added as a required one-value
+    /// enum (the view `match_tag` gives a case body).
+    pub fn union_case_record(discriminator: &str, case: &UnionCase) -> Option<Ty> {
+        let Ty::Record { fields, closed } = &case.ty else {
+            return None;
+        };
+        let mut fs = vec![Field::new(
+            discriminator,
+            Ty::Enum {
+                values: vec![case.tag.clone()],
+            },
+            true,
+            false,
+        )];
+        fs.extend(fields.iter().cloned());
+        Some(Ty::Record {
+            fields: fs,
+            closed: *closed,
+        })
     }
     pub fn int() -> Ty {
         Ty::Int {
@@ -465,7 +629,11 @@ impl Ty {
     pub fn is_stringy(&self) -> bool {
         matches!(
             self,
-            Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp | Ty::Date | Ty::Enum { .. }
+            Ty::String { .. }
+                | Ty::Identifier { .. }
+                | Ty::Timestamp { .. }
+                | Ty::Date
+                | Ty::Enum { .. }
         )
     }
     pub fn is_numeric(&self) -> bool {
@@ -550,6 +718,7 @@ impl Ty {
                 max_len,
                 pattern,
                 format,
+                charset,
             } => {
                 if n < *min_len as u64 {
                     return Err(format!("string shorter than {min_len}"));
@@ -558,6 +727,11 @@ impl Ty {
                     && n > *m as u64
                 {
                     return Err(format!("string longer than {m}"));
+                }
+                if let Some(c) = charset
+                    && !charset_matches(c, s)?
+                {
+                    return Err(format!("string has characters outside charset {c}"));
                 }
                 if let Some(p) = pattern
                     && !pattern_matches(p, s)?
@@ -591,9 +765,21 @@ impl Ty {
                 }
                 Ok(())
             }
-            Ty::Timestamp => parse_timestamp(s)
-                .map(|_| ())
-                .ok_or_else(|| "not an RFC 3339 timestamp with offset".into()),
+            Ty::Timestamp { precision, offset } => {
+                let (frac, utc) = timestamp_profile_of(s)
+                    .ok_or_else(|| "not an RFC 3339 timestamp with offset".to_string())?;
+                if let Some(p) = precision
+                    && frac > *p
+                {
+                    return Err(format!(
+                        "timestamp has {frac} fraction-of-second digits; the profile allows at most {p}"
+                    ));
+                }
+                if *offset == TsOffset::Utc && !utc {
+                    return Err("timestamp is not in UTC (offset Z or +00:00 required)".into());
+                }
+                Ok(())
+            }
             Ty::Date => parse_date(s)
                 .map(|_| ())
                 .ok_or_else(|| "not an ISO date".into()),
@@ -673,6 +859,116 @@ impl Ty {
                     }
                 }
                 Ty::Vector { item, .. } => go(item, &format!("{p}[]"), out),
+                Ty::Nullable { of } => go(of, p, out),
+                Ty::TaggedUnion { cases, .. } => {
+                    for c in cases {
+                        go(&c.ty, &format!("{p}<{}>", c.tag), out)
+                    }
+                }
+                _ => {}
+            }
+        }
+        go(self, "", &mut out);
+        out
+    }
+
+    /// Structural errors of a type, as (path, message): tagged unions with an empty or
+    /// redeclared discriminator, duplicate or empty tags, non-record cases; nested or null
+    /// `Nullable`; timestamp precision above 9; string length bounds out of order; patterns and
+    /// charsets outside the certified regex subset. A type with such errors is refused
+    /// (`SCHEMA_TYPE_INVALID`) instead of being given a meaning the runtime cannot honour.
+    pub fn structure_errors(&self) -> Vec<(String, String)> {
+        let mut out = vec![];
+        fn sub(p: &str, k: &str) -> String {
+            if p.is_empty() {
+                k.to_string()
+            } else {
+                format!("{p}.{k}")
+            }
+        }
+        fn go(t: &Ty, p: &str, out: &mut Vec<(String, String)>) {
+            let mut bad = |m: String| out.push((p.to_string(), m));
+            match t {
+                Ty::String {
+                    min_len,
+                    max_len,
+                    pattern,
+                    charset,
+                    ..
+                } => {
+                    if max_len.is_some_and(|m| m < *min_len) {
+                        bad("string maxLen is below minLen".into());
+                    }
+                    if let Some(pat) = pattern
+                        && let Err(e) = pattern_error(pat)
+                    {
+                        bad(e);
+                    }
+                    if let Some(cs) = charset
+                        && let Err(e) = crate::regex_subset::charset_to_rust(cs)
+                    {
+                        bad(e);
+                    }
+                }
+                Ty::Identifier {
+                    pattern: Some(pat), ..
+                } => {
+                    if let Err(e) = pattern_error(pat) {
+                        bad(e);
+                    }
+                }
+                Ty::Timestamp {
+                    precision: Some(n), ..
+                } if *n > 9 => bad(format!("timestamp precision {n} exceeds 9 fraction digits")),
+                Ty::Record { fields, .. } => {
+                    for f in fields {
+                        if matches!(f.ty, Ty::Nullable { .. }) {
+                            out.push((sub(p, &f.name), NULLABLE_FIELD.into()));
+                        }
+                        go(&f.ty, &sub(p, &f.name), out);
+                    }
+                }
+                Ty::Vector { item, .. } => go(item, &format!("{p}[]"), out),
+                Ty::Nullable { of } => {
+                    if matches!(**of, Ty::Nullable { .. } | Ty::Null) {
+                        bad("Nullable must wrap a non-null value type".into());
+                    }
+                    go(of, p, out);
+                }
+                Ty::TaggedUnion {
+                    discriminator,
+                    cases,
+                } => {
+                    if discriminator.is_empty() {
+                        bad("tagged union has an empty discriminator".into());
+                    }
+                    if cases.is_empty() {
+                        bad("tagged union has no cases".into());
+                    }
+                    let mut seen = std::collections::BTreeSet::new();
+                    for c in cases {
+                        let at = format!("{p}<{}>", c.tag);
+                        if c.tag.is_empty() || !seen.insert(c.tag.as_str()) {
+                            out.push((at.clone(), "empty or duplicate union tag".into()));
+                        }
+                        match &c.ty {
+                            Ty::Record { fields, .. } => {
+                                if fields.iter().any(|f| &f.name == discriminator) {
+                                    out.push((
+                                        at.clone(),
+                                        format!("case record redeclares the discriminator '{discriminator}'"),
+                                    ));
+                                }
+                                go(&c.ty, &at, out);
+                            }
+                            Ty::Ref { .. } | Ty::Opaque { .. } => go(&c.ty, &at, out),
+                            other => out.push((
+                                at,
+                                format!("union case must be a record, not {}", other.kind_name()),
+                            )),
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -829,6 +1125,7 @@ mod tests {
             max_len: None,
             pattern: None,
             format: Some("date-time".into()),
+            charset: None,
         };
         assert!(s.check_string("2024-01-01T0\u{e9}:00:00Z").is_err());
         assert_eq!(parse_date("2024-02-29"), Some((2024, 2, 29)));

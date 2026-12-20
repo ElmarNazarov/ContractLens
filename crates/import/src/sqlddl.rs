@@ -334,15 +334,16 @@ fn col_type(toks: &[(T, usize)], i: usize, enum_types: &EnumTypes) -> (Ty, usize
                 }),
                 pattern: None,
                 format: None,
+                charset: None,
             }
         }
         "boolean" | "bool" => Ty::Bool,
         "date" => Ty::Date,
-        "timestamptz" => Ty::Timestamp,
+        "timestamptz" => Ty::timestamp(),
         "timestamp" | "datetime" => {
             if follows(i, &["with", "time", "zone"]) {
                 i += 3;
-                Ty::Timestamp
+                Ty::timestamp()
             } else {
                 if follows(i, &["without", "time", "zone"]) {
                     i += 3;

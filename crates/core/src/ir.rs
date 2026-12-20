@@ -75,7 +75,11 @@ pub enum Op {
     Concat,
     ParseInt,
     ToString,
-    TsDate,
+    /// `tz`: `None` for UTC, else a fixed offset `+hh:mm` / `-hh:mm`.
+    TsDate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tz: Option<String>,
+    },
     Len,
     Index {
         index: u32,
@@ -96,6 +100,33 @@ pub enum Op {
     /// Accumulator of the enclosing `fold` (index into the scope stack, like `item`).
     Acc {
         depth: u32,
+    },
+    /// args: [left vector, right vector]. Result items are records `{left, right}`.
+    Join {
+        left_key: Vec<String>,
+        right_key: Vec<String>,
+        max_matches: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_unmatched: bool,
+        loss: String,
+    },
+    /// args: [vector, key to find].
+    Lookup {
+        key: Vec<String>,
+    },
+    /// args: [union value, one body per tag in `tags` order, default body if `has_default`].
+    /// Every body sees one extra `item` scope (the value).
+    MatchTag {
+        discriminator: String,
+        tags: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        has_default: bool,
+    },
+    /// args: one per field in `names` order.
+    Tagged {
+        discriminator: String,
+        tag: String,
+        names: Vec<String>,
     },
 }
 
@@ -337,7 +368,7 @@ fn check_outputs(outs: &[Output], base: &str, budget: &mut usize) -> Result<(), 
             let body = check_node(n, &scopes, depth, budget)?;
             for (i, a) in n.args.iter().enumerate().rev() {
                 let s = match &body {
-                    Some((b, s)) if *b == i => s.clone(),
+                    Some((b, s)) if i >= *b => s.clone(),
                     _ => scopes.clone(),
                 };
                 work.push((a, s, depth + 1));
@@ -358,6 +389,13 @@ fn ty_scale_ok(t: &Ty, at: &str) -> Result<(), RtError> {
     match t {
         Ty::Decimal { scale, .. } => scale_ok(*scale, at),
         Ty::Vector { item, .. } => ty_scale_ok(item, at),
+        Ty::Nullable { of } => ty_scale_ok(of, at),
+        Ty::TaggedUnion { cases, .. } => {
+            for c in cases {
+                ty_scale_ok(&c.ty, at)?;
+            }
+            Ok(())
+        }
         Ty::Record { fields, .. } => {
             for f in fields {
                 ty_scale_ok(&f.ty, at)?;
@@ -369,7 +407,8 @@ fn ty_scale_ok(t: &Ty, at: &str) -> Result<(), RtError> {
 }
 
 /// Check one node. `scopes` mirrors the interpreter's `Env::items` stack (`true` marks a fold
-/// accumulator). Returns the operand index of an iteration body and the scopes it sees.
+/// accumulator). Returns the index of the first operand that is an iteration body (every later
+/// operand is one too) and the scopes the bodies see.
 fn check_node(
     n: &Node,
     scopes: &[bool],
@@ -509,7 +548,66 @@ fn check_node(
             want(1)?;
             ty_is(matches!(n.ty, Ty::Int { .. }), "int")?;
         }
-        Op::ToString | Op::TsDate | Op::Index { .. } => want(1)?,
+        Op::ToString | Op::Index { .. } => want(1)?,
+        Op::TsDate { tz } => {
+            want(1)?;
+            if let Some(z) = tz
+                && crate::interp::parse_fixed_offset(z).is_none()
+            {
+                return Err(invalid(
+                    at,
+                    format!("ts_date offset '{z}' is not +hh:mm/-hh:mm"),
+                ));
+            }
+        }
+        Op::Join {
+            left_key,
+            right_key,
+            max_matches,
+            ..
+        } => {
+            want(2)?;
+            if left_key.is_empty() || right_key.is_empty() {
+                return Err(invalid(at, "join keys must be non-empty paths"));
+            }
+            if *max_matches == 0 || *max_matches > crate::typecheck::MAX_JOIN_MATCHES {
+                return Err(invalid(at, "join max_matches must be in 1..=1024"));
+            }
+            ty_is(matches!(n.ty, Ty::Vector { .. }), "vector")?;
+        }
+        Op::Lookup { key } => {
+            want(2)?;
+            if key.is_empty() {
+                return Err(invalid(at, "lookup key must be a non-empty path"));
+            }
+        }
+        Op::MatchTag {
+            tags, has_default, ..
+        } => {
+            want(1 + tags.len() + *has_default as usize)?;
+            let uniq: std::collections::BTreeSet<&String> = tags.iter().collect();
+            if uniq.len() != tags.len() || (tags.is_empty() && !*has_default) {
+                return Err(invalid(at, "match_tag needs distinct tags or a default"));
+            }
+            let mut s = scopes.to_vec();
+            s.push(false);
+            body_scopes = Some((1, s));
+        }
+        Op::Tagged {
+            discriminator,
+            names,
+            ..
+        } => {
+            want(names.len())?;
+            let uniq: std::collections::BTreeSet<&String> = names.iter().collect();
+            if uniq.len() != names.len() || uniq.contains(discriminator) {
+                return Err(invalid(
+                    at,
+                    "duplicate tagged field or redeclared discriminator",
+                ));
+            }
+            ty_is(matches!(n.ty, Ty::TaggedUnion { .. }), "a tagged union")?;
+        }
         Op::Split { sep, max_parts } => {
             want(1)?;
             if sep.is_empty() || *max_parts == 0 || *max_parts > crate::typecheck::MAX_SPLIT_PARTS {

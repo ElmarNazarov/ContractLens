@@ -79,7 +79,7 @@ fn py_ty(ty: &Ty, name: &str, defs: &mut Vec<String>) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp | Ty::Date => "str".into(),
+        Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp { .. } | Ty::Date => "str".into(),
         Ty::Vector { item, .. } => format!("list[{}]", py_ty(item, &format!("{name}_item"), defs)),
         Ty::Record { fields, .. } => {
             let mut items = vec![];
@@ -102,6 +102,25 @@ fn py_ty(ty: &Ty, name: &str, defs: &mut Vec<String>) -> String {
                 items.join("\n")
             ));
             name.into()
+        }
+        Ty::Nullable { of } => format!("Optional[{}]", py_ty(of, name, defs)),
+        Ty::TaggedUnion {
+            discriminator,
+            cases,
+        } => {
+            let alts: Vec<String> = cases
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    // The index keeps names apart when two tags differ only in punctuation.
+                    let name = format!("{name}_{i}_{}", py_ident(&c.tag));
+                    match Ty::union_case_record(discriminator, c) {
+                        Some(t) => py_ty(&t, &name, defs),
+                        None => "Any".into(),
+                    }
+                })
+                .collect();
+            format!("Union[{}]", alts.join(", "))
         }
         _ => "Any".into(),
     }
@@ -178,7 +197,7 @@ import time
 from dataclasses import dataclass
 from decimal import Decimal
 from importlib import resources
-from typing import Any, Literal, NotRequired, Optional, Protocol, TypedDict
+from typing import Any, Literal, NotRequired, Optional, Protocol, TypedDict, Union
 
 import wasmtime
 
@@ -719,8 +738,22 @@ fn ts_ty(ty: &Ty, indent: usize) -> String {
             .map(|v| py_str(v))
             .collect::<Vec<_>>()
             .join(" | "),
-        Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp | Ty::Date => "string".into(),
+        Ty::String { .. } | Ty::Identifier { .. } | Ty::Timestamp { .. } | Ty::Date => {
+            "string".into()
+        }
         Ty::Vector { item, .. } => format!("Array<{}>", ts_ty(item, indent)),
+        Ty::Nullable { of } => format!("{} | null", ts_ty(of, indent)),
+        Ty::TaggedUnion {
+            discriminator,
+            cases,
+        } => cases
+            .iter()
+            .map(|c| match Ty::union_case_record(discriminator, c) {
+                Some(t) => ts_ty(&t, indent),
+                None => "unknown".into(),
+            })
+            .collect::<Vec<_>>()
+            .join(" | "),
         Ty::Record { fields, .. } => {
             let pad = "  ".repeat(indent + 1);
             let mut s = String::from("{\n");
@@ -747,7 +780,8 @@ fn ts_ty(ty: &Ty, indent: usize) -> String {
 }
 
 /// Compact type shape for the exact JSON encoder of the JS module: `"i"` integer, `"d"`
-/// decimal, `{"f": {...}}` record, `["v", item]` list, `0` anything else.
+/// decimal, `{"f": {...}}` record, `["v", item]` list, `{"u": discriminator, "c": {tag:
+/// record}}` tagged union, `0` anything else.
 fn js_shape(ty: &Ty) -> J {
     match ty {
         Ty::Int { .. } => json!("i"),
@@ -760,6 +794,17 @@ fn js_shape(ty: &Ty) -> J {
             json!({ "f": f })
         }
         Ty::Vector { item, .. } => json!(["v", js_shape(item)]),
+        Ty::Nullable { of } => js_shape(of),
+        Ty::TaggedUnion {
+            discriminator,
+            cases,
+        } => {
+            let c: serde_json::Map<String, serde_json::Value> = cases
+                .iter()
+                .map(|c| (c.tag.clone(), js_shape(&c.ty)))
+                .collect();
+            json!({ "u": discriminator, "c": c })
+        }
         _ => json!(0),
     }
 }
@@ -877,8 +922,17 @@ const WASM = readFileSync(new URL("./runtime.wasm", import.meta.url));
 const MODULE = new WebAssembly.Module(WASM);
 if (WebAssembly.Module.imports(MODULE).length !== 0) throw new ContractLensError("E_ABI", "", "artifact must not import host functions");
 
-// Type shapes: "i" integer, "d" decimal, {f: fields} record, ["v", item] list, 0 other.
+// Type shapes: "i" integer, "d" decimal, {f: fields} record, ["v", item] list, {u: tag, c: cases} tagged union, 0 other.
 const SHAPES = @@SHAPES@@;
+
+// Field shapes of an object value: those of the active case for a tagged union.
+function fieldsOf(v, shape) {
+  if (shape && shape.u !== undefined) {
+    const tag = Object.hasOwn(v, shape.u) ? v[shape.u] : undefined;
+    shape = typeof tag === "string" && Object.hasOwn(shape.c, tag) ? shape.c[tag] : 0;
+  }
+  return shape && shape.f ? shape.f : {};
+}
 
 const INT = /^-?(0|[1-9][0-9]*)$/;
 const DEC = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/;
@@ -908,7 +962,7 @@ function encode(v, shape, at, raw) {
     return "[" + v.map((x, i) => encode(x, item, `${at}[${i}]`, raw)).join(",") + "]";
   }
   if (typeof v === "object") {
-    const f = shape && shape.f ? shape.f : {};
+    const f = fieldsOf(v, shape);
     const parts = [];
     for (const k of Object.keys(v).sort(cmpKeys)) {
       const x = v[k];
@@ -949,7 +1003,7 @@ function exactParse(text) {
 function decimals(v, shape) {
   if (v === null || typeof v !== "object") return shape === "d" && typeof v === "number" ? String(v) : v;
   if (Array.isArray(v)) return v.map((x) => decimals(x, Array.isArray(shape) ? shape[1] : 0));
-  const f = shape && shape.f ? shape.f : {};
+  const f = fieldsOf(v, shape);
   for (const k of Object.keys(v)) if (Object.hasOwn(f, k)) v[k] = decimals(v[k], f[k]);
   return v;
 }

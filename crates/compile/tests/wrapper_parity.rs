@@ -56,6 +56,7 @@ fn s(max: u32) -> Ty {
         max_len: Some(max),
         pattern: None,
         format: None,
+        charset: None,
     }
 }
 

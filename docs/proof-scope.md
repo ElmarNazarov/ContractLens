@@ -108,7 +108,17 @@ invariants:
 - The runtime guard skips opaque fields of a target, and so does the encoding: `target_validity` is
   then UNKNOWN (naming the skipped part), while the other obligations remain decidable.
 - Timestamps are opaque strings of any length a legal RFC 3339 form can have (20 to 35
-  characters); only equality and length are observable. This is listed under `overApproximated`.
+  characters, fewer with a declared `precision`); only equality and length are observable. This is
+  listed under `overApproximated`. A value whose profile (fraction digits, offset policy) is wider
+  than the target's does not type-check.
+- A tagged union is its tag plus the fields of every case; only the fields of the case the tag
+  names are constrained, compared and validated. The set of tags is closed and the runtime guard
+  enforces it.
+- `match_tag` is encoded case by case. `lookup` is encoded over the unrolled items: an absent key
+  and a second matching item are error conditions of `totality`.
+- A vector item may be `null` only if its type says so (`nullable` items).
+- Source `pattern`, `format` and `charset` constraints are ignored by the encoding, which widens
+  the domain (`overApproximated`); the runtime guard enforces them.
 - A chain hand-off into a closed record rejects undeclared keys, exactly like the runtime guard.
   A hand-off into a timestamp or date field from a value not known to be one (another type, or a
   key an open intermediate record carries without declaring it) is outside the fragment (UNKNOWN).
@@ -134,9 +144,10 @@ does not name exactly the requested variables, and model value that does not dec
 
 ## Outside the certified fragment (always UNKNOWN)
 
-`concat`, `parse_int`, `to_string`, `ts_date`, `split`, `filter`, `fold` and its accumulator
-`acc`, multiplication of two variables, regex `pattern` constraints on target strings, opaque or
-unsupported schema constructs (including those returned by plugins), and lists whose minimum length
+`concat`, `parse_int`, `to_string`, `ts_date` (in any time zone), `split`, `filter`, `join`, `fold`
+and its accumulator `acc`, multiplication of two variables, regex `pattern` and `charset`
+constraints on target strings, opaque or unsupported schema constructs (including those returned
+by plugins, and unions without an unambiguous discriminator), and lists whose minimum length
 exceeds the profile bound. An operation the encoder does not know is treated the same way.
 
 The random inputs used to test these obligations prefer the mapping's own numeric constants and their
