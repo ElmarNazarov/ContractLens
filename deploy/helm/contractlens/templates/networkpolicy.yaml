@@ -5,8 +5,9 @@
 {{- if not .Values.networkPolicy.dns.to }}
 {{- fail "networkPolicy.dns.to must select the cluster DNS peers" }}
 {{- end }}
-# Solver/runtime workers: no ingress; egress only to PostgreSQL, cluster DNS and (cas.kind s3)
-# the S3 endpoint.
+# Solver/runtime workers: no ingress (metrics port only when metrics.enabled); egress only to
+# PostgreSQL, cluster DNS and, when configured, the S3 endpoint (cas.kind s3) and the OTLP
+# collector.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -15,11 +16,18 @@ metadata:
 spec:
   podSelector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: worker}}
   policyTypes: [Ingress, Egress]
+  {{- if .Values.metrics.enabled }}
+  ingress:
+    - from: {{- toYaml .Values.metrics.from | nindent 8 }}
+      ports: [{port: {{ .Values.metrics.port }}, protocol: TCP}]
+  {{- else }}
   ingress: []
+  {{- end }}
   egress:
     {{- include "cl.egress.postgres" . | nindent 4 }}
     {{- include "cl.egress.dns" . | nindent 4 }}
     {{- include "cl.egress.s3" . | nindent 4 }}
+    {{- include "cl.egress.otlp" . | nindent 4 }}
 ---
 # API: HTTP ingress on 8080; egress to PostgreSQL, DNS, (cas.kind s3) the S3 endpoint and
 # (if enabled) the AI worker.
@@ -33,10 +41,15 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress:
     - ports: [{port: 8080, protocol: TCP}]
+    {{- if .Values.metrics.enabled }}
+    - from: {{- toYaml .Values.metrics.from | nindent 8 }}
+      ports: [{port: {{ .Values.metrics.port }}, protocol: TCP}]
+    {{- end }}
   egress:
     {{- include "cl.egress.postgres" . | nindent 4 }}
     {{- include "cl.egress.dns" . | nindent 4 }}
     {{- include "cl.egress.s3" . | nindent 4 }}
+    {{- include "cl.egress.otlp" . | nindent 4 }}
     {{- if .Values.aiWorker.enabled }}
     - to: [{ {{- include "cl.peer" (dict "root" . "component" "ai-worker") }} }]
       ports: [{port: 8090, protocol: TCP}]

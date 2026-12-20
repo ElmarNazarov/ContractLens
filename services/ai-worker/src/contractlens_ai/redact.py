@@ -54,6 +54,20 @@ class Redactor:
         self.count += n
         return out[:200]
 
+    def strings(self, v: Any, depth: int = 0) -> Any:
+        """Mask every string (and key) of a JSON document, without truncation."""
+        if depth > 64:
+            raise RedactionError("document too deep")
+        if isinstance(v, str):
+            out, n = mask(v)
+            self.count += n
+            return out
+        if isinstance(v, list):
+            return [self.strings(x, depth + 1) for x in v]
+        if isinstance(v, dict):
+            return {self.strings(str(k), depth + 1): self.strings(x, depth + 1) for k, x in v.items()}
+        return v
+
     def ty(self, t: Any, depth: int = 0) -> dict[str, Any]:
         if depth > MAX_DEPTH:
             raise RedactionError("schema too deep")
@@ -85,17 +99,16 @@ class Redactor:
                     "required": bool(f.get("required")),
                     "nullable": bool(f.get("nullable")),
                 }
-                if ann.get("pii"):
+                # `pii` on the field itself marks an already-redacted type (the API redacts
+                # before the worker does): redaction is idempotent.
+                pii = bool(ann.get("pii")) or f.get("pii") is True
+                if pii:
                     field["type"] = {"kind": f.get("type", {}).get("kind", "opaque")}
                     field["pii"] = True
                     self.count += 1
                 else:
                     field["type"] = self.ty(f.get("type"), depth + 1)
-                kept = (
-                    {}
-                    if ann.get("pii")
-                    else {a: (self.text(v) if isinstance(v, str) else v) for a, v in ann.items() if a in KEEP_ANNOTATIONS}
-                )
+                kept = {} if pii else {a: (self.text(v) if isinstance(v, str) else v) for a, v in ann.items() if a in KEEP_ANNOTATIONS}
                 if kept:
                     field["annotations"] = kept
                 out["fields"].append(field)

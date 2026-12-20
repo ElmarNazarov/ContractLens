@@ -1,0 +1,273 @@
+{
+  "description": "Shared privacy canaries for the two redaction implementations (services/ai-worker/src/contractlens_ai/redact.py and crates/server/src/ai.rs). Both must turn `type` into exactly `redacted` with `count` masks, and no canary may survive.",
+  "canaries": [
+    "CANARYPATTERN",
+    "CANARYPOINTER",
+    "enumcanary99",
+    "bob.canary",
+    "alice.canary",
+    "hunter2canary",
+    "sk-canary-abcdef",
+    "Jane Roe",
+    "canary-bucket",
+    "john.canary",
+    "4111 1111 1111 1111",
+    "AKIAIOSFODNN7EXAMPLE",
+    "dGhpc2lzYXZlcnlsb25nY2FuYXJ5dG9rZW5hYmNkZWZnaGlqa2xtbm9w",
+    "SKUCANARY",
+    "SKUDEFAULTCANARY"
+  ],
+  "type": {
+    "kind": "record",
+    "closed": true,
+    "fields": [
+      {
+        "name": "order_id",
+        "type": {
+          "kind": "string",
+          "maxLen": 20,
+          "pattern": "^ORD-CANARYPATTERN-[0-9]+$"
+        },
+        "required": true,
+        "annotations": {
+          "identity": true
+        },
+        "source": {
+          "pointer": "/properties/order_id/CANARYPOINTER",
+          "line": 3
+        }
+      },
+      {
+        "name": "amount",
+        "type": {
+          "kind": "decimal",
+          "precision": 12,
+          "scale": 2,
+          "min": "0"
+        },
+        "required": true,
+        "annotations": {
+          "unit": "EUR",
+          "dimension": "money"
+        }
+      },
+      {
+        "name": "status",
+        "type": {
+          "kind": "enum",
+          "values": [
+            "pending",
+            "shipped",
+            "token=enumcanary99"
+          ]
+        },
+        "required": true
+      },
+      {
+        "name": "email",
+        "type": {
+          "kind": "string",
+          "pattern": "^bob\\.canary@example\\.com$"
+        },
+        "annotations": {
+          "pii": true,
+          "meaning": "customer email alice.canary@example.com"
+        }
+      },
+      {
+        "name": "note",
+        "type": {
+          "kind": "string"
+        },
+        "nullable": true,
+        "default": "password=hunter2canary",
+        "annotations": {
+          "meaning": "api_key: sk-canary-abcdef",
+          "authority": "Jane Roe canary authority",
+          "provenance": "s3://canary-bucket/secret"
+        }
+      },
+      {
+        "name": "crm_id",
+        "type": {
+          "kind": "identifier",
+          "namespace": "john.canary@example.com-crm",
+          "maxLen": 10
+        }
+      },
+      {
+        "name": "card",
+        "type": {
+          "kind": "string",
+          "format": "card 4111 1111 1111 1111"
+        }
+      },
+      {
+        "name": "aws",
+        "type": {
+          "kind": "opaque",
+          "reason": "contains AKIAIOSFODNN7EXAMPLE"
+        }
+      },
+      {
+        "name": "blob",
+        "type": {
+          "kind": "string",
+          "format": "dGhpc2lzYXZlcnlsb25nY2FuYXJ5dG9rZW5hYmNkZWZnaGlqa2xtbm9w"
+        }
+      },
+      {
+        "name": "lines",
+        "required": true,
+        "type": {
+          "kind": "vector",
+          "minLen": 1,
+          "maxLen": 5,
+          "unique": true,
+          "item": {
+            "kind": "record",
+            "fields": [
+              {
+                "name": "sku",
+                "type": {
+                  "kind": "string",
+                  "pattern": "^SKUCANARY[0-9]+$"
+                },
+                "required": true,
+                "default": "SKUDEFAULTCANARY"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "redacted": {
+    "kind": "record",
+    "closed": true,
+    "fields": [
+      {
+        "name": "order_id",
+        "required": true,
+        "nullable": false,
+        "type": {
+          "kind": "string",
+          "maxLen": 20
+        },
+        "annotations": {
+          "identity": true
+        }
+      },
+      {
+        "name": "amount",
+        "required": true,
+        "nullable": false,
+        "type": {
+          "kind": "decimal",
+          "min": "0",
+          "precision": 12,
+          "scale": 2
+        },
+        "annotations": {
+          "unit": "EUR",
+          "dimension": "money"
+        }
+      },
+      {
+        "name": "status",
+        "required": true,
+        "nullable": false,
+        "type": {
+          "kind": "enum",
+          "values": [
+            "pending",
+            "shipped",
+            "[REDACTED]"
+          ]
+        }
+      },
+      {
+        "name": "email",
+        "required": false,
+        "nullable": false,
+        "type": {
+          "kind": "string"
+        },
+        "pii": true
+      },
+      {
+        "name": "note",
+        "required": false,
+        "nullable": true,
+        "type": {
+          "kind": "string"
+        },
+        "annotations": {
+          "meaning": "[REDACTED]"
+        }
+      },
+      {
+        "name": "crm_id",
+        "required": false,
+        "nullable": false,
+        "type": {
+          "kind": "identifier",
+          "maxLen": 10,
+          "namespace": "[REDACTED]-crm"
+        }
+      },
+      {
+        "name": "card",
+        "required": false,
+        "nullable": false,
+        "type": {
+          "kind": "string",
+          "format": "card [REDACTED]"
+        }
+      },
+      {
+        "name": "aws",
+        "required": false,
+        "nullable": false,
+        "type": {
+          "kind": "opaque",
+          "reason": "contains [REDACTED]"
+        }
+      },
+      {
+        "name": "blob",
+        "required": false,
+        "nullable": false,
+        "type": {
+          "kind": "string",
+          "format": "[REDACTED]"
+        }
+      },
+      {
+        "name": "lines",
+        "required": true,
+        "nullable": false,
+        "type": {
+          "kind": "vector",
+          "minLen": 1,
+          "maxLen": 5,
+          "unique": true,
+          "item": {
+            "kind": "record",
+            "fields": [
+              {
+                "name": "sku",
+                "required": true,
+                "nullable": false,
+                "type": {
+                  "kind": "string"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "count": 9
+}

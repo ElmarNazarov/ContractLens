@@ -480,3 +480,132 @@ async fn project_retention_is_configurable_within_limits_and_audited() {
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["dryRun"], json!(true));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retention_periods_are_one_versioned_part_of_the_project_policy() {
+    let t = app_idle(
+        "retone",
+        json!({"retention": {"defaults": {"evidenceDays": 20, "rawDays": 3, "auditDays": 120}}}),
+    )
+    .await;
+    let (pid, _) = setup(&t).await;
+    let (policy, retention) = (
+        format!("/v1/projects/{pid}/policy"),
+        format!("/v1/projects/{pid}/retention"),
+    );
+    // A new project starts with the server's periods, reported the same way by both.
+    let want = json!({"evidenceDays": 20, "rawDays": 3, "auditDays": 120});
+    let p1 = t.ok("GET", &policy, None).await;
+    assert_eq!(p1["retention"], want);
+    assert_eq!(t.ok("GET", &retention, None).await["policy"], want);
+    // The policy update obeys the same server limits as the retention endpoint.
+    let (s, e) = status(
+        &t,
+        "PUT",
+        &policy,
+        Some(json!({"retention": {"evidenceDays": 20, "rawDays": 3, "auditDays": 30}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    // A change through either endpoint is one policy version and is what expiry applies.
+    let v = t
+        .ok(
+            "PUT",
+            &retention,
+            Some(json!({"evidenceDays": 5, "rawDays": 1, "auditDays": 90})),
+        )
+        .await;
+    assert_eq!(v["policy"]["evidenceDays"], 5);
+    let p2 = t.ok("GET", &policy, None).await;
+    assert_eq!(
+        (&p2["version"], &p2["retention"]),
+        (&json!(2), &v["policy"])
+    );
+    assert_ne!(p2["hash"], p1["hash"]);
+    t.ok(
+        "PUT",
+        &policy,
+        Some(json!({"retention": {"evidenceDays": 5, "rawDays": 30, "auditDays": 90}})),
+    )
+    .await;
+    let r = retention::run(&t.st, now_ms() + 10 * DAY_MS, false)
+        .await
+        .unwrap();
+    assert_eq!(r.sweep.expired.schema_texts, 0, "{r:?}");
+
+    // A policy or membership change leaves a legal hold in place.
+    t.ok(
+        "POST",
+        &format!("/v1/projects/{pid}/legal-hold"),
+        Some(json!({"hold": true, "reason": "litigation"})),
+    )
+    .await;
+    t.ok("PUT", &policy, Some(json!({"strictGate": true})))
+        .await;
+    t.ok(
+        "POST",
+        &format!("/v1/projects/{pid}/members"),
+        Some(json!({"principal": "rita", "role": "Reviewer"})),
+    )
+    .await;
+    let v = t.ok("GET", &retention, None).await;
+    assert_eq!(v["legalHold"]["reason"], "litigation", "{v}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn expiry_and_deletion_give_storage_quota_back_and_take_reviewed_semantics_along() {
+    let t = app_idle("retquota", json!({})).await;
+    let (pid, _) = setup(&t).await;
+    let used = async || {
+        t.ok("GET", &format!("/v1/projects/{pid}/quota"), None)
+            .await["usage"]["storageBytes"]
+            .as_u64()
+            .unwrap()
+    };
+    let before = used().await;
+    let r = retention::run(&t.st, now_ms() + 8 * DAY_MS, false)
+        .await
+        .unwrap();
+    assert_eq!(r.sweep.expired.schema_texts, 2, "{r:?}");
+    assert_eq!(used().await, before - (ORDER.len() + INVOICE.len()) as u64);
+
+    let schemas = t
+        .ok("GET", &format!("/v1/projects/{pid}/schemas"), None)
+        .await;
+    for s in schemas["items"].as_array().unwrap() {
+        let rid = s["latestRevisionId"].as_str().unwrap();
+        let field = if s["name"] == "erp" {
+            "Order.id"
+        } else {
+            "Invoice.ref"
+        };
+        t.ok(
+            "POST",
+            &format!("/v1/schema-revisions/{rid}/annotation-sets"),
+            Some(json!({"fields": {field: {"identity": true}}})),
+        )
+        .await;
+    }
+    for s in schemas["items"].as_array().unwrap() {
+        let sid = s["id"].as_str().unwrap();
+        t.ok("DELETE", &format!("/v1/schemas/{sid}?cascade=true"), None)
+            .await;
+    }
+    assert_eq!(used().await, 0, "every revision is gone");
+    for kind in ["annset", "schema_revision", "mapping_revision"] {
+        let left = t.st.db.list(kind, Some(&pid), None, 10).await.unwrap();
+        assert!(left.is_empty(), "{kind}: {left:?}");
+    }
+    // Deleting the project leaves no quota record or token behind, only the audit trail.
+    t.ok(
+        "POST",
+        &format!("/v1/projects/{pid}/service-principals"),
+        Some(json!({"name": "ci", "role": "Service"})),
+    )
+    .await;
+    t.ok("DELETE", &format!("/v1/projects/{pid}"), None).await;
+    for kind in t.st.db.kinds().await.unwrap() {
+        let left = t.st.db.list(&kind, Some(&pid), None, 10).await.unwrap();
+        assert!(kind == "audit" || left.is_empty(), "{kind}: {left:?}");
+    }
+}

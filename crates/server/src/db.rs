@@ -44,7 +44,16 @@ pub struct FileDb {
     root: PathBuf,
     state: Mutex<FileState>,
     /// Exclusive lock on `<root>/.lock`, held while the store is open.
-    _lock: std::fs::File,
+    lock: std::fs::File,
+}
+
+impl Drop for FileDb {
+    /// Release the lock explicitly: a child process being spawned at this moment (a solver)
+    /// briefly shares the descriptor, and closing ours would leave the store locked until
+    /// the child has started.
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 #[derive(Default)]
@@ -160,7 +169,7 @@ impl FileDb {
         Ok(FileDb {
             root: root.to_path_buf(),
             state: Mutex::new(st),
-            _lock: lock,
+            lock,
         })
     }
 }
@@ -213,25 +222,41 @@ async fn pg_put(
     Ok(())
 }
 
+/// Lock id serializing job claims, so the per-project running cap holds across workers.
+#[cfg(feature = "postgres")]
+const CLAIM_LOCK: i64 = 0x434c_434c_4149; // "CLCLAI"
+
 #[cfg(feature = "postgres")]
 impl PgDb {
-    pub async fn connect(url: &str) -> DbResult<PgDb> {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(10)
-            .connect(url)
-            .await
-            .map_err(|e| format!("postgres: {e}"))?;
+    /// Connect and migrate. `password` (from a secret file) overrides any password in the
+    /// URL, so the URL itself can stay free of credentials.
+    pub async fn connect(url: &str, password: Option<&str>) -> DbResult<PgDb> {
+        let pool = Self::open(url, password, 10).await?;
         crate::migrate::migrate(&pool).await?;
         Ok(PgDb { pool })
     }
 
-    /// A pool without migrating (`contractlens-server migrate --check`).
-    pub async fn pool_only(url: &str) -> DbResult<sqlx::PgPool> {
+    /// A pool without migrating (`contractlens-server migrate`).
+    pub async fn pool_only(url: &str, password: Option<&str>) -> DbResult<sqlx::PgPool> {
+        Self::open(url, password, 2).await
+    }
+
+    async fn open(url: &str, password: Option<&str>, max: u32) -> DbResult<sqlx::PgPool> {
+        let mut opts: sqlx::postgres::PgConnectOptions =
+            url.parse().map_err(|e: sqlx::Error| {
+                format!(
+                    "postgres: invalid databaseUrl: {}",
+                    crate::telemetry::redact(&e.to_string())
+                )
+            })?;
+        if let Some(pw) = password {
+            opts = opts.password(pw);
+        }
         sqlx::postgres::PgPoolOptions::new()
-            .max_connections(2)
-            .connect(url)
+            .max_connections(max)
+            .connect_with(opts)
             .await
-            .map_err(|e| format!("postgres: {e}"))
+            .map_err(|e| format!("postgres: {}", crate::telemetry::redact(&e.to_string())))
     }
 
     pub fn pool(&self) -> &sqlx::PgPool {
@@ -630,32 +655,72 @@ impl Db {
         }
     }
 
-    /// Atomically claim the oldest queued job (or one whose lease expired).
+    /// Atomically claim a job without a per-project running cap (see [`Db::claim_job_capped`]).
     pub async fn claim_job(&self, worker: &str, lease_ms: u64) -> DbResult<Option<Value>> {
+        self.claim_job_capped(worker, lease_ms, usize::MAX).await
+    }
+
+    /// Atomically claim the next job fairly across projects (CL-NFR-15): among queued jobs
+    /// (and running jobs whose lease expired), take one of the project with the fewest jobs
+    /// running now, oldest first; skip projects already running `cap` jobs (or their
+    /// `project_quota` override). A burst in one project cannot starve the others.
+    pub async fn claim_job_capped(
+        &self,
+        worker: &str,
+        lease_ms: u64,
+        cap: usize,
+    ) -> DbResult<Option<Value>> {
         let now = now_ms();
         let lease = serde_json::json!({"owner": worker, "expiresAt": now + lease_ms});
+        let claim = |v: &mut Value| {
+            if v["state"] == "running" {
+                crate::metrics::lease_expired();
+            }
+            v["state"] = "running".into();
+            v["lease"] = lease.clone();
+            v["attempts"] = (v["attempts"].as_u64().unwrap_or(0) + 1).into();
+            if v["startedAt"].is_null() {
+                v["startedAt"] = now.into();
+            }
+        };
         match self {
             Db::File(f) => {
                 let mut st = f.state.lock().await;
-                let hit = st
-                    .objects
-                    .iter()
-                    .filter(|((k, _), _)| k == "job")
-                    .find(|(_, (_, v))| {
+                let jobs = || {
+                    st.objects
+                        .range(("job".to_string(), String::new())..)
+                        .take_while(|((k, _), _)| k == "job")
+                };
+                let mut live: BTreeMap<&str, usize> = BTreeMap::new();
+                for (_, (p, v)) in jobs() {
+                    if v["state"] == "running"
+                        && v["lease"]["expiresAt"].as_u64().is_some_and(|e| e >= now)
+                    {
+                        *live.entry(p.as_str()).or_default() += 1;
+                    }
+                }
+                let cap_of = |p: &str| {
+                    st.objects
+                        .get(&("project_quota".to_string(), crate::quota::quota_id(p)))
+                        .and_then(|(_, q)| q["limits"]["maxRunningJobs"].as_u64())
+                        .map_or(cap, |c| c as usize)
+                };
+                let hit = jobs()
+                    .filter(|(_, (_, v))| {
                         v["state"] == "queued"
                             || (v["state"] == "running"
                                 && v["lease"]["expiresAt"].as_u64().is_some_and(|e| e < now))
                     })
-                    .map(|(k, (p, v))| (k.clone(), p.clone(), v.clone()));
+                    .filter_map(|(k, (p, v))| {
+                        let n = live.get(p.as_str()).copied().unwrap_or(0);
+                        (n < cap_of(p)).then_some((n, k, p, v))
+                    })
+                    .min_by(|a, b| (a.0, &a.1.1).cmp(&(b.0, &b.1.1)))
+                    .map(|(_, k, p, v)| (k.clone(), p.clone(), v.clone()));
                 let Some((key, project, mut v)) = hit else {
                     return Ok(None);
                 };
-                v["state"] = "running".into();
-                v["lease"] = lease;
-                v["attempts"] = (v["attempts"].as_u64().unwrap_or(0) + 1).into();
-                if v["startedAt"].is_null() {
-                    v["startedAt"] = now.into();
-                }
+                claim(&mut v);
                 write_atomic(
                     &f.root
                         .join("objects")
@@ -669,10 +734,23 @@ impl Db {
             #[cfg(feature = "postgres")]
             Db::Pg(p) => {
                 let mut tx = p.pool.begin().await.map_err(|e| e.to_string())?;
+                sqlx::query("SELECT pg_advisory_xact_lock($1)")
+                    .bind(CLAIM_LOCK)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 let row: Option<(String, String, String)> = sqlx::query_as(
-                    "SELECT id, project, COALESCE(doc, body::text) FROM cl_objects WHERE kind = 'job' AND (body->>'state' = 'queued' OR (body->>'state' = 'running' AND (body->'lease'->>'expiresAt')::bigint < $1)) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
+                    "WITH live AS (SELECT project, count(*) AS n FROM cl_objects WHERE kind = 'job' AND body->>'state' = 'running' AND (body->'lease'->>'expiresAt')::bigint >= $1 GROUP BY project) \
+                     SELECT o.id, o.project, COALESCE(o.doc, o.body::text) FROM cl_objects o \
+                     LEFT JOIN live l ON l.project = o.project \
+                     LEFT JOIN cl_objects q ON q.kind = 'project_quota' AND q.project = o.project \
+                     WHERE o.kind = 'job' AND o.body->>'state' IN ('queued', 'running') \
+                       AND (o.body->>'state' = 'queued' OR (o.body->'lease'->>'expiresAt')::bigint < $1) \
+                       AND COALESCE(l.n, 0) < COALESCE((q.body->'limits'->>'maxRunningJobs')::bigint, $2) \
+                     ORDER BY COALESCE(l.n, 0), o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED",
                 )
                 .bind(now as i64)
+                .bind(i64::try_from(cap).unwrap_or(i64::MAX))
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -680,19 +758,217 @@ impl Db {
                     return Ok(None);
                 };
                 let mut v = parse_doc(&text)?;
-                v["state"] = "running".into();
-                v["lease"] = lease;
-                v["attempts"] = (v["attempts"].as_u64().unwrap_or(0) + 1).into();
-                if v["startedAt"].is_null() {
-                    v["startedAt"] = now.into();
-                }
+                claim(&mut v);
                 pg_put(&mut tx, "job", &id, &project, &v).await?;
                 tx.commit().await.map_err(|e| e.to_string())?;
                 Ok(Some(v))
             }
         }
     }
+
+    /// Store a new queued job only if its project has fewer than `max_active` queued or
+    /// running jobs, atomically (concurrent admissions cannot exceed the limit).
+    /// The job's first events and their outbox entries are part of the same write.
+    pub async fn insert_job_if_below(
+        &self,
+        doc: &Value,
+        max_active: usize,
+        events: Vec<Value>,
+    ) -> DbResult<bool> {
+        let id = doc["id"].as_str().unwrap_or("");
+        let project = doc["projectId"].as_str().unwrap_or("");
+        if !safe(id) {
+            return Err("unsafe identifier".into());
+        }
+        match self {
+            Db::File(f) => {
+                let mut st = f.state.lock().await;
+                let active = st
+                    .objects
+                    .range(("job".to_string(), String::new())..)
+                    .take_while(|((k, _), _)| k == "job")
+                    .filter(|(_, (p, v))| {
+                        p == project && (v["state"] == "queued" || v["state"] == "running")
+                    })
+                    .count();
+                if active >= max_active {
+                    return Ok(false);
+                }
+                let path = f.object_path("job", id);
+                let key = ("job".to_string(), id.to_string());
+                write_atomic(
+                    &path,
+                    &serde_json::to_vec_pretty(doc).map_err(|e| e.to_string())?,
+                )?;
+                st.objects
+                    .insert(key.clone(), (project.into(), doc.clone()));
+                f.append_locked(&mut st, doc, events).inspect_err(|_| {
+                    // The events could not be stored: undo the document write.
+                    f.restore(&mut st, &path, key, None);
+                })?;
+                Ok(true)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let mut tx = p.pool.begin().await.map_err(|e| e.to_string())?;
+                sqlx::query("SELECT pg_advisory_xact_lock(hashtext('cl-admit:' || $1))")
+                    .bind(project)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let (active,): (i64,) = sqlx::query_as(
+                    "SELECT count(*) FROM cl_objects WHERE kind = 'job' AND project = $1 AND body->>'state' IN ('queued', 'running')",
+                )
+                .bind(project)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+                if active as usize >= max_active {
+                    return Ok(false);
+                }
+                pg_put(&mut tx, "job", id, project, doc).await?;
+                pg_append_events(&mut tx, doc, events).await?;
+                tx.commit().await.map_err(|e| e.to_string())?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// Job counts by (kind, state), instance-wide (metrics and worker pools).
+    pub async fn job_counts(&self) -> DbResult<BTreeMap<(String, String), u64>> {
+        match self {
+            Db::File(f) => {
+                let st = f.state.lock().await;
+                let mut out = BTreeMap::new();
+                for (_, (_, v)) in st
+                    .objects
+                    .range(("job".to_string(), String::new())..)
+                    .take_while(|((k, _), _)| k == "job")
+                {
+                    let k = v["kind"].as_str().unwrap_or("").to_string();
+                    let s = v["state"].as_str().unwrap_or("").to_string();
+                    *out.entry((k, s)).or_default() += 1;
+                }
+                Ok(out)
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let rows: Vec<(Option<String>, Option<String>, i64)> = sqlx::query_as(
+                    "SELECT body->>'kind', body->>'state', count(*) FROM cl_objects WHERE kind = 'job' GROUP BY 1, 2",
+                )
+                .fetch_all(&p.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows
+                    .into_iter()
+                    .map(|(k, s, n)| ((k.unwrap_or_default(), s.unwrap_or_default()), n as u64))
+                    .collect())
+            }
+        }
+    }
+
+    /// Every object of `kind` in `project` (or all projects), read page by page: callers
+    /// whose correctness depends on seeing all of them (drift invalidation) never stop at a
+    /// fixed cap.
+    pub async fn list_all(&self, kind: &str, project: Option<&str>) -> DbResult<Vec<Value>> {
+        let page = LIST_PAGE.load(std::sync::atomic::Ordering::Relaxed).max(1);
+        let mut out: Vec<Value> = vec![];
+        loop {
+            let after = out.last().and_then(|v| v["id"].as_str()).map(String::from);
+            let chunk = self.list(kind, project, after.as_deref(), page).await?;
+            let n = chunk.len();
+            out.extend(chunk);
+            if n < page {
+                return Ok(out);
+            }
+        }
+    }
+
+    /// Atomic read-modify-write that starts from `{}` when the object does not exist yet.
+    /// Returns the stored document, or None when `f` declined.
+    pub async fn upsert(
+        &self,
+        kind: &str,
+        id: &str,
+        project: &str,
+        f: impl FnOnce(&mut Value) -> bool + Send,
+    ) -> DbResult<Option<Value>> {
+        if !safe(kind) || !safe(id) {
+            return Err("unsafe identifier".into());
+        }
+        match self {
+            Db::File(fdb) => {
+                let mut st = fdb.state.lock().await;
+                let key = (kind.to_string(), id.to_string());
+                let mut v = st
+                    .objects
+                    .get(&key)
+                    .map(|x| x.1.clone())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                if !f(&mut v) {
+                    return Ok(None);
+                }
+                write_atomic(
+                    &fdb.root
+                        .join("objects")
+                        .join(kind)
+                        .join(format!("{id}.json")),
+                    &serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?,
+                )?;
+                st.objects.insert(key, (project.into(), v.clone()));
+                Ok(Some(v))
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => {
+                let mut tx = p.pool.begin().await.map_err(|e| e.to_string())?;
+                sqlx::query("INSERT INTO cl_objects (kind, id, project, body, doc) VALUES ($1, $2, $3, '{}'::jsonb, '{}') ON CONFLICT (kind, id) DO NOTHING")
+                    .bind(kind)
+                    .bind(id)
+                    .bind(project)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let (text,): (String,) = sqlx::query_as(
+                    "SELECT COALESCE(doc, body::text) FROM cl_objects WHERE kind = $1 AND id = $2 FOR UPDATE",
+                )
+                .bind(kind)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+                let mut v = parse_doc(&text)?;
+                if !f(&mut v) {
+                    return Ok(None);
+                }
+                pg_put(&mut tx, kind, id, project, &v).await?;
+                tx.commit().await.map_err(|e| e.to_string())?;
+                Ok(Some(v))
+            }
+        }
+    }
+
+    /// Whether the store answers (readiness).
+    pub async fn ping(&self) -> DbResult<()> {
+        match self {
+            Db::File(f) => {
+                if f.root.join("objects").is_dir() {
+                    Ok(())
+                } else {
+                    Err("metadata directory missing".into())
+                }
+            }
+            #[cfg(feature = "postgres")]
+            Db::Pg(p) => sqlx::query("SELECT 1")
+                .execute(&p.pool)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+        }
+    }
 }
+
+/// Page size of [`Db::list_all`] (adjustable so tests can exercise paging on small data).
+pub static LIST_PAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1000);
 
 /// Id prefixes per kind (ids are self-describing so lookups by the wrong kind fail closed).
 pub fn kind_prefix(kind: &str) -> &str {
@@ -710,6 +986,8 @@ pub fn kind_prefix(kind: &str) -> &str {
         "audit" => "aud",
         "webhook_event" => "whk",
         "webhook_binding" => "whb",
+        "project_quota" => "pq",
+        "service_principal" => "svp",
         other => other,
     }
 }
@@ -817,7 +1095,6 @@ impl FileDb {
             .join(format!("{id}.json"))
     }
 
-    /// Append events to a job's log and the outbox (caller holds the state lock).
     /// Put a document back as it was before a write whose events failed (best effort).
     fn restore(
         &self,
@@ -840,6 +1117,7 @@ impl FileDb {
         }
     }
 
+    /// Append events to a job's log and the outbox (caller holds the state lock).
     fn append_locked(
         &self,
         st: &mut FileState,

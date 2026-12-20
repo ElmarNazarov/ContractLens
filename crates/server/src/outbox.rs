@@ -46,7 +46,7 @@ pub async fn dispatch_once<S: Sink>(
                 out.delivered += 1;
             }
             Err(err) => {
-                eprintln!("outbox {}: delivery failed: {err}", e.dedup_key);
+                tracing::warn!(entry = %e.dedup_key, error = %crate::telemetry::redact(&err), "outbox delivery failed; it will be retried");
                 out.failed += 1;
             }
         }
@@ -61,7 +61,9 @@ pub fn spawn<S: Sink + 'static>(db: Db, sink: S, owner: String) {
             match dispatch_once(&db, &sink, &owner, 100, 60_000).await {
                 Ok(d) if d.delivered + d.failed > 0 => continue,
                 Ok(_) => {}
-                Err(e) => eprintln!("outbox dispatcher {owner}: {e}"),
+                Err(e) => {
+                    tracing::warn!(%owner, error = %crate::telemetry::redact(&e), "outbox dispatch failed")
+                }
             }
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }

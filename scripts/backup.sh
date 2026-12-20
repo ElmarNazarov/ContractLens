@@ -11,7 +11,8 @@
 #                      run inside the postgres and api containers.
 #   direct             run inside a backup container or job that has the PostgreSQL client
 #                      tools (PGHOST, PGUSER, PGPASSWORD or PGPASSFILE, PGDATABASE, or for
-#                      backups only CONTRACTLENS_DATABASE_URL) and the data volume at
+#                      backups only the server's CONTRACTLENS_DATABASE_URL_FILE and
+#                      CONTRACTLENS_DATABASE_PASSWORD_FILE) and the data volume at
 #                      CONTRACTLENS_DATA_DIR (default /var/lib/contractlens).
 #
 # A backup directory holds metadata.dump (pg_dump -Fc), data.tgz (the data volume: CAS and
@@ -31,6 +32,13 @@ COMPOSE=${CONTRACTLENS_COMPOSE:-docker compose -f deploy/compose/docker-compose.
 DB=${PGDATABASE:-contractlens}
 DBUSER=${PGUSER:-contractlens}
 DATA=${CONTRACTLENS_DATA_DIR:-/var/lib/contractlens}
+# Credentials come from the server's secret files.
+DBURL=${CONTRACTLENS_DATABASE_URL:-}
+[ -n "${CONTRACTLENS_DATABASE_URL_FILE:-}" ] && DBURL=$(cat "$CONTRACTLENS_DATABASE_URL_FILE")
+if [ -n "${CONTRACTLENS_DATABASE_PASSWORD_FILE:-}" ]; then
+  PGPASSWORD=$(cat "$CONTRACTLENS_DATABASE_PASSWORD_FILE")
+  export PGPASSWORD
+fi
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 
 die() { echo "backup: $*" >&2; exit 1; }
@@ -43,8 +51,8 @@ pg() {
 # Connection arguments for DATABASE: the database URL (direct mode, the live database only)
 # or user and database name.
 conn() {
-  if [ "$MODE" = direct ] && [ -n "${CONTRACTLENS_DATABASE_URL:-}" ] && [ "$1" = "$DB" ]; then
-    printf '%s\n' "--dbname=$CONTRACTLENS_DATABASE_URL"
+  if [ "$MODE" = direct ] && [ -n "$DBURL" ] && [ "$1" = "$DB" ]; then
+    printf '%s\n' "--dbname=$DBURL"
   else
     printf '%s\n' "--username=$DBUSER" "--dbname=$1"
   fi
@@ -124,8 +132,9 @@ backup() {
   echo "$out"
 }
 
-# Deployment configuration. Secret values (.env, .pg_password) are included only when the
+# Deployment configuration. The secret files of the Compose stack are included only when the
 # backup is encrypted; otherwise only their names are recorded (secret-refs.txt).
+SECRET_FILES=".env .pg_password .api_tokens .signing_key .ai_token .ai_key .s3_config .s3_credentials"
 config_tgz() {
   cfg=$(mktemp -d)
   mkdir -p "$cfg/config"
@@ -134,13 +143,13 @@ config_tgz() {
   done
   {
     echo "# Secrets this deployment needs (names and sources, not values)."
-    echo "compose: deploy/compose/.env (PG_PASSWORD, CONTRACTLENS_TOKENS, CONTRACTLENS_AI_TOKEN)"
-    echo "compose: deploy/compose/.pg_password"
-    echo "helm: Secret \${existingSecret} keys database-url, tokens; signingKeySecret; aiWorker.tokenSecret; cas.credentialsSecret"
+    for f in $SECRET_FILES; do [ -f "deploy/compose/$f" ] && echo "compose: deploy/compose/$f" || true; done
+    echo "helm: Secret \${existingSecret} (secretKeys); signingKeySecret; oidc.jwksSecret; webhooks.secretSecret;"
+    echo "helm: webhooks.secretsDirSecret; tls.certSecret; aiWorker.tokenSecret; aiWorker.keySecret; cas.s3.credentialsSecret"
   } > "$cfg/config/secret-refs.txt"
   if [ -n "$ENCRYPT" ]; then
-    for f in deploy/compose/.env deploy/compose/.pg_password; do
-      [ -f "$f" ] && cp "$f" "$cfg/config/" || true
+    for f in $SECRET_FILES; do
+      [ -f "deploy/compose/$f" ] && cp "deploy/compose/$f" "$cfg/config/" || true
     done
   fi
   tar -C "$cfg" -czf "$1/config.tgz" config

@@ -51,7 +51,7 @@ wait_job() {
   echo "job $1 did not finish" >&2; return 1
 }
 wait_healthy() {
-  for _ in $(seq 1 600); do curl -fsS "$API/health" >/dev/null 2>&1 && return 0; sleep 0.5; done
+  for _ in $(seq 1 600); do curl -fsS "$API/ready" >/dev/null 2>&1 && return 0; sleep 0.5; done
   echo "API did not become healthy" >&2; return 1
 }
 

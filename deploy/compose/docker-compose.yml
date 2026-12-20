@@ -2,13 +2,30 @@
 # Optional profiles: `ai` (suggestion worker, provider off unless configured), `mcp` (HTTP MCP bridge),
 # `backup` (scheduled backups every 15 minutes into the `backups` volume; docs/operations/backup.md).
 # Overrides: docker-compose.s3.yml (S3-compatible CAS), docker-compose.pitr.yml (WAL archiving).
-# With the `ai` profile set CONTRACTLENS_AI_WORKER_URL=http://ai-worker:8090 and a random
-# CONTRACTLENS_AI_TOKEN in .env: the API then authenticates to the AI worker with that token.
-# First run: ./deploy/compose/init.sh  (creates .env with a random API token)
+# With the `ai` profile set CONTRACTLENS_AI_WORKER_URL=http://ai-worker:8090 in .env: the API
+# authenticates to the AI worker with the shared token in .ai_token.
+# First run: ./deploy/compose/init.sh  (writes the secret files below and prints the API token)
+#
+# Secrets are files mounted under /run/secrets, never environment values: the database password
+# (.pg_password), the hashed API tokens (.api_tokens, re-read on change) and the bundle signing
+# seed (.signing_key), and the API <-> AI worker token (.ai_token). Operations:
+# docs/operations/runbook.md; every setting:
+# docs/operations/configuration.md.
+#
+# Transport: the API listens on 0.0.0.0:8080 inside the container and is published on the host
+# loopback only. Team mode refuses plain HTTP beyond loopback unless TLS is configured or a
+# TLS-terminating proxy is declared; CONTRACTLENS_TLS_TERMINATED_BY=proxy below is that
+# declaration. Put a TLS proxy in front before publishing the port beyond 127.0.0.1.
+#
+# AI provider (`ai` profile): an openai-compatible provider takes CONTRACTLENS_AI_BASE_URL and
+# CONTRACTLENS_AI_MODEL in .env and its key in ./.ai_key (a secret file, never an environment
+# value); a base URL outside this host's networks is external and needs
+# CONTRACTLENS_AI_ALLOW_EXTERNAL=1 plus project consent "external".
 name: contractlens
 services:
   postgres:
     image: postgres:17-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: contractlens
       POSTGRES_USER: contractlens
@@ -17,23 +34,42 @@ services:
     volumes: [pg:/var/lib/postgresql/data]
     networks: [backend]
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U contractlens"], interval: 5s, retries: 20}
+    stop_grace_period: 30s
 
   api:
     build: {context: ../.., dockerfile: deploy/docker/server.Dockerfile}
     image: contractlens/server:local
+    restart: unless-stopped
+    init: true
     environment:
       <<: &server-env
         CONTRACTLENS_MODE: team
-        CONTRACTLENS_DATABASE_URL: postgres://contractlens:${PG_PASSWORD}@postgres/contractlens
-        CONTRACTLENS_TOKENS: ${CONTRACTLENS_TOKENS}
+        # No password in the URL: it is read from the secret file.
+        CONTRACTLENS_DATABASE_URL: postgres://contractlens@postgres/contractlens
+        CONTRACTLENS_DATABASE_PASSWORD_FILE: /run/secrets/pg_password
+        CONTRACTLENS_TOKENS_FILE: /run/secrets/api_tokens
+        CONTRACTLENS_SIGNING_KEY_FILE: /run/secrets/signing_key
         CONTRACTLENS_AI_WORKER_URL: ${CONTRACTLENS_AI_WORKER_URL:-}
+        CONTRACTLENS_LOG_FORMAT: json
+        CONTRACTLENS_DRAIN_TIMEOUT_MS: "60000"
+        CONTRACTLENS_HEARTBEAT_FILE: /tmp/contractlens-heartbeat
+        CONTRACTLENS_MAX_MODEL_CALLS_PER_DAY: ${CONTRACTLENS_MAX_MODEL_CALLS_PER_DAY:-200}
       CONTRACTLENS_AI_TOKEN_FILE: /run/secrets/ai_token
-    configs: [{source: ai_token, target: /run/secrets/ai_token, mode: 0444}]
+      CONTRACTLENS_TLS_TERMINATED_BY: proxy
+    secrets: [pg_password, api_tokens, signing_key, ai_token]
     command: ["--role", "api"]
     volumes: [data:/var/lib/contractlens]
     ports: ["127.0.0.1:8080:8080"]
     networks: [backend, frontend]
     depends_on: {postgres: {condition: service_healthy}}
+    healthcheck:
+      test: ["CMD", "contractlens-server", "probe", "--http", "127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # SIGTERM starts the drain: /ready turns 503, open event streams end, new work stops.
+    stop_grace_period: 30s
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
@@ -41,11 +77,24 @@ services:
 
   worker:
     image: contractlens/server:local
+    restart: unless-stopped
+    init: true
     environment: *server-env
+    secrets: [pg_password, api_tokens, signing_key]
     command: ["--role", "worker"]
     volumes: [data:/var/lib/contractlens]
     networks: [backend]
     depends_on: {postgres: {condition: service_healthy}, api: {condition: service_started}}
+    # The worker has no listener: its health is the heartbeat file it rewrites every 5 s.
+    healthcheck:
+      test: ["CMD", "contractlens-server", "probe", "--max-age", "30"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # Running jobs get CONTRACTLENS_DRAIN_TIMEOUT_MS (60 s) to finish, then go back to the
+    # queue; the grace period leaves room for that.
+    stop_grace_period: 75s
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
@@ -55,6 +104,7 @@ services:
   web:
     build: {context: ../.., dockerfile: deploy/docker/web.Dockerfile}
     image: contractlens/web:local
+    restart: unless-stopped
     environment: {CONTRACTLENS_API_URL: "http://api:8080"}
     ports: ["127.0.0.1:3000:3000"]
     networks: [frontend]
@@ -68,17 +118,26 @@ services:
     profiles: [ai]
     build: {context: ../.., dockerfile: deploy/docker/python.Dockerfile, args: {PKG: services/ai-worker}}
     image: contractlens/ai-worker:local
+    restart: unless-stopped
+    init: true
     command: ["contractlens-ai-worker", "--host", "0.0.0.0"]
     environment:
       CONTRACTLENS_AI_PROVIDER: "${CONTRACTLENS_AI_PROVIDER:-}"
+      CONTRACTLENS_AI_BASE_URL: "${CONTRACTLENS_AI_BASE_URL:-}"
+      CONTRACTLENS_AI_MODEL: "${CONTRACTLENS_AI_MODEL:-}"
+      CONTRACTLENS_AI_ALLOW_EXTERNAL: "${CONTRACTLENS_AI_ALLOW_EXTERNAL:-}"
+      CONTRACTLENS_AI_LOCAL_HOSTS: "${CONTRACTLENS_AI_LOCAL_HOSTS:-}"
       CONTRACTLENS_AI_TOKEN_FILE: /run/secrets/ai_token
-    configs: [{source: ai_token, target: /run/secrets/ai_token, mode: 0444}]
+      CONTRACTLENS_AI_KEY_FILE: /run/secrets/ai_key
+    secrets: [ai_token, ai_key]
     networks: [backend]
 
   mcp:
     profiles: [mcp]
     build: {context: ../.., dockerfile: deploy/docker/python.Dockerfile, args: {PKG: integrations/mcp}}
     image: contractlens/mcp:local
+    restart: unless-stopped
+    init: true
     command: ["contractlens-mcp", "--transport", "streamable-http", "--host", "0.0.0.0", "--api", "http://api:8080", "--public-url", "http://127.0.0.1:8765/mcp"]
     ports: ["127.0.0.1:${CONTRACTLENS_MCP_PORT:-8765}:8765"]
     networks: [frontend]
@@ -112,7 +171,12 @@ networks:
   frontend: {}
 secrets:
   pg_password: {file: ./.pg_password}
-configs:
-  # Shared API <-> AI worker token (empty: the worker accepts unauthenticated calls). The
-  # trailing newline keeps the file a file when the token is unset; both sides trim it.
-  ai_token: {content: "${CONTRACTLENS_AI_TOKEN:-}\n"}
+  # principal:sha256hex[:operator][:exp=UNIXSECONDS], one per line (contractlens-server hash-token).
+  api_tokens: {file: ./.api_tokens}
+  # 32-byte Ed25519 seed (64 hex characters) that signs exported bundles.
+  signing_key: {file: ./.signing_key}
+  # Shared API <-> AI worker bearer token (a file secret: `configs` with inline content cannot
+  # be mounted into the read-only api container).
+  ai_token: {file: ./.ai_token}
+  # Provider API key for an openai-compatible endpoint (an empty file when unused).
+  ai_key: {file: ./.ai_key}

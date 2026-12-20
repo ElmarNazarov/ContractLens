@@ -13,7 +13,7 @@
 //! reading rows written by older versions (for example `doc IS NULL` rows of version 1).
 
 /// The schema version this binary writes and understands.
-pub const SCHEMA_VERSION: i32 = 3;
+pub const SCHEMA_VERSION: i32 = 4;
 
 /// Migrations by version. Statements are idempotent where PostgreSQL allows it, so a
 /// database migrated by a release that recorded versions differently converges.
@@ -51,6 +51,15 @@ pub const MIGRATIONS: &[(i32, &[&str])] = &[
             "CREATE INDEX IF NOT EXISTS cl_deliveries_received ON cl_deliveries (received_at)",
         ],
     ),
+    (
+        4,
+        // Claiming and admission filter active jobs by state: a partial index keeps that set
+        // small however many finished jobs accumulate. Earlier builds created it outside the
+        // versioned schema, so it may exist already.
+        &[
+            "CREATE INDEX IF NOT EXISTS cl_objects_active_jobs ON cl_objects ((body->>'state'), project, id) WHERE kind = 'job' AND body->>'state' IN ('queued', 'running')",
+        ],
+    ),
 ];
 
 /// What a migration run found and did.
@@ -83,7 +92,12 @@ pub async fn check(pool: &sqlx::PgPool) -> Result<Report, String> {
 
 #[cfg(feature = "postgres")]
 async fn run(pool: &sqlx::PgPool, apply: bool) -> Result<Report, String> {
-    let err = |e: sqlx::Error| format!("migration failed: {e}");
+    let err = |e: sqlx::Error| {
+        format!(
+            "migration failed: {}",
+            crate::telemetry::redact(&e.to_string())
+        )
+    };
     let mut tx = pool.begin().await.map_err(err)?;
     sqlx::query(LOCK).execute(&mut *tx).await.map_err(err)?;
     let exists: (bool,) = sqlx::query_as("SELECT to_regclass('cl_schema_version') IS NOT NULL")
@@ -142,15 +156,24 @@ async fn run(pool: &sqlx::PgPool, apply: bool) -> Result<Report, String> {
 /// errors (including a schema newer than this binary).
 pub async fn cli(cfg: &crate::state::Config, check_only: bool) -> i32 {
     let Some(url) = &cfg.database_url else {
-        eprintln!("migrate: no databaseUrl configured (the file store needs no migrations)");
+        tracing::error!(
+            "migrate needs a PostgreSQL databaseUrl (the file store has no migrations)"
+        );
         return 5;
     };
     #[cfg(feature = "postgres")]
     {
-        let pool = match crate::db::PgDb::pool_only(url).await {
+        let pw = match cfg.database_password() {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("migrate: {e}");
+                tracing::error!(error = %crate::telemetry::redact(&e), "migration failed");
+                return 5;
+            }
+        };
+        let pool = match crate::db::PgDb::pool_only(url, pw.as_deref()).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::error!(error = %crate::telemetry::redact(&e), "migration failed");
                 return 5;
             }
         };
@@ -169,7 +192,7 @@ pub async fn cli(cfg: &crate::state::Config, check_only: bool) -> i32 {
                 }
             }
             Err(e) => {
-                eprintln!("migrate: {e}");
+                tracing::error!(error = %crate::telemetry::redact(&e), "migration failed");
                 5
             }
         }
@@ -177,7 +200,7 @@ pub async fn cli(cfg: &crate::state::Config, check_only: bool) -> i32 {
     #[cfg(not(feature = "postgres"))]
     {
         let _ = (url, check_only);
-        eprintln!("migrate: built without PostgreSQL support");
+        tracing::error!("migrate: built without PostgreSQL support");
         5
     }
 }
