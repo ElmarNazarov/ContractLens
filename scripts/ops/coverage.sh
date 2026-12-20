@@ -20,7 +20,7 @@ mkdir -p "$OUT"
 cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro -p contractlens-plugin-gtin --profile wasm --target wasm32-unknown-unknown
 
 cargo "+$NIGHTLY" llvm-cov clean --workspace
-cargo "+$NIGHTLY" llvm-cov --workspace --locked --branch --no-report -- --test-threads 2
+cargo "+$NIGHTLY" llvm-cov --workspace --locked --branch --no-report --no-fail-fast -- --test-threads 2
 cargo "+$NIGHTLY" llvm-cov report --branch --lcov --output-path "$OUT/rust.lcov"
 cargo "+$NIGHTLY" llvm-cov report --branch --json --summary-only --output-path "$OUT/rust-summary.json"
 
