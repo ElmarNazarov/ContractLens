@@ -5,8 +5,16 @@
 //! * `cl_import(ptr, len) -> u64`: input `{"name": ..., "text": ...}`, output `ptr << 32 | len`
 //!   of `{"ok": <SchemaIR entities>}` or `{"error": {"message": ...}}`.
 //!
-//! The plugin returns only `entities` (canonical types); the host computes digests, provenance
-//! and validates every type. Constructs it cannot represent become `opaque`, never dropped.
+//! The plugin returns only `entities` (canonical types), the `root` and informational
+//! `diagnostics` (core diagnostic shape); the host computes digests, provenance and validates
+//! every type. Constructs it cannot represent become `opaque`, never dropped.
+//!
+//! Avro data carries numbers, not text: temporal logical types (`date`, `time-*`,
+//! `timestamp-*`, `local-timestamp-*`) are the integers Avro encodes, with a unit annotation
+//! naming the encoding (`epoch-days`, `epoch-ms`, ...), never RFC 3339 dates or timestamps.
+//! `decimal` on `bytes`/`fixed` is a two's-complement byte string, so it stays opaque. A logical
+//! type that is unknown or does not fit its underlying type is ignored, as the Avro
+//! specification requires: the underlying type is used and an info diagnostic says so.
 use serde_json::{Map, Value, json};
 
 #[unsafe(no_mangle)]
@@ -57,7 +65,26 @@ pub fn run(bytes: &[u8]) -> Result<Value, String> {
         rename_refs(&mut ty, &names);
         ents.insert(names[&full].clone(), ty);
     }
-    Ok(json!({"entities": ents, "root": names[&root]}))
+    Ok(json!({"entities": ents, "root": names[&root], "diagnostics": cx.diags}))
+}
+
+/// The integer type and unit annotation of a temporal Avro logical type on its underlying type
+/// (`int` or `long`); `None` when the pair is not a temporal logical type of the specification.
+fn temporal(underlying: &str, logical: &str) -> Option<(Value, &'static str)> {
+    let int32 = || json!({"kind": "int", "min": i32::MIN, "max": i32::MAX});
+    let int64 = || json!({"kind": "int"});
+    Some(match (underlying, logical) {
+        ("int", "date") => (int32(), "epoch-days"),
+        ("int", "time-millis") => (int32(), "ms-since-midnight"),
+        ("long", "time-micros") => (int64(), "us-since-midnight"),
+        ("long", "timestamp-millis") => (int64(), "epoch-ms"),
+        ("long", "timestamp-micros") => (int64(), "epoch-us"),
+        ("long", "timestamp-nanos") => (int64(), "epoch-ns"),
+        ("long", "local-timestamp-millis") => (int64(), "local-epoch-ms"),
+        ("long", "local-timestamp-micros") => (int64(), "local-epoch-us"),
+        ("long", "local-timestamp-nanos") => (int64(), "local-epoch-ns"),
+        _ => return None,
+    })
 }
 
 /// Entity name of every record full name. Entity names must not contain '.', because
@@ -124,6 +151,12 @@ struct Cx {
     ents: Map<String, Value>,
     records: std::collections::BTreeSet<String>,
     inline: Map<String, Value>,
+    /// Unit annotation of the field type being converted (temporal logical types).
+    unit: Option<&'static str>,
+    /// Informational diagnostics (ignored logical types).
+    diags: Vec<Value>,
+    /// Pointer of the field being converted, for diagnostics.
+    at: String,
 }
 
 /// `(fullname, namespace)` of a named type declared inside namespace `ns`.
@@ -170,9 +203,17 @@ impl Cx {
         let mut fields = vec![];
         for f in s["fields"].as_array().ok_or("record without fields")? {
             let fname = f["name"].as_str().ok_or("field without name")?;
+            self.unit = None;
+            self.at = format!("{name}/{fname}");
             let (ty, nullable) = self.field_type(&f["type"], &ns, depth)?;
             // Avro defaults apply on schema evolution, not to missing JSON fields: required.
-            fields.push(json!({"name": fname, "type": ty, "required": true, "nullable": nullable}));
+            let mut field =
+                json!({"name": fname, "type": ty, "required": true, "nullable": nullable});
+            // The unit of a temporal logical type; on an array it applies to the items.
+            if let Some(u) = self.unit.take() {
+                field["annotations"] = json!({"unit": u});
+            }
+            fields.push(field);
         }
         self.ents.insert(
             name.clone(),
@@ -240,12 +281,16 @@ impl Cx {
             (Some(k @ ("bytes" | "fixed")), Some("decimal")) => {
                 let p = t["precision"].as_u64().ok_or("decimal without precision")?;
                 let s = t["scale"].as_u64().unwrap_or(0);
+                // Avro decimals are two's-complement byte strings (also in Avro's JSON
+                // encoding), not decimal numbers: no canonical decimal describes that data.
                 let d = if p == 0 || p > MAX_DECIMAL_PRECISION || s > p {
                     json!({"kind": "opaque", "reason": format!(
                         "decimal({p},{s}) is outside precision 1..={MAX_DECIMAL_PRECISION} with scale <= precision"
                     )})
                 } else {
-                    json!({"kind": "decimal", "precision": p, "scale": s})
+                    json!({"kind": "opaque", "reason": format!(
+                        "Avro decimal({p},{s}) on {k} is a two's-complement byte string, not a decimal number"
+                    )})
                 };
                 if k == "fixed" {
                     self.named_inline(t, ns, d)
@@ -258,9 +303,10 @@ impl Cx {
                 ns,
                 json!({"kind": "opaque", "reason": "fixed without a supported logical type"}),
             ),
-            (Some("int"), Some("date")) => Ok(json!({"kind": "date"})),
-            (Some("long"), Some("timestamp-millis" | "timestamp-micros")) => {
-                Ok(json!({"kind": "timestamp"}))
+            (Some(u @ ("int" | "long")), Some(l)) if temporal(u, l).is_some() => {
+                let (ty, unit) = temporal(u, l).ok_or("temporal type")?;
+                self.unit = Some(unit);
+                Ok(ty)
             }
             (Some("string"), Some("uuid")) => {
                 Ok(json!({"kind": "identifier", "namespace": "uuid", "maxLen": 36}))
@@ -285,7 +331,20 @@ impl Cx {
             (Some("map"), _) => {
                 Ok(json!({"kind": "opaque", "reason": "Avro maps have unbounded keys"}))
             }
-            (Some(p), _) => self.ty(&json!(p), ns, depth),
+            (Some(p), l) => {
+                if let Some(l) = l {
+                    // Unknown, or not defined on this underlying type: ignored (Avro spec).
+                    self.diags.push(json!({
+                        "code": "AVRO_LOGICAL_TYPE_IGNORED",
+                        "severity": "info",
+                        "path": format!("/{}", self.at),
+                        "message": format!(
+                            "logical type '{l}' is not modeled on '{p}'; the underlying type is used"
+                        ),
+                    }));
+                }
+                self.ty(&json!(p), ns, depth)
+            }
             _ => Err("unrecognised Avro type".into()),
         }
     }
@@ -402,10 +461,93 @@ mod tests {
         assert_eq!(dec(60, 70)["kind"], "opaque");
         assert_eq!(dec(38, 2)["kind"], "opaque");
         assert_eq!(dec(5, 6)["kind"], "opaque");
-        assert_eq!(
-            dec(12, 2),
-            json!({"kind": "decimal", "precision": 12, "scale": 2})
+        // In range too: the data is a two's-complement byte string, never a decimal number.
+        assert_eq!(dec(12, 2)["kind"], "opaque");
+        assert!(
+            dec(12, 2)["reason"]
+                .as_str()
+                .unwrap()
+                .contains("two's-complement")
         );
-        assert_eq!(dec(18, 18)["kind"], "decimal");
+        assert_eq!(dec(18, 18)["kind"], "opaque");
+    }
+
+    fn field(t: Value) -> (Value, Value) {
+        let out =
+            import(json!({"type": "record", "name": "R", "fields": [{"name": "f", "type": t}]}))
+                .unwrap();
+        (
+            out["entities"]["R"]["fields"][0].clone(),
+            out["diagnostics"].clone(),
+        )
+    }
+
+    #[test]
+    fn temporal_logical_types_are_integers_with_a_unit() {
+        let (f, _) = field(json!({"type": "long", "logicalType": "timestamp-millis"}));
+        assert_eq!(f["type"], json!({"kind": "int"}));
+        assert_eq!(f["annotations"]["unit"], "epoch-ms");
+        let (f, _) = field(json!({"type": "long", "logicalType": "timestamp-micros"}));
+        assert_eq!(f["annotations"]["unit"], "epoch-us");
+        let (f, _) = field(json!({"type": "int", "logicalType": "date"}));
+        assert_eq!(
+            f["type"],
+            json!({"kind": "int", "min": i32::MIN, "max": i32::MAX})
+        );
+        assert_eq!(f["annotations"]["unit"], "epoch-days");
+        let (f, _) = field(json!({"type": "int", "logicalType": "time-millis"}));
+        assert_eq!(f["annotations"]["unit"], "ms-since-midnight");
+        // Never the canonical timestamp/date kinds (RFC 3339 strings).
+        for (u, l) in [("long", "timestamp-millis"), ("int", "date")] {
+            let (f, _) = field(json!({"type": u, "logicalType": l}));
+            assert_ne!(f["type"]["kind"], "timestamp");
+            assert_ne!(f["type"]["kind"], "date");
+        }
+        // Nullable unions and arrays keep the unit on the field (it applies to the items).
+        let (f, _) = field(json!(["null", {"type": "long", "logicalType": "timestamp-millis"}]));
+        assert_eq!(f["nullable"], true);
+        assert_eq!(f["annotations"]["unit"], "epoch-ms");
+        let (f, _) =
+            field(json!({"type": "array", "items": {"type": "int", "logicalType": "date"}}));
+        assert_eq!(f["type"]["kind"], "vector");
+        assert_eq!(f["annotations"]["unit"], "epoch-days");
+        // A plain field after a nested record carries no unit of the nested fields.
+        let out = import(json!({"type": "record", "name": "R", "fields": [
+            {"name": "n", "type": {"type": "record", "name": "N", "fields": [
+                {"name": "t", "type": {"type": "long", "logicalType": "timestamp-millis"}}]}},
+            {"name": "x", "type": "long"}
+        ]}))
+        .unwrap();
+        assert!(
+            out["entities"]["R"]["fields"][0]
+                .get("annotations")
+                .is_none()
+        );
+        assert!(
+            out["entities"]["R"]["fields"][1]
+                .get("annotations")
+                .is_none()
+        );
+        assert_eq!(
+            out["entities"]["N"]["fields"][0]["annotations"]["unit"],
+            "epoch-ms"
+        );
+    }
+
+    #[test]
+    fn unknown_logical_types_fall_back_with_an_info_diagnostic() {
+        let (f, d) = field(json!({"type": "long", "logicalType": "x-epoch-weeks"}));
+        assert_eq!(f["type"], json!({"kind": "int"}));
+        assert!(f.get("annotations").is_none());
+        assert_eq!(d[0]["code"], "AVRO_LOGICAL_TYPE_IGNORED");
+        assert_eq!(d[0]["severity"], "info");
+        assert_eq!(d[0]["path"], "/R/f");
+        // A known logical type on the wrong underlying type is ignored the same way.
+        let (f, d) = field(json!({"type": "long", "logicalType": "date"}));
+        assert_eq!(f["type"], json!({"kind": "int"}));
+        assert_eq!(d[0]["code"], "AVRO_LOGICAL_TYPE_IGNORED");
+        // Known, modeled logical types add no diagnostic.
+        let (_, d) = field(json!({"type": "int", "logicalType": "date"}));
+        assert_eq!(d, json!([]));
     }
 }
