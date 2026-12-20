@@ -312,6 +312,8 @@ jobs:
       # rust-toolchain.toml selects 1.100.1; rustup installs it on first use.
       - run: rustup show active-toolchain
       - run: cargo build --locked --release -p contractlens-cli
+      # The doctor and the compile steps of the smoke need the runtime module.
+      - run: cargo build --locked -p contractlens-wasm-runtime --profile wasm --target wasm32-unknown-unknown
       - if: runner.os != 'Windows'
         run: CONTRACTLENS_SOLVER="python:$PWD/verifier/solver-supervisor/z3_runner.py" bash -ec 'bash .github/scripts/check-solver.sh target/release/contractlens; bash scripts/smoke-portable.sh target/release/contractlens'
       - if: runner.os == 'Windows'
