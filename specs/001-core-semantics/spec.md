@@ -28,6 +28,6 @@ Missing is distinct from null; decimals are exact scaled integers; the DSL is de
 ## Known gaps
 
 - CL-FR-07: UnitValue is a number with a checked unit, dimension and currency annotation, not a distinct type (ADR-0005, proposed). Nullable items, charsets and timestamp profiles exist in the type system but no importer produces them.
-- CL-NFR-07: p95 on the 8 vCPU / 32 GiB reference machine was not measured.
+- CL-NFR-07: p95 13.7 ms (preserve_selected) and 24.6 ms (bijective) for a 1000-node mapping. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results.
 
 Non-goals and decisions are recorded in `decisions.md`.

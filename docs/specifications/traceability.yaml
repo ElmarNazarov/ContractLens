@@ -344,8 +344,8 @@ CL-NFR-07:
   stage: 20
   status: implemented
   measurement: unmeasured
-  evidence: [crates/core/src/dsl.rs::enforces_node_limit]
-  gap: "p95 on the 8 vCPU / 32 GiB reference machine was not measured."
+  evidence: [crates/core/src/dsl.rs::enforces_node_limit, bench/perf/results/results.json]
+  gap: "p95 13.7 ms (preserve_selected) and 24.6 ms (bijective) for a 1000-node mapping. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results."
   textSha256: 3eb68ab9247e88b0
 CL-NFR-08:
   feature: specs/012-benchmark
@@ -364,16 +364,16 @@ CL-NFR-10:
   stage: 20
   status: implemented
   measurement: unmeasured
-  evidence: [crates/server/src/worker.rs]
-  gap: "Compile time is reported per job but not benchmarked on reference hardware."
+  evidence: [crates/server/src/worker.rs, bench/perf/results/results.json]
+  gap: "Compile p95 1.23 s cold, 0.25 s cached. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results."
   textSha256: 30e8572baa0e887a
 CL-NFR-11:
   feature: specs/004-compiler-bundles
   stage: 20
   status: implemented
   measurement: unmeasured
-  evidence: [crates/core/src/interp.rs]
-  gap: "Throughput target (10k 1KiB records/s native) not measured."
+  evidence: [crates/core/src/interp.rs, bench/perf/results/results.json]
+  gap: "Native p5 632,488 records/s; WASM 14,183, Python 2,348 and TypeScript 1,397 records/s published separately. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results."
   textSha256: ed06ac95494307f6
 CL-NFR-12:
   feature: specs/004-compiler-bundles
@@ -398,8 +398,8 @@ CL-NFR-15:
   stage: 20
   status: implemented
   measurement: unmeasured
-  evidence: [crates/server/src/api.rs]
-  gap: "Latency under 50 concurrent clients not load-tested."
+  evidence: [crates/server/src/api.rs, bench/perf/results/results.json]
+  gap: "p95 17.6 ms over 85,793 requests with 50 clients and 20 running jobs, no errors, fair queue. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results."
   textSha256: 1d91ceb0588efee7
 CL-NFR-16:
   feature: specs/006-server-api

@@ -25,7 +25,7 @@ Accepted mappings compile to an import-free WASM module executed under fuel and 
 
 ## Known gaps
 
-- CL-NFR-10: Compile time is reported per job but not benchmarked on reference hardware.
-- CL-NFR-11: Throughput target (10k 1KiB records/s native) not measured.
+- CL-NFR-10: Compile p95 1.23 s cold, 0.25 s cached. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results.
+- CL-NFR-11: Native p5 632,488 records/s; WASM 14,183, Python 2,348 and TypeScript 1,397 records/s published separately. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results.
 
 Non-goals and decisions are recorded in `decisions.md`.
