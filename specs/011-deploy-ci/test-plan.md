@@ -17,7 +17,7 @@
 |---|---|---|---|
 | CL-FR-36 | acceptance | CL-T-32 | `crates/server/tests/api.rs`; `.github/workflows/ci.yml`; `deploy/ci/gitlab-ci.yml`; `scripts/e2e.sh` |
 | CL-FR-38 | acceptance | CL-T-33 | `crates/server/tests/api.rs`; `deploy/helm/contractlens`; `scripts/backup.sh` |
-| CL-NFR-18 | gate / measurement | — | `crates/verify/tests/verify.rs`; `scripts/ops/coverage.sh`; `scripts/ops/coverage-policy.json` |
+| CL-NFR-18 | gate / measurement | — | `crates/verify/tests/verify.rs`; `crates/core/tests/coverage_*.rs`; `crates/verify/tests/coverage_*.rs`; `crates/compile/tests/coverage_*.rs`; `scripts/ops/coverage.sh`; `scripts/ops/coverage-policy.json` |
 | CL-NFR-20 | gate / measurement | — | `crates/compile/tests/artifacts.rs`; `SECURITY.md`; `deny.toml`; `.github/scripts/test-deny-policy.sh`; `scripts/ops/sbom.sh` |
 | CL-NFR-21 | gate / measurement | — | `scripts/backup.sh` |
 | CL-NFR-22 | gate / measurement | — | `README.md`; `docs/proof-scope.md`; `docs/compatibility.md`; `docs/guides/install.md`; `docs/guides/upgrade.md`; `scripts/docs-smoke.sh` |

@@ -60,7 +60,7 @@ The status of each contract is listed under `protocols` in `traceability.yaml`.
 
 | Check | Result | Run |
 |---|---|---|
-| Branch coverage (`scripts/ops/coverage.sh`, `cargo-llvm-cov --branch`, pinned nightly) | grammar 70.8%, types 65.7%, encoding 68.2%, authority 85.7%, security 68.4%, Python auth/redaction 75.0% (target 85%; only `authority` meets it) | local container run |
+| Branch coverage (`scripts/ops/coverage.sh`, `cargo-llvm-cov --branch`, pinned nightly) | grammar 90.8%, types 96.0%, encoding 91.1%, security 91.7% (tests of the core, verify and compile crates only, 2026-12-20); authority 85.7%, Python auth/redaction 75.0% (earlier full run, not repeated). Target 85% | local container run |
 | `cargo deny check` | advisories, bans, licenses and sources pass | local container run |
 | `cargo audit` | no vulnerability among 250 crates | same |
 | `pip-audit` (locked Python set) and `npm audit` (web, TypeScript SDK) | no known vulnerability | same |
