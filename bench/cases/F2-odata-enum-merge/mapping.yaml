@@ -1,0 +1,9 @@
+apiVersion: contractlens.io/v1
+name: enum-merge
+source: src#Item
+target: tgt#T
+mode: preserve_selected
+preserve: [id, status]
+mapping:
+  id: {op: field, path: id}
+  state: {op: map_enum, value: {op: field, path: status}, cases: {new: open, paid: open, void: closed}}

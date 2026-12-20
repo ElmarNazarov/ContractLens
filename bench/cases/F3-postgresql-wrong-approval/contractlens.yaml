@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F3-postgresql-wrong-approval",
+ "schemas": {
+  "src": {
+   "file": "src.json"
+  },
+  "tgt": {
+   "file": "tgt.sql"
+  }
+ }
+}

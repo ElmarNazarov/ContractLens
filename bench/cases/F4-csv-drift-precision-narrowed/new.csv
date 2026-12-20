@@ -1,0 +1,1 @@
+id:id,status:enum(new|paid|void),memo:string,amount:decimal(6,2)

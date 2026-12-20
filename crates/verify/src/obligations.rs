@@ -1,15 +1,16 @@
 //! Proof obligations (CL-FR-18..22): generation, SMT checking, witness validation by the
 //! reference interpreter, minimization and empirical fallback.
-use crate::sample::{Gen, Rng};
+use crate::sample::{Rng, SeededGen};
 use crate::smt::{
-    Env, Profile, R, Slot, Smt, StrTable, Sv, Unsupported, and, eq, imp, int, not, or,
+    Env, MAX_SMT_BYTES, Profile, R, Slot, Smt, StrTable, Sv, Unsupported, and, eq, imp, int, not,
+    or,
 };
 use crate::solver::{Answer, Solver, SolverInfo};
 use crate::witness::{Model, terms_of};
-use contractlens_core::decimal::pow10;
+use contractlens_core::decimal::{parse_decimal, pow10};
 use contractlens_core::dsl::Mode;
 use contractlens_core::interp::{RtError, backward_value, complement_value, run_outputs, val_eq};
-use contractlens_core::ir::{PreserveIr, TransformIr};
+use contractlens_core::ir::{InvariantIr, Node, Op, PreserveIr, TransformIr};
 use contractlens_core::schema::Ty;
 use contractlens_core::value::{Value, canonical_json, check_value};
 use serde::{Deserialize, Serialize};
@@ -131,6 +132,10 @@ pub enum Ob {
     TargetValidity,
     /// Preserved path `i` of stage `k` (paths of stage `k` are over its own source).
     Collision(usize, usize),
+    /// Declared invariant or preserved relation `i` of stage `k`: R(input of stage k, output of
+    /// stage k) holds for every legal input of the whole chain. The last field is the kind
+    /// (`invariant` or `relation`).
+    Invariant(usize, usize, &'static str),
     RoundtripLeft,
     RoundtripRight,
     /// The inverse (bijective) or put (lens) is defined on the whole declared target
@@ -150,6 +155,7 @@ impl Ob {
             Ob::Totality => "totality",
             Ob::TargetValidity => "target_validity",
             Ob::Collision(..) => "collision",
+            Ob::Invariant(_, _, kind) => kind,
             Ob::RoundtripLeft => "roundtrip_left",
             Ob::RoundtripRight => "roundtrip_right",
             Ob::InverseTotality => "inverse_totality",
@@ -167,6 +173,17 @@ fn obligations_for(stages: &[TransformIr]) -> Vec<Ob> {
     for (k, st) in stages.iter().enumerate() {
         for i in 0..st.preserve.len() {
             obs.push(Ob::Collision(k, i));
+        }
+    }
+    // So are the declared invariants and preserved relations of every hop (CL-FR-10).
+    for (k, st) in stages.iter().enumerate() {
+        for (i, inv) in st.invariants.iter().enumerate() {
+            let kind = if inv.id.starts_with("relation:") {
+                "relation"
+            } else {
+                "invariant"
+            };
+            obs.push(Ob::Invariant(k, i, kind));
         }
     }
     if stages.len() == 1 {
@@ -208,6 +225,12 @@ fn ob_id(stages: &[TransformIr], ob: &Ob) -> String {
             "collision@stage{k}:{}",
             path_str(&stages[*k].preserve[*i].path)
         ),
+        Ob::Invariant(0, i, _) => stages[0].invariants[*i].id.clone(),
+        Ob::Invariant(k, i, kind) => {
+            let id = &stages[*k].invariants[*i].id;
+            let name = id.split_once(':').map_or(id.as_str(), |(_, n)| n);
+            format!("{kind}@stage{k}:{name}")
+        }
         Ob::HopLaw(k, kind) => format!("{kind}@stage{k}"),
         o => o.kind().to_string(),
     }
@@ -246,6 +269,20 @@ fn path_has_opaque(ty: &Ty, path: &[String]) -> bool {
     has_opaque(cur)
 }
 
+/// True when an invariant reads an opaque part of the source or target: neither the runtime
+/// nor the encoding materializes it, so the invariant would be judged on a value nobody sees.
+fn reads_opaque(inv: &InvariantIr, st: &TransformIr) -> bool {
+    let operands = contractlens_core::invariant::operand_type(&st.source, &st.target);
+    let mut found = false;
+    inv.node.walk(&mut |n| {
+        found |= has_opaque(&n.ty);
+        if let Op::Field { path } = &n.op {
+            found |= path_has_opaque(&operands, path);
+        }
+    });
+    found
+}
+
 pub struct Verifier<'a> {
     pub solver: Option<&'a Solver>,
     pub profile: Profile,
@@ -253,7 +290,8 @@ pub struct Verifier<'a> {
     pub seed: u64,
     pub minimize: bool,
     pub keep_smt: bool,
-    /// Cooperative cancellation, checked before each obligation.
+    /// Cooperative cancellation, checked before each obligation; it also kills a running
+    /// solver process.
     pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Progress callback: (obligation index, total, result).
     pub on_result: Option<Box<dyn Fn(usize, usize, &ObligationResult) + Send + Sync + 'a>>,
@@ -288,10 +326,12 @@ impl<'a> Verifier<'a> {
         for (n, ob) in obs.iter().enumerate() {
             let id = ob_id(stages, ob);
             let t0 = Instant::now();
-            let cancelled = self
-                .cancel
-                .as_ref()
-                .is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst));
+            let is_cancelled = || {
+                self.cancel
+                    .as_ref()
+                    .is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst))
+            };
+            let cancelled = is_cancelled();
             let pre = ctx.precondition(ob, &id);
             let mut r = if cancelled {
                 unknown(&id, ob, "verification was cancelled")
@@ -326,7 +366,11 @@ impl<'a> Verifier<'a> {
             }
             // Obligations outside the model (see `precondition`) get no empirical run: the
             // interpreter sees the same gap (or the property is not encoded at all).
-            if r.status == Status::Unknown && *ob != Ob::DomainSat && !cancelled && pre.is_none() {
+            if r.status == Status::Unknown
+                && *ob != Ob::DomainSat
+                && !is_cancelled()
+                && pre.is_none()
+            {
                 let (e, stopped) = crate::plugin_ops::observed(|| self.empirical(&ctx, ob));
                 r.empirical = e;
                 if let (Some(why), Some(reason)) = (stopped, r.reason.as_mut()) {
@@ -433,6 +477,14 @@ impl<'a> Verifier<'a> {
             narrowed: dedup(q.smt.narrowed.clone()),
             over_approximated: dedup(q.smt.over_approx.clone()),
         };
+        if text.len() > MAX_SMT_BYTES {
+            base.smt = None;
+            base.reason = Some(format!(
+                "the encoding exceeds the size cap of the proof profile ({} bytes, at most {MAX_SMT_BYTES})",
+                text.len()
+            ));
+            return base;
+        }
         let Some(solver) = self.solver else {
             base.reason = Some("no SMT solver available".into());
             return base;
@@ -441,13 +493,23 @@ impl<'a> Verifier<'a> {
         for (s, t) in &q.inputs {
             terms_of(s, t, &mut terms);
         }
-        match solver.check(
+        let cancel = self.cancel.as_deref();
+        match solver.check_with(
             &text,
             &terms,
             self.profile.timeout_ms,
             self.profile.memory_mb,
             None,
+            cancel,
         ) {
+            // The violation query is unsatisfiable, but parts of the declared type were skipped
+            // (as the runtime guard skips them): validity is not claimed over them.
+            Answer::Unsat if claims_validity(ob) && !q.smt.unchecked.is_empty() => {
+                base.reason = Some(format!(
+                    "outside the certified fragment: {}",
+                    dedup(q.smt.unchecked.clone()).join("; ")
+                ));
+            }
             Answer::Unsat => {
                 base.status = if *ob == Ob::DomainSat {
                     Status::InvalidDomain
@@ -463,7 +525,9 @@ impl<'a> Verifier<'a> {
             }
             Answer::Unknown(why) => base.reason = Some(why),
             Answer::Sat(vals) => {
-                let mut vals = vals;
+                // Best model first; the original one is kept in case the minimized one does not
+                // decode or is not confirmed.
+                let mut models = vec![vals];
                 if self.minimize && *ob != Ob::DomainSat && !q.numeric.is_empty() {
                     let obj = format!(
                         "(+ 0 {})",
@@ -473,54 +537,68 @@ impl<'a> Verifier<'a> {
                             .collect::<Vec<_>>()
                             .join(" ")
                     );
-                    if let Answer::Sat(v2) = solver.check(
+                    if let Answer::Sat(v2) = solver.check_with(
                         &text,
                         &terms,
                         self.profile.timeout_ms.min(10_000),
                         self.profile.memory_mb,
                         Some(&obj),
+                        cancel,
                     ) {
-                        vals = v2;
+                        models.insert(0, v2);
                     }
                 }
-                let model = Model::new(&terms, vals, &ctx.strings);
-                let inputs: Vec<Value> = q.inputs.iter().map(|(s, t)| model.decode(s, t)).collect();
-                if *ob == Ob::DomainSat {
-                    let ok = check_value(&inputs[0], &ctx.stages[0].source, "").is_ok();
-                    base.status = if ok { Status::Proved } else { Status::Unknown };
-                    base.witness = Some(Witness {
-                        inputs: inputs.iter().map(Value::to_witness_json).collect(),
-                        observed: serde_json::Value::Null,
-                        explanation: "example of a legal source value".into(),
-                        validated: ok,
-                    });
-                    if !ok {
-                        base.reason = Some(
-                            "example rejected by the domain guard (over-approximated constraint)"
-                                .into(),
-                        );
-                    }
-                    return base;
-                }
-                match ctx.violates(ob, &inputs) {
-                    Some((observed, explanation)) => {
-                        base.status = Status::Counterexample;
-                        base.witness = Some(Witness {
+                for vals in models {
+                    let model = Model::new(&terms, vals, &ctx.strings);
+                    let decoded: Result<Vec<Value>, String> =
+                        q.inputs.iter().map(|(s, t)| model.decode(s, t)).collect();
+                    let inputs = match decoded {
+                        Ok(i) => i,
+                        Err(e) => {
+                            // Never a counterexample built from substituted defaults.
+                            if base.reason.is_none() {
+                                base.reason =
+                                    Some(format!("the solver model could not be decoded: {e}"));
+                            }
+                            continue;
+                        }
+                    };
+                    let witness = |observed, explanation: String, validated| {
+                        Some(Witness {
                             inputs: inputs.iter().map(Value::to_witness_json).collect(),
                             observed,
                             explanation,
-                            validated: true,
-                        });
+                            validated,
+                        })
+                    };
+                    if *ob == Ob::DomainSat {
+                        let ok = check_value(&inputs[0], &ctx.stages[0].source, "").is_ok();
+                        base.status = if ok { Status::Proved } else { Status::Unknown };
+                        base.witness = witness(
+                            serde_json::Value::Null,
+                            "example of a legal source value".into(),
+                            ok,
+                        );
+                        if !ok {
+                            base.reason = Some(
+                                "example rejected by the domain guard (over-approximated constraint)"
+                                    .into(),
+                            );
+                        }
+                        return base;
                     }
-                    None => {
-                        base.reason = Some("solver model was not confirmed by the reference interpreter (spurious witness)".into());
-                        base.witness = Some(Witness {
-                            inputs: inputs.iter().map(Value::to_witness_json).collect(),
-                            observed: serde_json::Value::Null,
-                            explanation: "unconfirmed candidate".into(),
-                            validated: false,
-                        });
+                    if let Some((observed, explanation)) = ctx.violates(ob, &inputs) {
+                        base.status = Status::Counterexample;
+                        base.reason = None;
+                        base.witness = witness(observed, explanation, true);
+                        return base;
                     }
+                    base.reason = Some("solver model was not confirmed by the reference interpreter (spurious witness)".into());
+                    base.witness = witness(
+                        serde_json::Value::Null,
+                        "unconfirmed candidate".into(),
+                        false,
+                    );
                 }
             }
         }
@@ -532,10 +610,13 @@ impl<'a> Verifier<'a> {
         if self.samples == 0 {
             return None;
         }
-        let lits = ctx.strings.lits.clone();
-        let mut g = Gen {
+        // Branch-guided: the mapping's own constants are preferred, and lists longer than the
+        // proof profile bound are drawn where the schema allows them (spec §8.2).
+        let mut g = SeededGen {
             rng: Rng::new(self.seed),
-            literals: &lits,
+            literals: &ctx.strings.lits,
+            numbers: &ctx.numbers,
+            beyond: Some(self.profile.max_vector_items),
         };
         let src = &ctx.stages[0].source;
         let mut n = 0;
@@ -660,6 +741,31 @@ fn unmodeled_on(stages: &[TransformIr], side: &str) -> Vec<String> {
     )
 }
 
+/// Obligations whose PROVED status says that a produced value is valid for a declared type.
+fn claims_validity(ob: &Ob) -> bool {
+    matches!(
+        ob,
+        Ob::TargetValidity | Ob::InverseTotality | Ob::LensPutGet
+    )
+}
+
+/// Exact numeric constants of an expression as (units, scale).
+fn collect_numbers(n: &Node, out: &mut Vec<(i128, u32)>) {
+    n.walk(&mut |x| {
+        let Op::Lit { value } = &x.op else { return };
+        let text = match value {
+            serde_json::Value::Number(v) => v.to_string(),
+            serde_json::Value::String(v) if matches!(x.ty, Ty::Decimal { .. }) => v.clone(),
+            _ => return,
+        };
+        if let Ok(c) = parse_decimal(&text)
+            && !out.contains(&c)
+        {
+            out.push(c);
+        }
+    });
+}
+
 fn dedup(mut v: Vec<String>) -> Vec<String> {
     v.sort();
     v.dedup();
@@ -777,13 +883,20 @@ struct Query {
 struct Ctx<'s> {
     stages: &'s [TransformIr],
     strings: StrTable,
+    /// Numeric constants of the mappings and their invariants (empirical test seeds).
+    numbers: Vec<(i128, u32)>,
 }
 
 fn numeric_vars(v: &Sv, out: &mut Vec<String>) {
     match v {
         Sv::N { t, .. } if t.starts_with('v') => out.push(t.clone()),
         Sv::Rec(m) => m.values().for_each(|s| numeric_vars(&s.v, out)),
-        Sv::Vec { items, .. } => items.iter().for_each(|s| numeric_vars(&s.v, out)),
+        Sv::Vec { len, items } => {
+            if len.starts_with('v') {
+                out.push(len.clone());
+            }
+            items.iter().for_each(|s| numeric_vars(&s.v, out));
+        }
         _ => {}
     }
 }
@@ -796,14 +909,43 @@ fn present(v: Sv) -> Slot {
     }
 }
 
+/// Mirror of `InvariantIr::holds`: the invariant evaluates, without error, to `true`. Missing,
+/// null, false and evaluation errors are violations.
+pub(crate) fn encode_invariant(smt: &mut Smt, inv: &InvariantIr, operands: &Slot) -> R<String> {
+    let mut env = Env {
+        input: operands,
+        complement: None,
+        items: vec![],
+    };
+    let r = smt.encode(&inv.node, &mut env)?;
+    let Sv::B(value) = &r.slot.v else {
+        return Err(Unsupported {
+            at: inv.at.clone(),
+            reason: "the invariant does not evaluate to a boolean".into(),
+        });
+    };
+    Ok(and(&[
+        not(&r.err),
+        r.slot.pres.clone(),
+        not(&r.slot.null),
+        value.clone(),
+    ]))
+}
+
 impl<'s> Ctx<'s> {
     fn new(stages: &'s [TransformIr]) -> Self {
         let mut strings = StrTable::new();
+        let mut numbers = vec![];
         for st in stages {
             strings.collect_ty(&st.source);
             strings.collect_ty(&st.target);
             for o in st.outputs.iter().chain(st.inverse.iter().flatten()) {
                 strings.collect_node(&o.node);
+                collect_numbers(&o.node, &mut numbers);
+            }
+            for inv in &st.invariants {
+                strings.collect_node(&inv.node);
+                collect_numbers(&inv.node, &mut numbers);
             }
             if let Some(c) = &st.complement {
                 strings.collect_ty(&c.ty);
@@ -818,7 +960,11 @@ impl<'s> Ctx<'s> {
                 }
             }
         }
-        Ctx { stages, strings }
+        Ctx {
+            stages,
+            strings,
+            numbers,
+        }
     }
 
     /// Obligations that cannot be modelled faithfully are UNKNOWN before any solving: they
@@ -857,6 +1003,16 @@ impl<'s> Ctx<'s> {
                             "outside the certified fragment: preserved path '{}' has an opaque or unsupported schema part that the proof does not model",
                             path_str(p)
                         ),
+                    )
+                })
+            }
+            Ob::Invariant(k, i, _) => {
+                let st = &self.stages[*k];
+                reads_opaque(&st.invariants[*i], st).then(|| {
+                    unknown(
+                        id,
+                        ob,
+                        "outside the certified fragment: the invariant reads an opaque or unsupported schema part that the proof does not model",
                     )
                 })
             }
@@ -1069,6 +1225,22 @@ impl<'s> Ctx<'s> {
                 inputs.push((x1, ir.source.clone()));
                 inputs.push((x2, ir.source.clone()));
             }
+            Ob::Invariant(k, i, _) => {
+                let x = Self::declare_input(&mut smt, &ir.source, "")?;
+                let (y, err, _, hops) = self.forward_hops(&mut smt, &x)?;
+                smt.assert(not(&err));
+                // R(input of hop k, output of hop k); the output of a hop is the next input.
+                let operands = present(Sv::Rec(BTreeMap::from([
+                    (InvariantIr::SRC.to_string(), hops[*k].clone()),
+                    (
+                        InvariantIr::OUT.to_string(),
+                        hops.get(k + 1).unwrap_or(&y).clone(),
+                    ),
+                ])));
+                let holds = encode_invariant(&mut smt, &self.stages[*k].invariants[*i], &operands)?;
+                smt.assert(not(&holds));
+                inputs.push((x, ir.source.clone()));
+            }
             Ob::RoundtripLeft => {
                 let x = Self::declare_input(&mut smt, &ir.source, "")?;
                 let (y, e, _) = self.forward(&mut smt, &x)?;
@@ -1232,6 +1404,41 @@ impl<'s> Ctx<'s> {
                     ))
                 } else {
                     None
+                }
+            }
+            Ob::Invariant(k, i, kind) => {
+                let x = &inputs[0];
+                if !in_d(x) {
+                    return None;
+                }
+                run_chain(self.stages, x).ok()?;
+                let src = run_chain(&self.stages[..*k], x).ok()?;
+                let out = run_chain(&self.stages[..=*k], x).ok()?;
+                let inv = &self.stages[*k].invariants[*i];
+                let name = inv.id.split_once(':').map_or(inv.id.as_str(), |(_, n)| n);
+                let what = if *kind == "relation" {
+                    format!("the declared relation of preserved field '{name}'")
+                } else {
+                    format!("the declared invariant '{name}'")
+                };
+                let at = if self.stages.len() > 1 {
+                    format!(" of stage {k}")
+                } else {
+                    String::new()
+                };
+                match inv.holds(&src, &out) {
+                    Ok(true) => None,
+                    Ok(false) => Some((
+                        out.to_witness_json(),
+                        format!("{what}{at} does not hold between this input and its output"),
+                    )),
+                    Err(e) => Some((
+                        out.to_witness_json(),
+                        format!(
+                            "{what}{at} cannot be evaluated for this input and its output ({} at {})",
+                            e.code, e.at
+                        ),
+                    )),
                 }
             }
             Ob::InverseTotality if ir.mode == Mode::Lens => {

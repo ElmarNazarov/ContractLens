@@ -1,13 +1,19 @@
 name: release
-# Release pipeline (spec §14 release checklist, §17.4; CL-NFR-20, SD-09).
+# Release pipeline (spec §14 release checklist, §15 stage 21, §17.4; CL-FR-39, CL-NFR-20, SD-09).
 #
-# It stays a DRY RUN until the maintainer turns publishing on: the `publish` job runs only for a v* tag
-# when the repository variable CONTRACTLENS_RELEASE_ENABLED is "true", and only after the protected
-# `release` environment approves it. Signing is keyless (Sigstore, GitHub OIDC) and build provenance
-# comes from GitHub artifact attestations, so no signing key or registry secret lives in this file.
-# Before enabling it the maintainer must: create the `release` environment with required reviewers,
-# decide the signing identity policy (docs/guides/install.md "Verify a release"), and choose the image
-# registry (CONTRACTLENS_REGISTRY variable). The release is always created as a draft.
+# Every run builds, signs and verifies a complete release in the `dry-run` job, with a throwaway key and a
+# registry that lives only in that job: it needs no secret and publishes nothing. The `publish` job runs
+# only for a v* tag when the repository variable CONTRACTLENS_RELEASE_ENABLED is "true", and only after the
+# protected `release` environment approves it. It signs keylessly (Sigstore, GitHub OIDC) and adds build
+# provenance (GitHub attestations). The release is always created as a draft.
+#
+# Before enabling it the maintainer must:
+#  - create the `release` environment with required reviewers;
+#  - set the variable CONTRACTLENS_REGISTRY (image prefix, for example ghcr.io/<owner>/contractlens). For a
+#    registry other than ghcr.io, add CONTRACTLENS_REGISTRY_USERNAME and CONTRACTLENS_REGISTRY_PASSWORD as
+#    secrets of that environment;
+#  - confirm the signing identity policy (docs/guides/install.md "Verify a release").
+# The Python and npm packages are release files only; nothing here publishes to PyPI or npm.
 on:
   push: {tags: ["v*"]}
   workflow_dispatch:
@@ -17,63 +23,139 @@ permissions: {contents: read}
 concurrency: {group: "release-${{ github.ref }}", cancel-in-progress: false}
 
 jobs:
-  build:
+  # One commit and one version for every job, and the release gates that need no running stack.
+  prepare:
     runs-on: ubuntu-24.04
-    container: {image: "rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"}
-    env: {CONTRACTLENS_SOLVER: z3}
-    defaults: {run: {shell: bash}}
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.meta.outputs.commit }}
+      epoch: ${{ steps.meta.outputs.epoch }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {ref: "${{ inputs.ref || github.ref }}"}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.13"}
+      - id: meta
+        env: {TAG: "${{ github.event_name == 'push' && github.ref_name || '' }}"}
+        run: |
+          python scripts/release/check_versions.py ${TAG:+--tag "$TAG"}
+          {
+            echo "version=${TAG:-v0.0.0-dev.g$(git rev-parse --short HEAD)}"
+            echo "commit=$(git rev-parse HEAD)"
+            echo "epoch=$(git log -1 --format=%ct)"
+          } >> "$GITHUB_OUTPUT"
+      # Fails until every requirement is accepted by the maintainer (SD-09). A manual dry run reports it
+      # and goes on; a tag stops here.
+      - run: pip install uv==0.14.0
+      - continue-on-error: ${{ github.event_name != 'push' }}
+        run: uv run --frozen python scripts/spec/check.py --release
+
+  # The WASM runtime is built once. Its digest is baked into every binary, and require-runtime-pin makes the
+  # binaries refuse any other runtime (crates/compile/src/runtime.rs).
+  linux:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    container: {image: "rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"}
+    env: {CONTRACTLENS_SOLVER: z3, STAGE: "contractlens-${{ needs.prepare.outputs.version }}-x86_64-linux", EPOCH: "${{ needs.prepare.outputs.epoch }}"}
+    defaults: {run: {shell: bash}}
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 python3 python3-venv nodejs npm git ca-certificates
       - run: npm install -g --no-audit --no-fund npm@10.9.11  # `npm sbom` needs npm >= 10
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with: {ref: "${{ inputs.ref || github.ref }}", fetch-depth: 0}
-      - id: meta
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          echo "version=$(git describe --tags --always)" >> "$GITHUB_OUTPUT"
+        with: {ref: "${{ needs.prepare.outputs.commit }}"}
       - run: rustup target add wasm32-unknown-unknown
-      # The audited WASM runtime digest is baked into the CLI and server (crates/compile/src/runtime.rs):
-      # a release binary refuses any other runtime instead of only warning.
       - run: |
           cargo build --locked -p contractlens-wasm-runtime -p contractlens-plugin-avro -p contractlens-plugin-gtin --profile wasm --target wasm32-unknown-unknown
-          wasm=target/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm
-          echo "CONTRACTLENS_RUNTIME_SHA256=$(sha256sum "$wasm" | cut -d' ' -f1)" >> "$GITHUB_ENV"
-      - run: cargo build --locked --release -p contractlens-cli -p contractlens-server
+          mkdir -p runtime dist
+          cp target/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm runtime/contractlens_runtime.wasm
+          cp target/wasm32-unknown-unknown/wasm/contractlens_plugin_avro.wasm target/wasm32-unknown-unknown/wasm/contractlens_plugin_gtin.wasm runtime/
+          (cd runtime && sha256sum contractlens_runtime.wasm > RUNTIME_SHA256 && cat RUNTIME_SHA256)
+          echo "CONTRACTLENS_RUNTIME_SHA256=$(cut -d' ' -f1 runtime/RUNTIME_SHA256)" >> "$GITHUB_ENV"
+      - run: cargo build --locked --release -p contractlens-cli -p contractlens-server --features contractlens-compile/require-runtime-pin
       - run: |
-          v="${{ steps.meta.outputs.version }}"
-          mkdir -p dist
-          stage="contractlens-$v-x86_64-linux"
-          mkdir -p "$stage"
-          cp target/release/contractlens target/release/contractlens-server "$stage/"
-          cp target/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm "$stage/contractlens_runtime.wasm"
-          cp target/wasm32-unknown-unknown/wasm/contractlens_plugin_avro.wasm "$stage/"
-          cp target/wasm32-unknown-unknown/wasm/contractlens_plugin_gtin.wasm "$stage/"
-          for f in LICENSE NOTICE README.md CHANGELOG.md; do if [ -f "$f" ]; then cp "$f" "$stage/"; fi; done
-          echo "$CONTRACTLENS_RUNTIME_SHA256  contractlens_runtime.wasm" > "$stage/RUNTIME_SHA256"
-          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -czf "dist/$stage.tar.gz" "$stage"
-      - run: python3 -m venv /opt/tools && /opt/tools/bin/pip install --no-cache-dir uv==0.14.0 && cargo install --locked cargo-cyclonedx@0.5.10
-      - run: UV=/opt/tools/bin/uv bash scripts/ops/sbom.sh dist/sbom
+          mkdir "$STAGE"
+          cp target/release/contractlens target/release/contractlens-server runtime/* LICENSE README.md "$STAGE/"
+          for f in NOTICE CHANGELOG.md; do [ ! -f "$f" ] || cp "$f" "$STAGE/"; done
+          rm -rf target/wasm32-unknown-unknown  # the binary must find the runtime shipped beside it
+          bash .github/scripts/check-solver.sh "$PWD/$STAGE/contractlens"
+          bash scripts/smoke-portable.sh "$PWD/$STAGE/contractlens"
+          python3 scripts/release/archive.py "$STAGE" "dist/$STAGE.tar.gz" --mtime "$EPOCH"
       - run: |
-          cd dist
-          tar -czf sbom.tar.gz sbom && rm -rf sbom
-          sha256sum -- *.tar.gz > SHA256SUMS
-          cat SHA256SUMS
-      # Release gates that do not need a running stack. `check.py --release` fails until every requirement
-      # is accepted by the maintainer (SD-09); a dry run reports it without stopping.
-      - id: gates
-        continue-on-error: ${{ github.event_name != 'push' }}
-        run: |
-          /opt/tools/bin/uv run --frozen python scripts/spec/check.py --release
+          python3 -m venv /opt/tools && /opt/tools/bin/pip install --no-cache-dir uv==0.14.0
+          cargo install --locked cargo-cyclonedx@0.5.10
+          curl -fsSL -o /tmp/syft.tgz https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz
+          echo "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8  /tmp/syft.tgz" | sha256sum -c - && tar -xzf /tmp/syft.tgz -C /usr/local/bin syft
+          UV=/opt/tools/bin/uv bash scripts/ops/sbom.sh sbom
+          python3 scripts/release/archive.py sbom dist/sbom.tar.gz --mtime "$EPOCH"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
-        with: {name: dist, path: dist/}
+        with: {name: runtime, path: runtime/}
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with: {name: dist-linux, path: dist/}
 
-  images:
+  # macOS arm64 and Windows x86_64 CLI: smoke level, never "certified" (docs/compatibility.md). Z3 comes from
+  # the z3-solver wheel through the bundled z3_runner.py (ADR 0002).
+  cli:
+    needs: [prepare, linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-14, target: aarch64-macos}
+          - {os: windows-2025, target: x86_64-windows}
+    runs-on: ${{ matrix.os }}
+    env: {STAGE: "contractlens-${{ needs.prepare.outputs.version }}-${{ matrix.target }}", EPOCH: "${{ needs.prepare.outputs.epoch }}", CONTRACTLENS_PYTHON: python, PYTHON: python}
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {ref: "${{ needs.prepare.outputs.commit }}"}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.13"}
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with: {name: runtime, path: runtime}
+      - run: pip install z3-solver==4.13.3.0
+      - run: |
+          CONTRACTLENS_RUNTIME_SHA256="$(cut -d' ' -f1 runtime/RUNTIME_SHA256)"
+          export CONTRACTLENS_RUNTIME_SHA256
+          cargo build --locked --release -p contractlens-cli --features contractlens-compile/require-runtime-pin
+          mkdir "$STAGE" dist
+          if [ "$RUNNER_OS" = Windows ]; then cp target/release/contractlens.exe "$STAGE/"; else cp target/release/contractlens "$STAGE/"; fi
+          cp runtime/* verifier/solver-supervisor/z3_runner.py LICENSE README.md "$STAGE/"
+          for f in NOTICE CHANGELOG.md; do [ ! -f "$f" ] || cp "$f" "$STAGE/"; done
+          python scripts/release/archive.py "$STAGE" "dist/$STAGE.tar.gz" --mtime "$EPOCH"
+      - if: runner.os != 'Windows'
+        run: CONTRACTLENS_SOLVER="python:$PWD/$STAGE/z3_runner.py" bash scripts/smoke-portable.sh "$PWD/$STAGE/contractlens"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = Join-Path $PWD $env:STAGE
+          $env:CONTRACTLENS_SOLVER = "python:" + (Join-Path $stage "z3_runner.py")
+          ./scripts/smoke-portable.ps1 -Cli (Join-Path $stage "contractlens.exe")
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with: {name: "dist-${{ matrix.target }}", path: dist/}
+
+  packages:
+    needs: prepare
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with: {ref: "${{ inputs.ref || github.ref }}"}
+        with: {ref: "${{ needs.prepare.outputs.commit }}"}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.13"}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with: {node-version: "22"}
+      - run: pip install uv==0.14.0 && bash scripts/release/build-packages.sh dist
+        env: {SOURCE_DATE_EPOCH: "${{ needs.prepare.outputs.epoch }}"}
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with: {name: dist-packages, path: dist/}
+
+  # Linux x86_64 images, scanned, with CycloneDX and SPDX SBOMs. The publish job pushes these exact images.
+  images:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {ref: "${{ needs.prepare.outputs.commit }}"}
       - run: |
           docker build -f deploy/docker/server.Dockerfile -t contractlens/server:release .
           docker build -f deploy/docker/web.Dockerfile -t contractlens/web:release .
@@ -82,45 +164,109 @@ jobs:
       - run: |
           mkdir -p images
           for img in server web mcp ai-worker; do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03 \
-              "contractlens/$img:release" -o cyclonedx-json > "images/image-$img.cdx.json"
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03 \
-              "contractlens/$img:release" -o spdx-json > "images/image-$img.spdx.json"
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            for format in cyclonedx-json=cdx spdx-json=spdx; do
+              docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+                anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03 \
+                "contractlens/$img:release" -o "${format%=*}" > "images/image-$img.${format#*=}.json"
+            done
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/.trivyignore:/work/.trivyignore:ro" -w /work \
               aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
-              image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --no-progress "contractlens/$img:release" || exit 1
+              image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --no-progress "contractlens/$img:release"
           done
           python3 .github/scripts/check_sbom.py images/*.json
+      - run: docker save contractlens/server:release contractlens/web:release contractlens/mcp:release contractlens/ai-worker:release | gzip > images/images.tar.gz
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
-        with: {name: image-sboms, path: images/}
+        with: {name: images, path: images/, retention-days: 7}
+
+  # The complete release with a throwaway key and registry, checked by the same script users run.
+  dry-run:
+    needs: [prepare, linux, cli, packages, images]
+    runs-on: ubuntu-24.04
+    services:
+      registry:
+        image: registry:3@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
+        ports: ["5000:5000"]
+    defaults: {run: {shell: bash}}
+    env: {EPOCH: "${{ needs.prepare.outputs.epoch }}", VERSION: "${{ needs.prepare.outputs.version }}"}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {ref: "${{ needs.prepare.outputs.commit }}"}
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with: {pattern: "dist-*", path: dist, merge-multiple: true}
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with: {name: images, path: images}
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with: {version: v4.3.3}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: {cosign-release: v3.1.7}
+      - run: |
+          docker load -i images/images.tar.gz && rm images/images.tar.gz
+          python3 scripts/release/archive.py images dist/image-sboms.tar.gz --mtime "$EPOCH"
+          export COSIGN_PASSWORD=""
+          cosign generate-key-pair --output-key-prefix "$RUNNER_TEMP/dry-run"
+          cosign signing-config create --out "$RUNNER_TEMP/offline.json"
+          bash scripts/release/assemble.sh dist localhost:5000/contractlens "$VERSION" images --key "$RUNNER_TEMP/dry-run" --signing-config "$RUNNER_TEMP/offline.json"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with: {name: release-dry-run, path: dist/}
 
   publish:
-    needs: [build, images]
+    needs: [prepare, dry-run]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.CONTRACTLENS_RELEASE_ENABLED == 'true'
     runs-on: ubuntu-24.04
     environment: release
     permissions:
       contents: write       # draft release
+      packages: write       # images on ghcr.io
       id-token: write       # Sigstore keyless signing and attestations
       attestations: write
+    defaults: {run: {shell: bash}}
+    env:
+      EPOCH: ${{ needs.prepare.outputs.epoch }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      REGISTRY: ${{ vars.CONTRACTLENS_REGISTRY }}
+      CERTIFICATE_IDENTITY: https://github.com/${{ github.workflow_ref }}
+      CERTIFICATE_OIDC_ISSUER: https://token.actions.githubusercontent.com
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {ref: "${{ needs.prepare.outputs.commit }}", persist-credentials: false}
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
-        with: {name: dist, path: dist}
+        with: {pattern: "dist-*", path: dist, merge-multiple: true}
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
-        with: {name: image-sboms, path: dist/images}
-      - run: cd dist && sha256sum -c SHA256SUMS
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with: {subject-path: "dist/*.tar.gz"}
+        with: {name: images, path: images}
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with: {version: v4.3.3}
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with: {cosign-release: v3.1.7}
-      - run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
-      - run: bash scripts/release/verify.sh dist --certificate-identity "https://github.com/${{ github.workflow_ref }}" --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      # The GitHub token is only ever sent to ghcr.io.
+      - env:
+          REGISTRY_USERNAME: ${{ secrets.CONTRACTLENS_REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.CONTRACTLENS_REGISTRY_PASSWORD }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          host="${REGISTRY%%/*}"
+          if [ "$host" = ghcr.io ] && [ -z "$REGISTRY_PASSWORD" ]; then REGISTRY_USERNAME="$GITHUB_ACTOR" REGISTRY_PASSWORD="$GITHUB_TOKEN"; fi
+          if [ "$host" = "$REGISTRY" ] || [ -z "$REGISTRY_USERNAME" ] || [ -z "$REGISTRY_PASSWORD" ]; then
+            echo "::error::set the variable CONTRACTLENS_REGISTRY (host/prefix) and, outside ghcr.io, the registry secrets"; exit 1
+          fi
+          printf %s "$REGISTRY_PASSWORD" | docker login "$host" --username "$REGISTRY_USERNAME" --password-stdin
+      - id: assemble
+        run: |
+          docker load -i images/images.tar.gz && rm images/images.tar.gz
+          python3 scripts/release/archive.py images dist/image-sboms.tar.gz --mtime "$EPOCH"
+          bash scripts/release/assemble.sh dist "$REGISTRY" "$VERSION" images
+          while read -r ref; do name="${ref%@*}"; echo "${name##*/}=${ref#*@}" >> "$GITHUB_OUTPUT"; done < dist/images.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: {subject-checksums: dist/SHA256SUMS}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: {subject-name: "${{ vars.CONTRACTLENS_REGISTRY }}/server", subject-digest: "${{ steps.assemble.outputs.server }}", push-to-registry: true}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: {subject-name: "${{ vars.CONTRACTLENS_REGISTRY }}/web", subject-digest: "${{ steps.assemble.outputs.web }}", push-to-registry: true}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: {subject-name: "${{ vars.CONTRACTLENS_REGISTRY }}/mcp", subject-digest: "${{ steps.assemble.outputs.mcp }}", push-to-registry: true}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: {subject-name: "${{ vars.CONTRACTLENS_REGISTRY }}/ai-worker", subject-digest: "${{ steps.assemble.outputs.ai-worker }}", push-to-registry: true}
       - env: {GH_TOKEN: "${{ github.token }}"}
         run: |
-          tar -czf dist/image-sboms.tar.gz -C dist images && rm -rf dist/images
-          gh release create "${{ github.ref_name }}" --draft --verify-tag --title "${{ github.ref_name }}" \
-            --notes "Draft created by the release workflow. Verify with scripts/release/verify.sh before publishing." \
-            dist/*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sigstore.json
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$VERSION" \
+            --notes "Draft created by the release workflow. Verify with scripts/release/verify.sh before publishing. Signing identity: $CERTIFICATE_IDENTITY" \
+            dist/*

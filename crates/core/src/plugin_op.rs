@@ -6,7 +6,7 @@
 //! A plugin operation has no proof encoding. Obligations that depend on one are UNKNOWN and only
 //! randomized tests run it; see `contractlens_verify::plugin_ops`.
 use crate::interp::RtError;
-use crate::ir::{Op, TransformIr};
+use crate::ir::{Node, Op, TransformIr};
 use crate::schema::Ty;
 use crate::value::{Value, check_value, from_json_typed, to_json_typed};
 use std::cell::RefCell;
@@ -123,10 +123,10 @@ pub struct PluginUse<'a> {
 }
 
 /// The plugin operations of `nodes`, in evaluation order.
-pub fn uses_in<'a>(outputs: impl IntoIterator<Item = &'a crate::ir::Output>) -> Vec<PluginUse<'a>> {
+pub fn uses_in<'a>(nodes: impl IntoIterator<Item = &'a Node>) -> Vec<PluginUse<'a>> {
     let mut out = vec![];
-    for o in outputs {
-        o.node.walk(&mut |n| {
+    for node in nodes {
+        node.walk(&mut |n| {
             if let (
                 Op::Plugin {
                     plugin,
@@ -152,9 +152,14 @@ pub fn uses_in<'a>(outputs: impl IntoIterator<Item = &'a crate::ir::Output>) -> 
     out
 }
 
-/// The plugin operations of a mapping, inverse included.
+/// The plugin operations of a mapping, its inverse and its declared invariants.
 pub fn uses(ir: &TransformIr) -> Vec<PluginUse<'_>> {
-    uses_in(ir.outputs.iter().chain(ir.inverse.iter().flatten()))
+    let outputs = ir.outputs.iter().chain(ir.inverse.iter().flatten());
+    uses_in(
+        outputs
+            .map(|o| &o.node)
+            .chain(ir.invariants.iter().map(|i| &i.node)),
+    )
 }
 
 /// Evaluate a plugin operation on a present value and re-validate the result against `output`.

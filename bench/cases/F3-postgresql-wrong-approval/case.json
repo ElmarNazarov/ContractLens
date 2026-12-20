@@ -1,0 +1,19 @@
+{
+ "id": "F3-postgresql-wrong-approval",
+ "category": "formats_lens_or_approved_loss",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "collision:state": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the approval covers A/C, the mapping merges A/B",
+ "formats": [
+  "postgresql"
+ ],
+ "holdout": false
+}

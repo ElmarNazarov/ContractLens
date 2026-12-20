@@ -3,8 +3,8 @@
 Usage: python scripts/ops/compose_smoke.py --url http://127.0.0.1:8080 --token TOKEN
 
 Waits for /health, creates a project with two JSON Schemas and a lossy mapping, approves it, runs a
-verification job and expects the validated `collision:status` counterexample (verdict rejected). Uses
-only the standard library; the token comes from deploy/compose/init.sh and is never printed.
+verification job and expects the validated `collision:status` counterexample (verdict rejected). The
+synthetic project allows self-approval because the smoke has a single token. Uses only the standard library; the token comes from deploy/compose/init.sh and is never printed.
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ def main(argv: list[str]) -> int:
             return 1
         time.sleep(2)
     print("ok   health")
-    p = api.call("POST", "/v1/projects", {"name": "compose-smoke"}, idem=True)
+    p = api.call("POST", "/v1/projects", {"name": "compose-smoke", "allowSelfApproval": True}, idem=True)
     api.call("POST", f"/v1/projects/{p['id']}/schemas", {"name": "erp", "text": json.dumps(ORDER), "format": "jsonschema"})
     api.call("POST", f"/v1/projects/{p['id']}/schemas", {"name": "acc", "text": json.dumps(INVOICE), "format": "jsonschema"})
     m = api.call("POST", f"/v1/projects/{p['id']}/mappings", {"text": MAPPING})

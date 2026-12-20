@@ -139,7 +139,9 @@ pub(crate) async fn create_annotation_set(
         schema: probe.name.clone(),
         schema_digest: digest.clone(),
         revision: 0,
-        reviewer: None,
+        // Structural probe only: the submitter stands in for the reviewer, the stored set stays
+        // pending, and `core_set` later takes the reviewer from the real approval.
+        reviewer: Some(p.id.clone()),
         approved: true,
         fields: b.fields.clone(),
     };
@@ -435,7 +437,7 @@ pub(crate) async fn create_approved_ref(
     }
     let id = new_id("aref");
     let doc = json!({
-        "id": id, "projectId": pid, "uri": b.uri, "sha256": got, "textRef": st.cas_put(b.text.as_bytes())?,
+        "id": id, "projectId": pid, "uri": b.uri, "sha256": got, "textRef": st.cas_put(b.text.as_bytes()).await?,
         "size": b.text.len(), "note": b.note, "approvedBy": p.id, "approvedAt": now_ms(),
         "revokedBy": null, "revokedAt": null,
     });
@@ -526,6 +528,7 @@ pub(crate) async fn import_options(
     for r in &refs {
         let text = st
             .cas_get(r["textRef"].as_str().unwrap_or(""))
+            .await
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
             .unwrap_or_default();

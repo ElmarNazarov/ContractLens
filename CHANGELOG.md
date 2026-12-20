@@ -8,6 +8,8 @@ First feature-complete build against the Master spec.
 
 ### Added
 
+- `just perf` measures the numeric performance targets (parse/check, compile, transform throughput,
+  API latency under load, restore times) and records the machine, load and build profile.
 - Canonical type system with distinct missing and null, exact scaled decimals, enums, identifiers,
   bounded vectors and records.
 - Mapping DSL with spans and limits, type checker, canonical transform IR, reference interpreter,
@@ -16,6 +18,8 @@ First feature-complete build against the Master spec.
   typed CSV; schema drift with role-aware severity.
 - Verifier: separate obligations, SMT-LIB encoding for Z3, interpreter-validated and minimized
   counterexamples, empirical fallback, multi-hop composition, deterministic repair suggestions.
+- Declared invariants (`invariants`) and preserved relations (`preserve` with `to` and `relation`)
+  between a source value and its output, each a separate obligation.
 - WASM runtime and sandboxed host, Python and TypeScript wrappers, Ed25519-signed contract bundles
   with offline verification and replay.
 - CLI with stable exit codes and six reference examples.

@@ -1,0 +1,20 @@
+{
+ "id": "F4-postgresql-drift-precision-widened",
+ "category": "formats_drift_multihop",
+ "kind": "drift",
+ "expect": {
+  "exit": 3
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "drift": {
+  "old": "old.sql",
+  "new": "new.sql"
+ },
+ "note": "numeric(10,2) values no longer fit the target",
+ "formats": [
+  "postgresql"
+ ],
+ "holdout": false
+}

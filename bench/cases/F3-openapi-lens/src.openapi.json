@@ -1,0 +1,47 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "Bench",
+  "version": "1",
+  "description": "Synthetic benchmark schema"
+ },
+ "paths": {},
+ "components": {
+  "schemas": {
+   "Item": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "status",
+     "memo",
+     "n"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "maxLength": 20,
+      "x-identity": true
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "new",
+       "paid",
+       "void"
+      ]
+     },
+     "memo": {
+      "type": "string",
+      "maxLength": 30,
+      "nullable": true
+     },
+     "n": {
+      "type": "integer",
+      "format": "int32"
+     }
+    }
+   }
+  }
+ }
+}

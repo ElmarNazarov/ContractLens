@@ -1,0 +1,11 @@
+apiVersion: contractlens.io/v1
+name: rename-enum
+source: src#Item
+target: tgt#T
+mode: bijective
+domain:
+  $: {closed: true}
+mapping:
+  key: {op: field, path: id}
+  state: {op: map_enum, value: {op: field, path: status}, cases: {new: N, paid: P, void: V}}
+  text: {op: field, path: memo}

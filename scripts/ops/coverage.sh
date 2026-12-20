@@ -31,5 +31,6 @@ if [ "${COVERAGE_SKIP_PYTHON:-0}" != "1" ]; then
     --cov-report="lcov:$OUT/python.lcov" integrations/mcp/tests services/ai-worker/tests
 fi
 
+# shellcheck disable=SC2046 # zero or one file without spaces
 python3 scripts/ops/coverage_report.py --policy scripts/ops/coverage-policy.json --root "$ROOT" \
   --markdown "$OUT/coverage.md" --json "$OUT/coverage.json" "$OUT/rust-summary.json" $(ls "$OUT"/python.lcov 2>/dev/null)

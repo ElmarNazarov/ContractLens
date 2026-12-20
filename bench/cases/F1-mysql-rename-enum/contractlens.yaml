@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "F1-mysql-rename-enum",
+ "schemas": {
+  "src": {
+   "file": "src.sql"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

@@ -12,3 +12,7 @@ workspace = true
 contractlens-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
+
+# OS resource limits for the solver child process (CL-NFR-13, ADR-0002).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
