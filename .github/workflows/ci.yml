@@ -24,7 +24,7 @@ jobs:
   workflows:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker run --rm -v "$PWD:/w:ro" -w /w rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
       # SC2164 (`cd` without `|| exit`) is off: the end-to-end script reports a missing example as a failed step.
       - run: git ls-files -z '*.sh' | xargs -0 docker run --rm -v "$PWD:/w:ro" -w /w koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d --severity=warning --exclude=SC2164
@@ -43,7 +43,7 @@ jobs:
       CONTRACTLENS_TEST_PYTHON: /opt/venv/bin/python
     defaults: {run: {shell: bash}}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 python3 python3-venv nodejs npm
       # Registry and build outputs of the previous run on the same lock file and toolchain.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -69,7 +69,7 @@ jobs:
       - run: cargo run --locked --release -p contractlens-cli --bin contractlens-bench -- bench/cases --baseline --out bench/results
       - run: PATH=/opt/venv/bin:$PATH bash scripts/e2e.sh 2>&1 | tee e2e.log
       - run: python3 .github/scripts/no_skips.py --log e2e.log
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: server-bin, path: "target/release/contractlens-server\ntarget/release/contractlens\ntarget/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm\ntarget/wasm32-unknown-unknown/wasm/contractlens_plugin_avro.wasm\ntarget/wasm32-unknown-unknown/wasm/contractlens_plugin_gtin.wasm"}
 
   # Bounded parser fuzzing (CL-NFR-18; spec §6 "proptest fuzz parser"): generated and mutated inputs for
@@ -79,7 +79,7 @@ jobs:
     container: {image: "rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"}
     env: {CONTRACTLENS_FUZZ_ITERATIONS: "20000"}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: cargo test --locked --release -p contractlens-core --test fuzz_parsers
       - run: cargo test --locked --release -p contractlens-import --test fuzz_parsers
 
@@ -91,10 +91,10 @@ jobs:
       matrix: {python: ["3.12", "3.13"]}  # spec §6: Python >=3.12
     env: {UV_PYTHON: "${{ matrix.python }}"}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "${{ matrix.python }}"}
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: server-bin, path: bin}
       - uses: ./.github/actions/solver
         with: {cli: bin/release/contractlens}
@@ -117,12 +117,12 @@ jobs:
     runs-on: ubuntu-24.04
     defaults: {run: {shell: bash}}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: "22"}
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.13"}
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: server-bin, path: bin}
       - run: chmod +x bin/release/contractlens* && cp bin/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm bin/release/contractlens_runtime.wasm
       - uses: ./.github/actions/solver
@@ -132,7 +132,7 @@ jobs:
       - run: cd sdk/typescript && CONTRACTLENS_SERVER_BIN=$GITHUB_WORKSPACE/bin/release/contractlens-server node --test --test-reporter=tap test/*.test.mjs | tee "$GITHUB_WORKSPACE/sdk-test.tap"
       - run: uv run --frozen python scripts/conformance.py --cli "$PWD/bin/release/contractlens" --server "$PWD/bin/release/contractlens-server" --report conformance.json | tee conformance.log
       - run: python .github/scripts/no_skips.py --tap sdk-test.tap --log conformance.log
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: {name: conformance, path: conformance.json}
 
@@ -144,12 +144,12 @@ jobs:
     runs-on: ubuntu-24.04
     defaults: {run: {shell: bash, working-directory: web}}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: "22"}
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.13"}
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: server-bin, path: bin}
       - uses: ./.github/actions/solver
         with: {cli: bin/release/contractlens}
@@ -166,20 +166,20 @@ jobs:
           PLAYWRIGHT_JUNIT_OUTPUT_FILE="$GITHUB_WORKSPACE/web-e2e.xml" pnpm test:e2e --reporter=list,junit
       - run: python .github/scripts/no_skips.py --junit web-unit.xml --junit web-e2e.xml
         working-directory: .
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with: {name: web-e2e, path: "web/test-results/\nserver.log"}
 
   deploy:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker compose -f deploy/compose/docker-compose.yml config -q
         env: {PG_PASSWORD: x, CONTRACTLENS_TOKENS: "a:0000000000000000000000000000000000000000000000000000000000000000"}
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: {version: v4.3.3}
       - run: helm lint deploy/helm/contractlens --set mcp.enabled=true --set aiWorker.enabled=true
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.13"}
       - run: pip install pyyaml==6.0.3
       # Every Deployment has a NetworkPolicy and no egress rule is open to any destination.
@@ -235,7 +235,7 @@ jobs:
               aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
               image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --no-progress "contractlens/$img:ci" || exit 1
           done
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: sbom-images, path: sbom/}
 
   # License policy, dependency advisories, secret scan and source SBOMs (CL-NFR-20; spec §14, §17.4).
@@ -247,7 +247,7 @@ jobs:
       - run: apt-get update && apt-get install -y --no-install-recommends python3 python3-venv nodejs npm git ca-certificates
       # Debian ships npm 9.2, which has no `npm sbom`; pin npm 10 (supports the image's Node 20).
       - run: npm install -g --no-audit --no-fund npm@10.9.11
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {fetch-depth: 0}
       - run: cargo install --locked cargo-deny@0.22.3 cargo-audit@0.23.0 cargo-cyclonedx@0.5.10
       - run: cargo deny check
@@ -279,7 +279,7 @@ jobs:
           echo "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe  /usr/local/bin/cosign" | sha256sum -c -
           chmod +x /usr/local/bin/cosign
           bash scripts/release/test-verify.sh
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: sbom-source, path: sbom/}
 
   # Branch coverage (CL-NFR-18): reported for every group, enforced for those in the policy file.
@@ -297,8 +297,8 @@ jobs:
     defaults: {run: {shell: bash}}
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 python3 git ca-certificates
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: server-bin, path: /opt/contractlens}
       - run: chmod +x /opt/contractlens/release/contractlens /opt/contractlens/release/contractlens-server
       - run: |
@@ -310,7 +310,7 @@ jobs:
   compose-smoke:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: bash scripts/docs-smoke.sh --compose
 
   # macOS arm64 and Windows toolchain smoke (spec §2, §10, §18): reported as smoke, never "certified".
@@ -321,8 +321,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env: {CONTRACTLENS_PYTHON: python}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.13"}
       # The pinned Z3 through the python runner (ADR 0002): the Windows wheel ships no z3 executable.
       - run: pip install z3-solver==4.13.3.0
@@ -353,9 +353,9 @@ jobs:
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 git ca-certificates
         working-directory: /
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {fetch-depth: 0}
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: server-bin, path: /opt/contractlens}
       - run: |
           chmod +x /opt/contractlens/release/contractlens && echo /opt/contractlens/release >> "$GITHUB_PATH"

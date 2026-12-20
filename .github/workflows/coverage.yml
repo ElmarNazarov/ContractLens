@@ -14,8 +14,8 @@ jobs:
     defaults: {run: {shell: bash}}
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 python3 python3-venv nodejs npm
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: server-bin, path: /opt/contractlens}
       - run: |
           rustup target add wasm32-unknown-unknown
@@ -30,6 +30,6 @@ jobs:
           PATH=/opt/venv/bin:$PATH PYTHON=/opt/venv/bin/python CONTRACTLENS_SERVER_BIN=/opt/contractlens/release/contractlens-server bash scripts/ops/coverage.sh
       - run: cat target/coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
         if: always()
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: {name: coverage, path: target/coverage/}
