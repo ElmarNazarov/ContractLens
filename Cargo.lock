@@ -527,6 +527,7 @@ name = "contractlens-verify"
 version = "0.1.0"
 dependencies = [
  "contractlens-core",
+ "libc",
  "serde",
  "serde_json",
 ]

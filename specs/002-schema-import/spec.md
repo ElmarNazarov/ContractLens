@@ -26,6 +26,4 @@ JSON Schema, OpenAPI, GraphQL SDL, SQL DDL, OData CSDL and typed CSV become Sche
 
 None recorded in the RTM.
 
-None recorded in the RTM.
-
 Non-goals and decisions are recorded in `decisions.md`.
