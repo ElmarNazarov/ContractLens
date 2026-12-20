@@ -72,6 +72,10 @@ pub struct ProjectFile {
     /// Schema-import plugins by name: directory with plugin.json and the pinned module digest.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginPin>,
+    /// Approved typed schema node budget for imports (CL-NFR-02 "larger caps approved"); the
+    /// default is 1000 typed nodes. Recorded in every revision imported under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_limits: Option<contractlens_import::SchemaLimitsProfile>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -197,6 +201,7 @@ impl Project {
     fn import_options(&self) -> Res<ImportOptions> {
         let mut o = ImportOptions::new();
         if let Some(f) = &self.file {
+            o.schema_limits = f.schema_limits.clone();
             for (uri, r) in &f.approved_refs {
                 let text = read_text(&self.root.join(&r.file))?;
                 o.approved_refs

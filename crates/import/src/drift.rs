@@ -1,10 +1,18 @@
 //! Semantic schema diff (CL-FR-26): required/nullable, enum values, ranges, decimal scale and
 //! fraction digits, cardinality, string length and format, added/removed fields, type changes,
 //! the root entity and the retained unmodeled constraints. A change that widens some values and
-//! narrows others is breaking. Each change carries an
-//! impact class; nothing is auto-approved, the caller re-verifies affected obligations.
-use contractlens_core::schema::{SchemaIr, Ty};
+//! narrows others is breaking. Annotation changes are breaking when they change how values are
+//! read or handled (unit, dimension, identity, currency field, PII) and need re-verification when
+//! they change meaning metadata (equality, meaning, authority, provenance) or deprecation. Each
+//! change carries an impact class; nothing is auto-approved, the caller re-verifies affected
+//! obligations.
+//!
+//! Only entities whose reachable definitions changed are expanded, under a total expansion
+//! budget ([`crate::MAX_TOTAL_EXPANSION`]); when the budget runs out, the entities left
+//! unexamined are reported as one breaking `diff_incomplete` change, never as "no change".
+use contractlens_core::schema::{Field, SchemaIr, Ty};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -15,7 +23,10 @@ pub enum Impact {
     Narrowing,
     /// More values are possible (as a source this may break preservation).
     Widening,
-    /// Annotation-only or cosmetic change.
+    /// The values are unchanged but meaning metadata changed (equality, meaning, authority,
+    /// provenance, deprecation): obligations that use the path must be re-verified.
+    Reverify,
+    /// Cosmetic change (no effect on values or meaning).
     Neutral,
 }
 
@@ -87,6 +98,32 @@ fn dec_bound(a: &Option<String>, b: &Option<String>, lower: bool) -> (bool, bool
     }
 }
 
+/// Impact of an annotation change. Unit, dimension, identity, the currency field and PII decide
+/// how values are read, compared or may be stored: breaking. Equality, meaning, authority and
+/// provenance change what a value means: the obligations using it must be re-verified.
+fn annotation_impact(
+    a: &contractlens_core::schema::Annotations,
+    b: &contractlens_core::schema::Annotations,
+) -> Impact {
+    if a.unit != b.unit
+        || a.dimension != b.dimension
+        || a.identity != b.identity
+        || a.currency_field != b.currency_field
+        || a.pii != b.pii
+    {
+        Impact::Breaking
+    } else {
+        // equality, meaning, authority, provenance, and any annotation added later.
+        Impact::Reverify
+    }
+}
+
+/// True when an annotation change is a PII change (it affects every mapping that stores source
+/// values in a complement).
+pub fn is_pii_change(c: &Change) -> bool {
+    c.kind == "annotation_changed" && c.before.get("pii") != c.after.get("pii")
+}
+
 fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
     macro_rules! push {
         ($kind:expr, $impact:expr, $before:expr, $after:expr) => {
@@ -111,13 +148,19 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
                 closed: cb,
             },
         ) => {
+            // Fields matched by name through an index: wide records stay linear (CL-NFR-02).
+            let mut by_name: HashMap<&str, &Field> = HashMap::with_capacity(fb.len());
+            for g in fb {
+                by_name.entry(g.name.as_str()).or_insert(g);
+            }
+            let names_a: HashSet<&str> = fa.iter().map(|x| x.name.as_str()).collect();
             for f in fa {
                 let p = if path.is_empty() {
                     f.name.clone()
                 } else {
                     format!("{path}.{}", f.name)
                 };
-                match fb.iter().find(|x| x.name == f.name) {
+                match by_name.get(f.name.as_str()) {
                     None => out.push(Change {
                         entity: entity.into(),
                         path: p,
@@ -156,20 +199,23 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
                             });
                         }
                         if f.annotations != g.annotations {
-                            let semantic = f.annotations.unit != g.annotations.unit
-                                || f.annotations.dimension != g.annotations.dimension
-                                || f.annotations.identity != g.annotations.identity;
                             out.push(Change {
                                 entity: entity.into(),
                                 path: p.clone(),
                                 kind: "annotation_changed".into(),
-                                impact: if semantic {
-                                    Impact::Breaking
-                                } else {
-                                    Impact::Neutral
-                                },
+                                impact: annotation_impact(&f.annotations, &g.annotations),
                                 before: j(&f.annotations),
                                 after: j(&g.annotations),
+                            });
+                        }
+                        if f.deprecated != g.deprecated {
+                            out.push(Change {
+                                entity: entity.into(),
+                                path: p.clone(),
+                                kind: "deprecated_changed".into(),
+                                impact: Impact::Reverify,
+                                before: f.deprecated.into(),
+                                after: g.deprecated.into(),
                             });
                         }
                         diff_ty(entity, &p, &f.ty, &g.ty, out);
@@ -177,7 +223,7 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
                 }
             }
             for g in fb {
-                if !fa.iter().any(|x| x.name == g.name) {
+                if !names_a.contains(g.name.as_str()) {
                     let p = if path.is_empty() {
                         g.name.clone()
                     } else {
@@ -211,8 +257,10 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
             }
         }
         (Ty::Enum { values: va }, Ty::Enum { values: vb }) => {
-            let removed: Vec<&String> = va.iter().filter(|x| !vb.contains(x)).collect();
-            let added: Vec<&String> = vb.iter().filter(|x| !va.contains(x)).collect();
+            let (sa, sb): (HashSet<&String>, HashSet<&String>) =
+                (va.iter().collect(), vb.iter().collect());
+            let removed: Vec<&String> = va.iter().filter(|x| !sb.contains(x)).collect();
+            let added: Vec<&String> = vb.iter().filter(|x| !sa.contains(x)).collect();
             if !removed.is_empty() {
                 push!("enum_values_removed", Impact::Narrowing, j(&removed), j(vb));
             }
@@ -381,28 +429,97 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
     }
 }
 
-/// Compare two revisions of a schema (all entities present in either).
+/// Compare two revisions of a schema (all entities present in either) under the total
+/// expansion budget [`crate::MAX_TOTAL_EXPANSION`].
 pub fn diff(before: &SchemaIr, after: &SchemaIr) -> SchemaDiff {
+    let mut budget = crate::MAX_TOTAL_EXPANSION;
+    diff_budgeted(before, after, &mut budget)
+}
+
+/// References of a type (not expanded).
+fn refs(t: &Ty, out: &mut Vec<String>) {
+    let mut stack = vec![t];
+    while let Some(t) = stack.pop() {
+        match t {
+            Ty::Ref { name } => out.push(name.clone()),
+            Ty::Record { fields, .. } => stack.extend(fields.iter().map(|f| &f.ty)),
+            Ty::Vector { item, .. } => stack.push(item),
+            _ => {}
+        }
+    }
+}
+
+/// Entities whose expansion may differ between the revisions: those that reach (through
+/// references in either revision) a definition that differs.
+fn affected_entities(before: &SchemaIr, after: &SchemaIr) -> BTreeSet<String> {
+    let mut names: BTreeSet<&String> = before.entities.keys().collect();
+    names.extend(after.entities.keys());
+    let mut referrers: BTreeMap<String, BTreeSet<&String>> = BTreeMap::new();
+    let mut work: Vec<String> = vec![];
+    for n in &names {
+        let (a, b) = (before.entities.get(*n), after.entities.get(*n));
+        if a != b {
+            work.push((*n).clone());
+        }
+        for t in a.into_iter().chain(b) {
+            let mut r = vec![];
+            refs(t, &mut r);
+            for x in r {
+                referrers.entry(x).or_default().insert(*n);
+            }
+        }
+    }
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    while let Some(n) = work.pop() {
+        if !out.insert(n.clone()) {
+            continue;
+        }
+        if let Some(rs) = referrers.get(&n) {
+            work.extend(
+                rs.iter()
+                    .filter(|r| !out.contains(**r))
+                    .map(|r| (*r).clone()),
+            );
+        }
+    }
+    out
+}
+
+/// True when the expansion of an entity was cut short by the expansion budget.
+fn truncated(t: &Ty) -> bool {
+    t.opaque_parts()
+        .iter()
+        .any(|(_, r)| r.starts_with("type expansion node budget"))
+}
+
+/// [`diff`] with a caller-provided total expansion budget (shared with other work of one drift
+/// check). Entities whose reachable definitions are identical in both revisions are not
+/// expanded: their expansions are equal.
+pub fn diff_budgeted(before: &SchemaIr, after: &SchemaIr, budget: &mut usize) -> SchemaDiff {
     let mut changes = vec![];
-    let mut names: Vec<&String> = before
-        .entities
-        .keys()
-        .chain(after.entities.keys())
-        .collect();
-    names.sort();
-    names.dedup();
-    for n in names {
-        match (
-            before.resolve_entity(Some(n)).ok(),
-            after.resolve_entity(Some(n)).ok(),
-        ) {
-            (Some(a), Some(b)) => diff_ty(n, "", &a, &b, &mut changes),
+    let mut unexamined: Vec<String> = vec![];
+    for n in affected_entities(before, after) {
+        match (before.entities.get(&n), after.entities.get(&n)) {
+            (Some(_), Some(_)) => {
+                if *budget == 0 {
+                    unexamined.push(n);
+                    continue;
+                }
+                let ra = before.resolve_entity_budgeted(Some(&n), budget);
+                let rb = after.resolve_entity_budgeted(Some(&n), budget);
+                match (ra, rb) {
+                    (Ok(x), Ok(y)) if !truncated(&x) && !truncated(&y) => {
+                        diff_ty(&n, "", &x, &y, &mut changes)
+                    }
+                    _ => unexamined.push(n),
+                }
+            }
             (Some(a), None) => changes.push(Change {
                 entity: n.clone(),
                 path: String::new(),
                 kind: "entity_removed".into(),
                 impact: Impact::Breaking,
-                before: j(&a),
+                before: j(a),
                 after: serde_json::Value::Null,
             }),
             (None, Some(b)) => changes.push(Change {
@@ -411,10 +528,25 @@ pub fn diff(before: &SchemaIr, after: &SchemaIr) -> SchemaDiff {
                 kind: "entity_added".into(),
                 impact: Impact::Neutral,
                 before: serde_json::Value::Null,
-                after: j(&b),
+                after: j(b),
             }),
-            _ => {}
+            (None, None) => {}
         }
+    }
+    if !unexamined.is_empty() {
+        let shown: Vec<&String> = unexamined.iter().take(20).collect();
+        changes.push(Change {
+            entity: SCHEMA_WIDE.into(),
+            path: String::new(),
+            kind: "diff_incomplete".into(),
+            impact: Impact::Breaking,
+            before: serde_json::Value::Null,
+            after: serde_json::json!({
+                "reason": format!("the expansion budget ({} type nodes) was exhausted", crate::MAX_TOTAL_EXPANSION),
+                "unexaminedEntities": unexamined.len(),
+                "entities": shown,
+            }),
+        });
     }
     if before.root != after.root {
         changes.push(Change {
@@ -425,6 +557,25 @@ pub fn diff(before: &SchemaIr, after: &SchemaIr) -> SchemaDiff {
             before: j(&before.root),
             after: j(&after.root),
         });
+    }
+    // Deprecated enum values (by enum entity).
+    let mut dep: BTreeSet<&String> = before.deprecated_values.keys().collect();
+    dep.extend(after.deprecated_values.keys());
+    for n in dep {
+        let (a, b) = (
+            before.deprecated_values.get(n),
+            after.deprecated_values.get(n),
+        );
+        if a != b {
+            changes.push(Change {
+                entity: n.clone(),
+                path: String::new(),
+                kind: "deprecated_changed".into(),
+                impact: Impact::Reverify,
+                before: j(&a),
+                after: j(&b),
+            });
+        }
     }
     diff_unsupported(before, after, &mut changes);
     SchemaDiff {
