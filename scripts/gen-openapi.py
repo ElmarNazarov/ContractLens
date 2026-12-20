@@ -140,6 +140,12 @@ def obj(required: list, props: dict | None = None) -> dict:
 
 
 TS = {"type": "integer", "description": "Unix time in milliseconds"}
+# Server-attested origin of a mapping revision (crates/server/src/api_provenance.rs).
+ORIGIN = {
+    "type": "string",
+    "description": "deterministic | model (a cited suggestion's draft unchanged), edited-from:<suggestionId>, or author (no suggestion cited)",
+    "pattern": "^(deterministic|model|author|edited-from:sug_[0-9a-f]+)$",
+}
 NULLABLE_TS = {"anyOf": [TS, {"type": "null"}]}
 RESPONSES = {
     "Project": obj(
@@ -246,6 +252,10 @@ RESPONSES = {
             "irDigest": {"type": ["string", "null"]},
             "diagnostics": {"type": "array"},
             "createdAt": TS,
+            "createdBy": {"type": "string"},
+            "origin": ORIGIN,
+            "suggestionId": {"type": ["string", "null"]},
+            "suggestionOrigin": {"type": "string", "enum": ["deterministic", "model"]},
         },
     ),
     "MappingWithRevision": {
@@ -268,6 +278,10 @@ RESPONSES = {
             },
             "baseVersionId": {"type": ["string", "null"]},
             "domainReview": {"type": ["object", "null"]},
+            "note": {"type": ["string", "null"]},
+            "origin": ORIGIN,
+            "suggestionId": {"type": ["string", "null"]},
+            "revisionAuthor": {"type": "string"},
         },
     ),
     "Job": obj(
@@ -456,6 +470,7 @@ RESPONSES = {
         ["suggestionId", "origin", "draft"],
         {
             "origin": {"type": "string", "enum": ["deterministic", "model"]},
+            "draftDigest": {"type": "string", "description": "sha256 of the draft, recorded; a revision citing suggestionId with this exact text gets this origin"},
             "provider": {},
             "locality": {"type": ["string", "null"], "enum": ["local", "external", None]},
             "redactions": {"type": "integer"},
