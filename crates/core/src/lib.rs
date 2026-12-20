@@ -10,6 +10,7 @@ pub mod diag;
 pub mod digest;
 pub mod dsl;
 pub mod interp;
+pub mod invariant;
 pub mod inverse;
 pub mod ir;
 pub mod limits;

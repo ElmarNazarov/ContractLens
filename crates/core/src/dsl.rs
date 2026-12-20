@@ -126,6 +126,40 @@ pub struct PreserveSpec {
     /// Why the equivalence or tolerance is acceptable (provenance of the approval).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rationale: Option<String>,
+    /// Target path that must stay related to `path` (spec §8.1 "preserved field/semantic
+    /// relation R(x, f(x))"). Without it only injectivity (collision) is checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// How `to` relates to `path` (default `exact` when `to` is given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<Relation>,
+}
+
+/// A preserved relation between a source path and a target path (CL-FR-10, CL-FR-21).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum Relation {
+    /// The target value equals the source value (missing is not null).
+    Exact,
+    /// The target integer is the source decimal in exact minor units at this scale.
+    MinorUnits(u32),
+    /// The target enum value is the image of the source value under this total case map.
+    EnumMap(BTreeMap<String, String>),
+    /// Source and target values are in the same approved equivalence class (`equiv`).
+    Equiv,
+}
+
+/// A declared semantic invariant R(x, f(x)) (CL-FR-10, spec §8.1): a boolean expression over
+/// `src.<path>` (the source value) and `out.<path>` (the mapping output). It holds for an input
+/// when it evaluates, without error, to `true`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InvariantSpec {
+    pub name: String,
+    pub expr: Expr,
+    /// Why the invariant is the intended business relation (provenance of the approval).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
 }
 
 impl PreserveItem {
@@ -136,6 +170,8 @@ impl PreserveItem {
                 equiv: None,
                 tolerance: None,
                 rationale: None,
+                to: None,
+                relation: None,
             },
             PreserveItem::Spec(s) => s.clone(),
         }
@@ -227,6 +263,9 @@ pub struct MappingSpec {
     pub target_domain: BTreeMap<String, DomainRule>,
     #[serde(default)]
     pub preserve: Vec<PreserveItem>,
+    /// Declared semantic invariants R(x, f(x)), each a verifier obligation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invariants: Vec<InvariantSpec>,
     pub mapping: BTreeMap<String, Expr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inverse: Option<BTreeMap<String, Expr>>,
@@ -631,6 +670,9 @@ pub fn from_json_value(
             check(format!("/inverse/{}", esc(k)), e);
         }
     }
+    for (i, inv) in spec.invariants.iter().enumerate() {
+        check(format!("/invariants/{i}/expr"), &inv.expr);
+    }
     if total > limits.max_expr_nodes {
         diags.push(Diagnostic::error(
             "LIMIT_EXPR_NODES",
@@ -701,7 +743,12 @@ fn check_paths(spec: &MappingSpec, diags: &mut Vec<Diagnostic>) {
     for (i, item) in spec.preserve.iter().enumerate() {
         match item {
             PreserveItem::Path(p) => chk(p, format!("/preserve/{i}")),
-            PreserveItem::Spec(s) => chk(&s.path, format!("/preserve/{i}/path")),
+            PreserveItem::Spec(s) => {
+                chk(&s.path, format!("/preserve/{i}/path"));
+                if let Some(t) = &s.to {
+                    chk(t, format!("/preserve/{i}/to"));
+                }
+            }
         }
     }
     for (key, list) in [
@@ -741,6 +788,9 @@ fn check_paths(spec: &MappingSpec, diags: &mut Vec<Diagnostic>) {
         for (k, e) in outs.into_iter().flatten() {
             walk(e, &format!("/{base}/{}", esc(k)), &mut chk);
         }
+    }
+    for (i, inv) in spec.invariants.iter().enumerate() {
+        walk(&inv.expr, &format!("/invariants/{i}/expr"), &mut chk);
     }
 }
 

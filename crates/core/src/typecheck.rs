@@ -2497,6 +2497,8 @@ pub fn compile_with(
         }
         _ => {}
     }
+    // Declared invariants and preserved relations R(x, f(x)) (CL-FR-10, spec 8.1).
+    let invariants = crate::invariant::compile_invariants(spec, &src, &tgt, &mut diags);
 
     if has_errors(&diags) {
         return (None, diags);
@@ -2528,6 +2530,7 @@ pub fn compile_with(
         complement: complement_ir,
         preserve: preserve.into_values().collect(),
         assumptions,
+        invariants,
     };
     (Some(ir), diags)
 }

@@ -108,6 +108,7 @@ SPEC_KEYS = {
     "domain",
     "targetDomain",
     "preserve",
+    "invariants",
     "mapping",
     "inverse",
     "complement",
@@ -379,6 +380,8 @@ def validate_draft(text: str, source_fields: set[str] | None = None, target_fiel
         if target_fields is not None and k not in target_fields:
             raise ValueError(f"mapping key '{k}' is not a target field")
         validate_expr(e, source_fields)
+    # Invariants read `src.*` and `out.*` paths; the API resolves them.
+    validate_expr(doc.get("invariants") or [], None)
     return [f"the document declares '{k}' (contract change; the API flags it for review)" for k in sorted(WEAKENING_KEYS & set(doc))]
 
 

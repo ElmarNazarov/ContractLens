@@ -2,7 +2,7 @@
 
 ## Scope
 
-Each property is a separate obligation (domain_sat, totality, target_validity, collision per preserved path, roundtrip, lens laws). Z3 runs as a supervised process; every counterexample is replayed by the interpreter; unsupported fragments are UNKNOWN with separate empirical results.
+Each property is a separate obligation (domain_sat, totality, target_validity, collision per preserved path, declared invariants and relations R(x, f(x)), roundtrip, lens laws). Z3 runs as a supervised process; every counterexample is replayed by the interpreter; unsupported fragments are UNKNOWN with separate empirical results.
 
 ## Requirements
 
@@ -31,10 +31,9 @@ Each property is a separate obligation (domain_sat, totality, target_validity, c
 
 ## Known gaps
 
-None recorded in the RTM.
-
-None recorded in the RTM.
-
-None recorded.
+- The operating-system limits of the solver process (CL-NFR-13) apply on Unix only.
+- Witness minimization covers numeric values and list lengths of solver models; string contents,
+  optional fields and witnesses found by random testing are not minimized.
+- A composition cannot declare a relation between its first input and its last output.
 
 Non-goals and decisions are recorded in `decisions.md`.

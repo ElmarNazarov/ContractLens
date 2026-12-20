@@ -1,10 +1,10 @@
 //! Encoder/interpreter conformance (CL-T-18): for a concrete input, the SMT encoding must
 //! predict exactly the interpreter's outcome (error vs. value, and the value itself).
-use crate::obligations::run_chain;
+use crate::obligations::{encode_invariant, run_chain};
 use crate::smt::{Env, Profile, Slot, Smt, StrTable, Sv, and, int, not};
 use crate::solver::{Answer, Solver};
 use contractlens_core::interp::{RtError, run_outputs};
-use contractlens_core::ir::TransformIr;
+use contractlens_core::ir::{InvariantIr, TransformIr};
 use contractlens_core::value::Value;
 use std::collections::BTreeMap;
 
@@ -113,6 +113,61 @@ pub fn agrees(stages: &[TransformIr], x: &Value, solver: &Solver) -> Result<bool
     }
     let err = crate::smt::or(&errs);
     decide(smt, &cur, err, &expected, &strings, solver)
+}
+
+/// As `agrees`, for the declared invariants and relations of `ir`: on the legal input `x` the
+/// encoding says that an invariant holds exactly when the interpreter does. Returns the ids of
+/// the invariants they disagree on.
+pub fn invariant_disagreements(
+    ir: &TransformIr,
+    x: &Value,
+    solver: &Solver,
+) -> Result<Vec<String>, String> {
+    let y = run_chain(std::slice::from_ref(ir), x).map_err(|e| e.message)?;
+    let mut strings = StrTable::new();
+    strings.collect_ty(&ir.source);
+    strings.collect_ty(&ir.target);
+    for o in &ir.outputs {
+        strings.collect_node(&o.node);
+    }
+    for inv in &ir.invariants {
+        strings.collect_node(&inv.node);
+    }
+    collect(x, &mut strings);
+    let mut out = vec![];
+    for inv in &ir.invariants {
+        let mut smt = Smt::new(strings.clone(), Profile::default());
+        let (xs, dom) = smt
+            .declare(&ir.source, true, false, "")
+            .map_err(|u| u.reason)?;
+        smt.assert(dom);
+        let pin = smt.eq_slot(&xs, &const_slot(x, &strings));
+        smt.assert(pin);
+        let mut env = Env {
+            input: &xs,
+            complement: None,
+            items: vec![],
+        };
+        let r = smt.outputs(&ir.outputs, &mut env).map_err(|u| u.reason)?;
+        let operands = Slot {
+            pres: "true".into(),
+            null: "false".into(),
+            v: Sv::Rec(BTreeMap::from([
+                (InvariantIr::SRC.to_string(), xs),
+                (InvariantIr::OUT.to_string(), r.slot),
+            ])),
+        };
+        let holds = encode_invariant(&mut smt, inv, &operands).map_err(|u| u.reason)?;
+        let expected = inv.holds(x, &y).unwrap_or(false);
+        let agree = and(&[not(&r.err), crate::smt::eq(&holds, &expected.to_string())]);
+        smt.assert(not(&agree));
+        match solver.check(&smt.text(), &[], 20_000, 512, None) {
+            Answer::Unsat => {}
+            Answer::Sat(_) => out.push(inv.id.clone()),
+            Answer::Unknown(w) => return Err(w),
+        }
+    }
+    Ok(out)
 }
 
 /// The encoding predicts the interpreter: an error exactly when it fails, else the same value.

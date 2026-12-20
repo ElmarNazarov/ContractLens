@@ -16,6 +16,8 @@ First feature-complete build against the Master spec.
   typed CSV; schema drift with role-aware severity.
 - Verifier: separate obligations, SMT-LIB encoding for Z3, interpreter-validated and minimized
   counterexamples, empirical fallback, multi-hop composition, deterministic repair suggestions.
+- Declared invariants (`invariants`) and preserved relations (`preserve` with `to` and `relation`)
+  between a source value and its output, each a separate obligation.
 - WASM runtime and sandboxed host, Python and TypeScript wrappers, Ed25519-signed contract bundles
   with offline verification and replay.
 - CLI with stable exit codes and six reference examples.

@@ -331,6 +331,10 @@ def test_a_whole_mapping_document_is_screened_and_passed_to_the_api(monkeypatch:
 
 def test_draft_screening_rejects_foreign_ops() -> None:
     assert validate_draft("mapping:\n  a: {op: field, path: x}\n") == []
+    inv = "invariants:\n  - {name: n, expr: {op: %s, value: {op: field, path: src.x}}}\nmapping:\n  a: {op: field, path: x}\n"
+    assert validate_draft(inv % "is_present", {"x"}, {"a"}) == []
+    with pytest.raises(ValueError):
+        validate_draft(inv % "shell", {"x"}, {"a"})
     for bad in ["mapping:\n  a: {op: shell, cmd: rm}\n", "- 1\n", "mapping: 3\n", "mapping: {}\nhooks: [x]\n"]:
         with pytest.raises(ValueError):
             validate_draft(bad)
