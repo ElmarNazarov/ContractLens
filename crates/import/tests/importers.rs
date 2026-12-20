@@ -45,7 +45,7 @@ fn json_schema_import_keeps_unknowns_and_denies_remote_refs() {
     assert!(field(&t, "id").annotations.identity && field(&t, "id").required);
     assert!(field(&t, "note").nullable && !field(&t, "note").required);
     assert!(matches!(field(&t, "status").ty, Ty::Enum { .. }));
-    assert_eq!(field(&t, "created").ty, Ty::Timestamp);
+    assert_eq!(field(&t, "created").ty, Ty::timestamp());
     assert!(field(&t, "email").annotations.pii);
     let Ty::Vector {
         item,

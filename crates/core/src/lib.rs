@@ -13,6 +13,7 @@ pub mod interp;
 pub mod inverse;
 pub mod ir;
 pub mod limits;
+pub mod regex_subset;
 pub mod schema;
 #[cfg(feature = "yaml")]
 pub mod srcmap;
@@ -28,7 +29,13 @@ pub mod weakening;
 /// equality; inverses run only in bijective/lens mode and lens operations only in lens mode;
 /// literals that are not exact values of their type are errors; domain rules can close
 /// records; complements record their PII paths.
-pub const SEMANTICS_VERSION: &str = "cl-sem-2";
+///
+/// `cl-sem-3`: string and identifier patterns are read in the certified ECMA-262 subset
+/// ([`regex_subset`]: ASCII `\d`, `\w`, `\b`; constructs outside it are refused) instead of the
+/// syntax and Unicode classes of the Rust `regex` crate, so an existing IR with a pattern can
+/// accept other strings; new types (tagged unions, nullable items, charsets, timestamp
+/// profiles) and operations (`match_tag`, `tagged`, `join`, `lookup`, fixed-offset `ts_date`).
+pub const SEMANTICS_VERSION: &str = "cl-sem-3";
 /// Version of the canonical transform IR serialization.
 pub const IR_VERSION: &str = "contractlens.transform-ir/v1";
 /// Version of the schema IR serialization.
@@ -56,6 +63,7 @@ pub const ERROR_CODES: &[&str] = &[
     "E_INTERNAL",
     "E_INVERSE_DOMAIN",
     "E_IR_INVALID",
+    "E_JOIN_BOUND",
     "E_LIMIT",
     "E_MISSING",
     "E_NO_COMPLEMENT",
@@ -91,6 +99,7 @@ pub fn describe_error_code(code: &str) -> Option<&'static str> {
         "E_INTERNAL" => "malformed IR (not produced by the compiler)",
         "E_INVERSE_DOMAIN" => "the inverse produced a value outside the source domain",
         "E_IR_INVALID" => "the IR failed structural validation",
+        "E_JOIN_BOUND" => "a join or lookup key matched more items than its declared bound",
         "E_LIMIT" => "a runtime resource limit was exceeded",
         "E_MISSING" => "a required value is missing",
         "E_NO_COMPLEMENT" => "the mapping is not a lens with a retained complement",
@@ -124,6 +133,7 @@ mod error_code_tests {
             include_str!("inverse.rs"),
             include_str!("ir.rs"),
             include_str!("limits.rs"),
+            include_str!("regex_subset.rs"),
             include_str!("schema.rs"),
             include_str!("typecheck.rs"),
             include_str!("value.rs"),
