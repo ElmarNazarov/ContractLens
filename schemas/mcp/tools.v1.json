@@ -1614,7 +1614,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Suggest a mapping: typed candidates (DSL AST, origin, rank, evidence, source refs, type check),\nquestions and a draft projected from the selected candidates. Nothing is stored; drafts are\nuntrusted and need human review and approval.\n\nWith use_model=true the redacted schema structure and the deterministic candidates are sent to\nthe AI worker (only if the server enables one, the project's aiConsent covers the provider's\nlocality and the daily budget allows); the model may re-rank and add, never remove, and every\nattempt is audited.\n",
+      "description": "Suggest a mapping: typed candidates (DSL AST, origin, rank, evidence, source refs, type check),\nquestions and a draft projected from the selected candidates. Nothing is stored; drafts are\nuntrusted and need human review and approval.\n\nWith use_model=true the redacted schema structure and the deterministic candidates are sent to\nthe AI worker (only if the server enables one, the project's aiConsent covers the provider's\nlocality and the daily budget allows); the model may re-rank and add, never remove, and every\nattempt is audited.",
       "inputSchema": {
         "properties": {
           "mapping_id": {
