@@ -611,8 +611,8 @@ def run(root: Path = ROOT, release: bool = False, today: dt.date | None = None) 
             errors.append(f"protocols.{pid}: protocol acceptance is part of the release review, not the RTM gate")
 
     # SD-03/§16.1: local templates (the Spec Kit substitute) exist for every feature artifact.
-    for art in FEATURE_ARTIFACTS if internal else ():
-        if not (internal / TEMPLATES / art).exists():
+    for art in FEATURE_ARTIFACTS:
+        if internal and not (internal / TEMPLATES / art).exists():
             errors.append(f"{TEMPLATES}/{art}: missing template for a feature artifact (spec §16.1)")
 
     # §16.3: stateful and security-relevant features describe their state and threat model in plan.md.
