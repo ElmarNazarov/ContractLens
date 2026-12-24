@@ -50,7 +50,7 @@
 | Release profile | opt-level 3, lto thin, codegen-units 1 |
 | WASM runtime profile | opt-level s, lto default, codegen-units 1 |
 | Input seed | 20260101 |
-| commit | 52c4040 |
+| commit | 1617087 |
 | contractlens | 0.1.0 |
 | node | v20.19.2 |
 | python | Python 3.13.5 |
