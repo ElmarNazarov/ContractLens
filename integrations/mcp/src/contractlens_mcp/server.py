@@ -23,9 +23,11 @@ from __future__ import annotations
 import argparse
 import contextvars
 import hashlib
+import inspect
 import json
 import os
 import re
+from collections.abc import Callable
 from typing import Any, Literal, TypedDict
 from urllib.parse import quote
 
@@ -410,6 +412,13 @@ def verdict_line(verdict: Any, stale: bool, why: str | None) -> str:
     return line
 
 
+def _clean_doc[F: Callable[..., Any]](fn: F) -> F:
+    """Drop the source indentation of a docstring, which becomes the published description. Python 3.13
+    does this itself; on 3.12 clients would get different text for the same tool."""
+    fn.__doc__ = inspect.getdoc(fn)
+    return fn
+
+
 def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> MCPServer:
     mcp = MCPServer(
         name="contractlens",
@@ -426,6 +435,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
     )
 
     @mcp.tool(annotations=READ)
+    @_clean_doc
     async def list_projects(cursor: str | None = None) -> ProjectList:
         """List the projects the caller can read (paginated: pass nextCursor back as cursor)."""
         q = f"?limit={MAX_ITEMS}{_cursor(cursor)}"
@@ -433,6 +443,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         return ProjectList(items=[ProjectRef(id=p["id"], name=p["name"]) for p in r["items"]], nextCursor=r.get("nextCursor"))
 
     @mcp.tool(annotations=READ)
+    @_clean_doc
     async def list_project_contents(
         project_id: str, schema_cursor: str | None = None, mapping_cursor: str | None = None
     ) -> ProjectContents:
@@ -453,6 +464,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         )
 
     @mcp.tool(annotations=READ)
+    @_clean_doc
     async def inspect_schema(schema_id: str, text: str | None = None, format: str | None = None) -> SchemaInspection:
         """Inspect a schema's latest revision, or dry-run import a candidate text against it (nothing is stored)."""
         sid = _id(schema_id, "schema_id")
@@ -494,6 +506,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         )
 
     @mcp.tool(annotations=SUGGEST)
+    @_clean_doc
     async def suggest_mapping(mapping_id: str, source: str, target: str, use_model: bool = False) -> Suggestion:
         """Suggest a mapping: typed candidates (DSL AST, origin, rank, evidence, source refs, type check),
         questions and a draft projected from the selected candidates. Nothing is stored; drafts are
@@ -517,6 +530,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         )
 
     @mcp.tool(annotations=READ)
+    @_clean_doc
     async def validate_mapping(mapping_id: str, text: str) -> MappingCheck:
         """Parse and type-check mapping text against the project's schemas (nothing is stored)."""
         mid = _id(mapping_id, "mapping_id")
@@ -524,6 +538,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         return MappingCheck(ok=bool(r["ok"]), irDigest=r.get("irDigest"), diagnostics=list(r.get("diagnostics") or []))
 
     @mcp.tool(annotations=READ)
+    @_clean_doc
     async def generate_obligations(mapping_version_id: str) -> Plan:
         """List the proof obligations a verification of this immutable mapping version will check."""
         vid = _id(mapping_version_id, "mapping_version_id")
@@ -537,6 +552,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         )
 
     @mcp.tool(annotations=JOB)
+    @_clean_doc
     async def verify_mapping(mapping_version_id: str, samples: int = 2000, idempotency_key: str | None = None) -> JobHandle:
         """Start a verification job (bounded, isolated solver). Returns a job handle; poll get_job.
         The same idempotency_key returns the same job."""
@@ -547,6 +563,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         return JobHandle(jobId=j["id"], state=j["state"])
 
     @mcp.tool(annotations=READ)
+    @_clean_doc
     async def get_job(job_id: str) -> JobStatus:
         """State and verdict of a verification or compilation job. stale=true means the result no
         longer stands (schema drift, or another semantics, compiler or solver): its verdict is kept
@@ -555,6 +572,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         return job_status(await api.call("GET", f"/v1/verification-jobs/{_id(job_id, 'job_id')}"))
 
     @mcp.tool(annotations=READ)
+    @_clean_doc
     async def get_counterexamples(job_id: str, offset: int = 0) -> Witnesses:
         """Interpreter-validated witnesses (solver) and empirical failures, labelled separately.
         Capped: when truncated, call again with offset=nextOffset (or read ref)."""
@@ -565,6 +583,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         return Witnesses(jobId=jid, items=out, **pg)
 
     @mcp.tool(annotations=READ)
+    @_clean_doc
     async def get_proof_scope(job_id: str, offset: int = 0) -> ProofScope:
         """Exact scope of a result: per-obligation status, domain assumptions, profile, solver,
         semantics, compiler, IR digests and mapping versions it is bound to, and whether it is
@@ -595,6 +614,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         )
 
     @mcp.tool(annotations=JOB)
+    @_clean_doc
     async def compile_adapter(
         mapping_version_id: str, targets: list[Literal["wasm", "python", "typescript"]] | None = None, idempotency_key: str | None = None
     ) -> JobHandle:
@@ -606,6 +626,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         return JobHandle(jobId=j["id"], state=j["state"])
 
     @mcp.tool(annotations=READ)
+    @_clean_doc
     async def get_artifacts(job_id: str, offset: int = 0) -> Artifacts:
         """Artifact references (path, target, sha256, size) of a finished compile job; bytes are
         downloaded from the REST API, never through MCP."""
@@ -633,6 +654,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         return DriftResult(id=d["id"], changes=changes, affectedMappingVersions=affected, **pg)
 
     @mcp.tool(annotations=JOB)
+    @_clean_doc
     async def check_drift(project_id: str, from_revision_id: str, to_revision_id: str) -> DriftResult:
         """Compare two schema revisions and list mapping versions whose proofs become stale or break.
         Changes are capped: when truncated, page with get_drift_check(id, offset=nextOffset)."""
@@ -645,12 +667,14 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         return drift_result(d, 0)
 
     @mcp.tool(annotations=READ)
+    @_clean_doc
     async def get_drift_check(drift_check_id: str, offset: int = 0) -> DriftResult:
         """A stored drift check, with its changes from offset (read-only; nothing is re-run)."""
         d = await api.call("GET", f"/v1/drift-checks/{_id(drift_check_id, 'drift_check_id')}/results")
         return drift_result(d, offset)
 
     @mcp.tool(annotations=JOB)
+    @_clean_doc
     async def compose_contracts(project_id: str, name: str, stages: list[str], idempotency_key: str | None = None) -> CompositionHandle:
         """Verify an ordered chain of mapping versions end to end. Returns the composition and its job."""
         pid = _id(project_id, "project_id")
@@ -662,12 +686,14 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         )
 
     @mcp.tool(annotations=JOB)
+    @_clean_doc
     async def export_contract_bundle(mapping_version_id: str) -> BundleRef:
         """Export a signed evidence bundle for a verified mapping version. Returns its id and digest, not bytes."""
         b = await api.call("POST", f"/v1/mapping-versions/{_id(mapping_version_id, 'mapping_version_id')}/bundle")
         return BundleRef(bundleId=b["id"], sha256=b["sha256"], size=int(b["size"]), signed=bool(b["signed"]))
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False))
+    @_clean_doc
     async def cancel_job(job_id: str) -> CancelResult:
         """Request cancellation of a queued or running job (idempotent)."""
         j = await api.call("POST", f"/v1/verification-jobs/{_id(job_id, 'job_id')}/cancel")
@@ -690,6 +716,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         return [f"- status: **REVOKED** by {v.get('revokedBy')}: {v.get('revokeReason')} (compile and bundle export are refused)"]
 
     @mcp.resource("contractlens://project/{project_id}/mapping/{rev}/summary", mime_type="text/markdown")
+    @_clean_doc
     async def mapping_summary(project_id: str, rev: str) -> str:
         """Human-readable summary of an immutable mapping version."""
         v = await _version(project_id, rev)
@@ -699,6 +726,7 @@ def build(api: Api, auth: AuthSettings | None = None, verifier: Any = None) -> M
         )
 
     @mcp.resource("contractlens://project/{project_id}/mapping/{rev}/evidence", mime_type="text/markdown")
+    @_clean_doc
     async def mapping_evidence(project_id: str, rev: str) -> str:
         """Latest verification evidence for a mapping version, including UNKNOWN results verbatim
         and STALE next to the verdict of a result that no longer stands."""
