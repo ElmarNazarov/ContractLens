@@ -11,7 +11,7 @@
 #   verified     automated test or reproducible script evidence in this repository passes in CI
 #                (replaces the former `covered`); this is not acceptance
 #   accepted     maintainer acceptance with a run artifact; needs approvedBy, approvedRevision and a
-#                row in docs/specifications/approvals.md. Agents and CI never set it (constitution §9).
+#                row in specs/approvals.md. Agents and CI never set it (CONTRIBUTING.md).
 #   blocked      cannot progress without an external decision or resource; names blockedBy
 # measurement: unmeasured  the behaviour/limit exists but the numeric target was not measured on the
 #                          reference hardware (spec §2); never reported as met
@@ -22,7 +22,7 @@
 # runArtifact: {uri, sha256, expires} of a protected CI/CAS run record (git holds only the reference).
 # Evidence: path[::test-name]. bench/cases/<id> refers to a ContractLensBench case.
 meta:
-  spec: docs/specifications/technical-specification.md
+  spec: Master spec (internal document, see specs/revision-manifest.json)
   specSha256: 65e3b1f30f2f319a8c11c098e42b4cc78fbc55b0841a5ba5a05a25149934c526
 CL-FR-01:
   feature: specs/006-server-api
@@ -693,14 +693,14 @@ SD-01:
   feature: specs/000-sdd
   stage: 1
   status: implemented
-  evidence: [.specify/memory/constitution.md, docs/specifications/technical-specification.md]
+  evidence: [specs/revision-manifest.json, specs/approvals.md]
   gap: "Constitution is a draft until the owner approves it."
   textSha256: 4f8a97012c3432a0
 SD-02:
   feature: specs/000-sdd
   stage: 1
   status: verified
-  evidence: [scripts/spec/check.py, docs/specifications/requirements.yaml]
+  evidence: [scripts/spec/check.py, specs/requirements.yaml]
   textSha256: 0703edc807eccfa3
 SD-03:
   feature: specs/000-sdd
@@ -747,7 +747,7 @@ SD-09:
   feature: specs/000-sdd
   stage: 1
   status: implemented
-  evidence: [docs/specifications/traceability.yaml]
+  evidence: [specs/traceability.yaml]
   gap: "Statuses are covered/partial/unmeasured; none is accepted until the maintainer signs off. Update: the RTM now uses the §16.3 vocabulary (covered->verified, partial and unmeasured->implemented); no entry is accepted, and check.py --release fails until every entry is."
   textSha256: eb1921a711cec415
 SD-10:
@@ -760,7 +760,7 @@ SD-11:
   feature: specs/000-sdd
   stage: 1
   status: verified
-  evidence: [AGENTS.md]
+  evidence: [CONTRIBUTING.md]
   textSha256: b46b3efd8e15add4
 SD-12:
   feature: specs/000-sdd

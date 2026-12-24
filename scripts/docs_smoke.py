@@ -20,7 +20,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKIP_DIRS = {".git", "target", "node_modules", ".next", ".venv", "dist", ".claude"}
+SKIP_DIRS = {"internal", ".git", "target", "node_modules", ".next", ".venv", "dist", ".claude"}
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 FENCE = re.compile(r"^(```|~~~)")
 SMOKE_FILES = ["README.md", "CONTRIBUTING.md", "docs/guides/*.md"]

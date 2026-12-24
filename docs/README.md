@@ -43,5 +43,5 @@ You change ContractLens or extend it.
 | [Reproduce the benchmark](guides/benchmark.md) | run ContractLensBench and read its results |
 | [Architecture decisions](adr) | learn why the design is what it is |
 | [RFCs](rfcs/README.md) | propose a change in behaviour |
-| [Specification](specifications/technical-specification.md) (in Russian) | find the requirement behind a feature |
+| [Requirements](../specs/requirements.yaml) and [traceability](../specs/traceability.yaml) | find the requirement behind a feature and its evidence |
 | [Feature folders](../specs) | see the plan, tests and known gaps of each feature |

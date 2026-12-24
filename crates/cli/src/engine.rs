@@ -810,7 +810,7 @@ pub struct ShownWitness<'a> {
 
 /// The validated witnesses of a report, one per obligation: the solver witness of a
 /// COUNTEREXAMPLE, else the witness of a TESTED_FAIL empirical run. A witness with
-/// `validated: false` (an unconfirmed solver candidate) is never returned (AGENTS.md: every
+/// `validated: false` (an unconfirmed solver candidate) is never returned (CONTRIBUTING.md: every
 /// counterexample shown was replayed by the interpreter).
 pub fn validated_witnesses(report: &Report) -> Vec<ShownWitness<'_>> {
     let mut out = vec![];

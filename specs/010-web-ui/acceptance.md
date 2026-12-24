@@ -15,4 +15,4 @@ pnpm test:e2e
 recorded API responses; the `walkthrough-*` projects need `contractlens-server` in personal
 mode at `CONTRACTLENS_API_URL` (default `http://127.0.0.1:8080`) with the solver available.
 
-Evidence per requirement is listed in `docs/specifications/traceability.yaml`. Acceptance is recorded by the maintainer, not by CI or agents.
+Evidence per requirement is listed in `specs/traceability.yaml`. Acceptance is recorded by the maintainer, not by CI or agents.

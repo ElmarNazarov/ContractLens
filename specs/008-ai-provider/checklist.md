@@ -2,10 +2,10 @@
 
 > Written after the implementation, to close the SD-03 artifact gap. It is not backdated and does not claim the feature was planned this way before coding.
 > Master spec revision: sha256 65e3b1f30f2f. Current status and evidence live in
-> `docs/specifications/traceability.yaml` (`python scripts/spec/check.py --rtm md`).
+> `specs/traceability.yaml` (`python scripts/spec/check.py --rtm md`).
 
 Ticked items were checked against the repository on the date above; open items name the RTM entry that
-tracks them. Ticking an item is not acceptance (constitution §9).
+tracks them. Ticking an item is not acceptance (CONTRIBUTING.md).
 
 ## Consistency
 
