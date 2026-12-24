@@ -2,7 +2,7 @@
 
 > Written after the implementation, to close the SD-03 artifact gap. It is not backdated and does not claim the feature was planned this way before coding.
 > Master spec revision: sha256 65e3b1f30f2f. Current status and evidence live in
-> `docs/specifications/traceability.yaml` (`python scripts/spec/check.py --rtm md`).
+> `specs/traceability.yaml` (`python scripts/spec/check.py --rtm md`).
 
 ## Orphan and duplicate IDs
 
@@ -16,7 +16,7 @@ SD-01, SD-02, SD-03, SD-05, SD-06, SD-07, SD-08, SD-09, SD-10, SD-11, SD-12
 ## Conflicts between the Master spec and the implementation
 
 - Spec §16.3 names the statuses planned…blocked; until this change the RTM used covered/partial/unmeasured. The RTM now uses the §16.3 vocabulary (covered→verified, partial→implemented, unmeasured→implemented with `measurement: unmeasured`); the maintainer should confirm the mapping.
-- Spec §16.1 asks to pin a compatible GitHub Spec Kit version; the repository uses local templates instead (`.specify/README.md`). Adopting Spec Kit is a D1 decision for the maintainer.
+- Spec §16.1 asks to pin a compatible GitHub Spec Kit version; the repository uses local templates instead. Adopting Spec Kit is a D1 decision for the maintainer.
 
 ## Open assumptions
 
@@ -31,6 +31,6 @@ SD-01, SD-02, SD-03, SD-05, SD-06, SD-07, SD-08, SD-09, SD-10, SD-11, SD-12
 - SD-07 (implemented): scripts/spec/check.py now detects stale evidence, schema violations, duplicate keys and IDs, missing feature artifacts, the §19 FR->CL-T mapping and stages, threat-model coverage and unapproved acceptance (scripts/spec/test_check.py). It stays implemented until the gate has run in CI on main; semantic review stays a human step.
 - SD-08 (implemented): Independent human review is a maintainer step.
 - SD-09 (implemented): Statuses are covered/partial/unmeasured; none is accepted until the maintainer signs off. Update: the RTM now uses the §16.3 vocabulary (covered->verified, partial and unmeasured->implemented); no entry is accepted, and check.py --release fails until every entry is.
-- SD-12 (implemented): uv.lock, rust-toolchain.toml, SHA-pinned actions and digest-pinned CI images make CI repeatable, and Dependabot proposes updates. Base images in deploy/docker are still pinned by tag, not digest, and no maintainer approval of a Master/Constitution revision is recorded in docs/specifications/approvals.md.
+- SD-12 (implemented): uv.lock, rust-toolchain.toml, SHA-pinned actions and digest-pinned CI images make CI repeatable, and Dependabot proposes updates. Base images in deploy/docker are still pinned by tag, not digest, and no maintainer approval of a Master/Constitution revision is recorded in specs/approvals.md.
 
 Gaps are tracked as tasks, never deleted from the spec (spec §16.3 Converge).

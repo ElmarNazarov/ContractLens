@@ -1,0 +1,823 @@
+# Machine-readable RTM (spec §16.3, §19, SD-02, SD-07, SD-09): requirement -> stage -> feature ->
+# acceptance tests -> evidence -> run artifact -> status. Checked by scripts/spec/check.py against
+# scripts/spec/traceability.schema.json and the Master spec.
+#
+# status (spec §16.3 vocabulary):
+#   planned      known requirement, no feature spec yet
+#   specified    feature spec exists, not ready for implementation
+#   ready        spec, plan, checklist, tasks and analyze done; implementation not started
+#   implemented  implementation exists; evidence is incomplete or a target is unmeasured; `gap` says
+#                exactly what is missing (replaces the former `partial` and `unmeasured`)
+#   verified     automated test or reproducible script evidence in this repository passes in CI
+#                (replaces the former `covered`); this is not acceptance
+#   accepted     maintainer acceptance with a run artifact; needs approvedBy, approvedRevision and a
+#                row in specs/approvals.md. Agents and CI never set it (CONTRIBUTING.md).
+#   blocked      cannot progress without an external decision or resource; names blockedBy
+# measurement: unmeasured  the behaviour/limit exists but the numeric target was not measured on the
+#                          reference hardware (spec §2); never reported as met
+# stage: primary stage from spec §19 (FR), §15 exit gates (CL-T), 20 (NFR), 1 (SD).
+# tests: §19 acceptance tests of an FR. validates: the FRs a CL-T checks (from its spec text).
+# textSha256: digest of the requirement text when the evidence was last reviewed; a changed spec makes
+#   the entry stale until the evidence is rerun and `python scripts/spec/check.py --stamp` is run.
+# runArtifact: {uri, sha256, expires} of a protected CI/CAS run record (git holds only the reference).
+# Evidence: path[::test-name]. bench/cases/<id> refers to a ContractLensBench case.
+meta:
+  spec: Master spec (internal document, see specs/revision-manifest.json)
+  specSha256: 65e3b1f30f2f319a8c11c098e42b4cc78fbc55b0841a5ba5a05a25149934c526
+CL-FR-01:
+  feature: specs/006-server-api
+  stage: 2
+  tests: [CL-T-01]
+  status: verified
+  evidence: [crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, integrations/mcp/tests/test_tools.py::test_resource_rejects_cross_project, crates/server/tests/api.rs::project_replay_requires_membership, crates/server/tests/api.rs::only_owners_manage_owners_and_admins, crates/server/tests/api.rs::operators_cancel_without_reading_payloads]
+  textSha256: 74427c2ad9f54e3e
+CL-FR-02:
+  feature: specs/002-schema-import
+  stage: 2
+  tests: [CL-T-02]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::json_schema_import_keeps_unknowns_and_denies_remote_refs, crates/import/tests/importers.rs::approved_remote_ref_is_pinned_by_digest, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/import/tests/regressions.rs::approved_remote_ref_does_not_collide_with_local_definitions]
+  textSha256: 91d40d8584857909
+CL-FR-03:
+  feature: specs/002-schema-import
+  stage: 3
+  tests: [CL-T-03]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::json_schema_import_keeps_unknowns_and_denies_remote_refs, crates/import/tests/importers.rs::openapi_30_nullable_and_components, crates/import/tests/regressions.rs::jsonschema_allof_siblings_are_not_dropped, crates/import/tests/regressions.rs::jsonschema_integer_bounds_do_not_wrap, crates/import/tests/regressions.rs::jsonschema_exclusive_integer_bounds_at_i64_limits_are_retained, crates/import/tests/regressions.rs::jsonschema_multipleof_with_x_scale_is_retained, crates/import/tests/regressions.rs::jsonschema_string_keywords_not_consumed_are_retained, crates/verify/tests/soundness.rs::unmodeled_target_constraints_keep_target_validity_unknown, crates/verify/tests/soundness.rs::unmodeled_source_constraints_keep_inverse_totality_unknown, crates/import/tests/unions.rs::a_one_of_with_distinct_constant_tags_is_a_tagged_union, crates/import/tests/unions.rs::ambiguous_unions_stay_opaque_with_a_diagnostic, crates/import/tests/unions.rs::an_openapi_discriminator_names_the_tag, crates/import/tests/unions.rs::patterns_keep_their_search_meaning_or_are_retained]
+  textSha256: 9461ea9b5ac66af2
+CL-FR-04:
+  feature: specs/002-schema-import
+  stage: 4
+  tests: [CL-T-04]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::graphql_lists_nullability_and_recursion, crates/import/tests/regressions.rs::graphql_extensions_are_merged, crates/import/tests/regressions.rs::graphql_input_presence_follows_nullability_and_defaults, crates/import/tests/unions.rs::a_graphql_union_of_objects_is_tagged_by_typename]
+  textSha256: 69e1b63cde80f50e
+CL-FR-05:
+  feature: specs/002-schema-import
+  stage: 4
+  tests: [CL-T-05]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::ddl_constraints_without_execution, crates/import/tests/regressions.rs::sql_column_attributes_are_modeled_or_retained, crates/import/tests/regressions.rs::sql_column_named_key_is_a_column, crates/import/tests/regressions.rs::sql_index_named_like_a_type_is_an_index, crates/import/tests/regressions.rs::sql_decimal_checks_keep_the_tighter_bound, crates/import/tests/regressions.rs::sqlddl_format_name_is_accepted]
+  textSha256: 9482b97f5f650b18
+CL-FR-06:
+  feature: specs/002-schema-import
+  stage: 4
+  tests: [CL-T-06]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::odata_and_csv_profiles, examples/odata-mock, crates/import/tests/regressions.rs::odata_collection_facets_and_validation_annotations, crates/import/tests/regressions.rs::odata_aliased_and_unknown_annotation_terms_are_retained, crates/import/tests/regressions.rs::csv_duplicate_columns_are_rejected, crates/import/tests/regressions.rs::csv_semicolon_header_with_decimal_arguments]
+  textSha256: 1346a0ab495a76af
+CL-FR-07:
+  feature: specs/001-core-semantics
+  stage: 5
+  tests: [CL-T-07]
+  status: implemented
+  evidence: [crates/core/tests/semantics.rs::null_missing_and_empty_are_distinct, crates/core/src/decimal.rs::parse_and_format, crates/core/tests/semantics.rs::rounding_and_overflow_are_exact, crates/core/tests/soundness.rs::decimal_string_literals_are_never_dropped, crates/core/tests/soundness.rs::identifiers_do_not_cross_namespaces_implicitly, crates/core/tests/soundness.rs::nested_opaque_parts_count_as_opaque, crates/core/tests/language.rs::a_tagged_union_is_decoded_by_its_discriminator, crates/core/tests/language.rs::malformed_types_are_refused_not_approximated, crates/core/tests/language.rs::policies_see_inside_union_cases, crates/core/tests/language.rs::nullable_items_are_handled_explicitly, crates/core/tests/language.rs::charsets_and_patterns_have_one_documented_meaning, crates/core/tests/language.rs::timestamp_profiles_narrow_only_explicitly, crates/core/src/regex_subset.rs::constructs_outside_the_subset_are_rejected, crates/core/src/regex_subset.rs::perl_classes_have_ecma_ascii_meaning]
+  gap: "UnitValue is a number with a checked unit, dimension and currency annotation, not a distinct type (ADR-0005, proposed). Nullable items, charsets and timestamp profiles exist in the type system but no importer produces them."
+  textSha256: e103fe73150a5c22
+CL-FR-08:
+  feature: specs/001-core-semantics
+  stage: 5
+  tests: [CL-T-08]
+  status: verified
+  evidence: [crates/cli/src/project.rs, examples/decimal-units, crates/core/tests/soundness.rs::domain_rules_that_do_not_apply_to_the_field_type_are_rejected, crates/core/tests/policy.rs::annotation_sets_apply_only_when_approved_reviewed_current_and_supported, crates/server/tests/provenance.rs::annotation_review_marks_dependent_proofs_stale]
+  textSha256: 2a6d1b77c09f7741
+CL-FR-09:
+  feature: specs/008-ai-provider
+  stage: 15
+  tests: [CL-T-08]
+  status: verified
+  evidence: [services/ai-worker/tests/test_worker.py::test_off_by_default, services/ai-worker/tests/test_worker.py::test_heuristic_draft_is_reviewable, services/ai-worker/tests/test_worker.py::test_draft_screening_rejects_foreign_ops, crates/server/tests/api.rs::model_suggestions_authenticate_to_the_ai_worker]
+  textSha256: 251a843f1f3e712e
+CL-FR-10:
+  feature: specs/006-server-api
+  stage: 6
+  tests: [CL-T-09]
+  status: verified
+  evidence: [crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/core/tests/invariants.rs::declarations_compile_to_boolean_expressions_over_both_sides, crates/core/tests/invariants.rs::ill_formed_declarations_are_rejected_at_their_location, crates/core/tests/invariants.rs::digest_depends_on_the_declarations, crates/verify/tests/invariants.rs::faithful_mapping_proves_every_declared_relation]
+  textSha256: 8144ec9c2457b87f
+CL-FR-11:
+  feature: specs/001-core-semantics
+  stage: 6
+  tests: [CL-T-10]
+  status: verified
+  evidence: [crates/core/src/dsl.rs::rejects_shell_op_with_span, crates/core/src/dsl.rs::enforces_node_limit, crates/core/src/srcmap.rs::rejects_unsafe_constructs]
+  textSha256: 947b2f17357cbb40
+CL-FR-12:
+  feature: specs/001-core-semantics
+  stage: 7
+  tests: [CL-T-11]
+  status: verified
+  evidence: [crates/core/tests/semantics.rs::typechecker_rejects_unsafe_mappings, crates/core/tests/soundness.rs::identifiers_do_not_cross_namespaces_implicitly, crates/core/tests/soundness.rs::opaque_fields_cannot_be_preserved_or_prohibited, crates/core/tests/soundness.rs::literals_beyond_the_supported_scale_or_range_are_rejected, crates/core/tests/language.rs::unsafe_union_mappings_are_rejected, crates/core/tests/language.rs::joins_need_a_bound_a_declared_loss_and_comparable_keys]
+  textSha256: 6cfe8a5ffe6d69a5
+CL-FR-13:
+  feature: specs/001-core-semantics
+  stage: 7
+  tests: [CL-T-12]
+  status: verified
+  evidence: [crates/core/tests/semantics.rs::status_collision_mapping_compiles_and_runs, crates/core/src/interp.rs::equality_is_numeric, scripts/e2e.sh, crates/core/tests/soundness.rs::comparisons_with_mixed_scales_do_not_panic, crates/core/tests/language.rs::match_tag_and_tagged_evaluate_the_active_case, crates/core/tests/language.rs::malformed_new_operators_are_invalid_ir]
+  textSha256: 0fa04a0d4e88a503
+CL-FR-14:
+  feature: specs/001-core-semantics
+  stage: 7
+  tests: [CL-T-13]
+  status: verified
+  evidence: [crates/core/tests/semantics.rs::rounding_and_overflow_are_exact, crates/core/src/decimal.rs::rounding_modes, crates/verify/tests/verify.rs::decimal_minor_units_need_a_domain_rule, bench/cases/B4-inexact-1, crates/core/tests/soundness.rs::unit_and_dimension_mismatches_are_rejected, crates/core/tests/soundness.rs::mixing_units_inside_an_expression_is_rejected, crates/core/tests/soundness.rs::currency_of_an_amount_must_come_from_its_currency_field, crates/core/tests/soundness.rs::nested_units_are_checked_through_records_and_vectors, crates/core/tests/soundness.rs::nested_amounts_take_their_currency_from_their_own_currency_field, crates/verify/tests/soundness.rs::mixed_scale_branches_keep_their_overflow_check, crates/core/tests/language.rs::ts_date_converts_the_instant_at_a_fixed_offset, crates/core/tests/language.rs::units_are_checked_inside_union_cases]
+  textSha256: c434a4ad4c954dbf
+CL-FR-15:
+  feature: specs/001-core-semantics
+  stage: 7
+  tests: [CL-T-14]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::null_and_missing_collapse_is_detected, examples/serial-cardinality, bench/cases/B5-first-item-3, crates/core/tests/bounded_ops.rs::fold_filter_and_split_evaluate_with_declared_loss, crates/core/tests/bounded_ops.rs::bounded_ops_are_typed_and_require_declared_loss, crates/core/tests/language.rs::a_join_matches_in_order_within_its_declared_bound, crates/core/tests/language.rs::a_lookup_finds_the_single_matching_item, crates/core/tests/language.rs::joins_need_a_bound_a_declared_loss_and_comparable_keys, crates/verify/tests/language.rs::lookup_totality_depends_on_unique_keys, crates/verify/tests/language.rs::what_the_encoding_does_not_model_is_unknown]
+  textSha256: b60351f9e47fd349
+CL-FR-16:
+  feature: specs/001-core-semantics
+  stage: 8
+  tests: [CL-T-15, CL-T-16]
+  status: verified
+  evidence: [crates/core/tests/semantics.rs::inverse_synthesis_round_trips, crates/core/tests/semantics.rs::non_injective_enum_has_no_synthesized_inverse, crates/verify/tests/soundness.rs::bijective_without_inverse_is_not_verified, crates/verify/tests/soundness.rs::bijection_must_be_onto_the_target_domain, crates/core/tests/language.rs::a_union_renaming_is_reversible_with_a_written_inverse]
+  textSha256: 4bc2a4d9adb0cf2d
+CL-FR-17:
+  feature: specs/001-core-semantics
+  stage: 8
+  tests: [CL-T-17]
+  status: verified
+  evidence: [crates/core/tests/semantics.rs::lens_complement_put_get_and_stale_snapshot, crates/core/tests/semantics.rs::complement_is_denied_by_default_and_pii_needs_approval, crates/verify/tests/verify.rs::lens_laws, crates/core/tests/soundness.rs::lens_put_never_accepts_an_unbound_complement, crates/compile/tests/artifacts.rs::lens_wrappers_enforce_ttl_by_default]
+  textSha256: 1ba0876c0b1e0db4
+CL-FR-18:
+  feature: specs/003-verifier
+  stage: 8
+  tests: [CL-T-09, CL-T-18]
+  status: verified
+  evidence: [examples/status-collision, bench/cases/C1-approved-equiv-3, bench/cases/C2-wrong-equiv-3]
+  textSha256: 097c0cf9fb8b2e85
+CL-FR-19:
+  feature: specs/003-verifier
+  stage: 9
+  tests: [CL-T-19]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::encoder_conforms_to_interpreter_exhaustively, crates/verify/tests/conformance.rs::every_supported_operation_conforms_to_the_interpreter, crates/verify/tests/conformance.rs::inverse_and_complement_reads_conform, crates/verify/tests/conformance.rs::chain_handoff_conforms, crates/verify/tests/invariants.rs::invariant_encoding_agrees_with_the_interpreter, crates/verify/tests/invariants.rs::evaluation_errors_and_absent_operands_are_violations, crates/verify/tests/language.rs::unions_lookup_and_nullable_items_conform_to_the_interpreter, crates/verify/tests/language.rs::union_handoff_conforms, crates/verify/tests/language.rs::nested_mixed_scales_keep_their_overflow_check]
+  textSha256: f8dc28851a40d8b4
+CL-FR-20:
+  feature: specs/003-verifier
+  stage: 9
+  tests: [CL-T-20]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::empty_domain_is_reported, bench/cases/E2-empty-domain-0]
+  textSha256: 948757fe8a7afa14
+CL-FR-21:
+  feature: specs/003-verifier
+  stage: 10
+  tests: [CL-T-15, CL-T-20, CL-T-22]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::status_collision_is_a_validated_counterexample, crates/verify/tests/verify.rs::bijective_round_trips_are_proved, bench/results/results.json, crates/verify/tests/soundness.rs::unmodeled_target_constraints_keep_target_validity_unknown, crates/verify/tests/soundness.rs::unmodeled_source_constraints_keep_inverse_totality_unknown, crates/verify/tests/soundness.rs::opaque_preserved_fields_are_unknown, crates/verify/tests/soundness.rs::narrowed_profile_scope_is_not_verified, crates/verify/tests/soundness.rs::solver_timeout_or_unknown_is_never_proved, crates/verify/tests/invariants.rs::faithful_mapping_proves_every_declared_relation, crates/verify/tests/invariants.rs::swapped_fields_of_the_same_type_are_refuted, crates/verify/tests/invariants.rs::doubled_amount_is_refuted_with_a_minimal_witness, crates/verify/tests/invariants.rs::opaque_and_narrowed_invariants_are_not_verified, crates/verify/tests/invariants.rs::opaque_target_parts_keep_target_validity_unknown, crates/verify/tests/language.rs::correct_union_mappings_are_proved, crates/verify/tests/language.rs::information_lost_in_one_case_is_a_validated_counterexample, crates/verify/tests/language.rs::what_the_encoding_does_not_model_is_unknown]
+  textSha256: ce5a97df532469ba
+CL-FR-22:
+  feature: specs/003-verifier
+  stage: 10
+  tests: [CL-T-14, CL-T-16, CL-T-21]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::status_collision_is_a_validated_counterexample, crates/verify/src/solver.rs::parses_answers, crates/verify/tests/invariants.rs::doubled_amount_is_refuted_with_a_minimal_witness, crates/verify/tests/supervision.rs::spurious_and_undecodable_models_are_unknown]
+  textSha256: 15830a47767bda1b
+CL-FR-23:
+  feature: specs/003-verifier
+  stage: 11
+  tests: [CL-T-20, CL-T-22]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::unsupported_operations_are_unknown_with_empirical_results, bench/cases/E1-concat-0, crates/verify/tests/soundness.rs::opaque_preserved_fields_are_unknown, crates/verify/tests/invariants.rs::unsupported_invariants_are_unknown_with_guided_samples]
+  textSha256: 0b6da2c8f10c411c
+CL-FR-24:
+  feature: specs/004-compiler-bundles
+  stage: 11
+  tests: [CL-T-23]
+  status: verified
+  evidence: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, scripts/e2e.sh, crates/cli/tests/witness_fixtures.rs::witness_becomes_versioned_regression_fixture]
+  textSha256: 0bedffa5515d14be
+CL-FR-25:
+  feature: specs/003-verifier
+  stage: 14
+  tests: [CL-T-24]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::multi_hop_composition, examples/multi-hop, bench/cases/D2-chain-loss-0, crates/verify/tests/soundness.rs::composition_checks_every_hop, crates/verify/tests/soundness.rs::mixed_composition_lists_every_hop_law, crates/verify/tests/soundness.rs::chain_handoff_respects_closed_records, crates/verify/tests/soundness.rs::chain_handoff_through_open_record_into_timestamp_is_not_proved, crates/server/tests/api.rs::compositions_are_idempotent_and_refuse_revoked_stages, crates/verify/tests/invariants.rs::composition_checks_the_invariants_of_every_hop]
+  textSha256: 9407cfdc9af5699b
+CL-FR-26:
+  feature: specs/002-schema-import
+  stage: 14
+  tests: [CL-T-25]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::drift_detects_enum_and_scale_changes, bench/cases/D3-drift-source-enum-widened, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/cli/tests/drift.rs::target_gaining_an_unwritten_required_field_is_breaking, crates/cli/tests/drift.rs::target_unwritten_optional_field_becoming_required_is_breaking, crates/cli/tests/drift.rs::target_written_field_gaining_min_length_is_breaking, crates/import/tests/regressions.rs::drift_reports_string_min_len_and_format, crates/import/tests/regressions.rs::drift_reports_string_format_changes, crates/import/tests/regressions.rs::drift_reports_decimal_fraction_digits, crates/import/tests/regressions.rs::drift_reports_unsupported_and_root_changes, crates/import/tests/regressions.rs::drift_mixed_bounds_are_breaking, crates/cli/tests/drift.rs::a_field_only_an_invariant_reads_is_affected_by_drift, crates/import/tests/unions.rs::drift_reports_changes_of_union_cases_at_the_union]
+  textSha256: afe23c0fabf06e3d
+CL-FR-27:
+  feature: specs/003-verifier
+  stage: 15
+  tests: [CL-T-26]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::repairs_are_explicit_and_never_applied, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/core/src/weakening.rs::removing_or_changing_invariants_and_relations_is_a_weakening, crates/core/tests/language.rs::new_or_looser_joins_are_contract_weakenings]
+  textSha256: ba6d1f55bfee80e5
+CL-FR-28:
+  feature: specs/004-compiler-bundles
+  stage: 12
+  tests: [CL-T-27]
+  status: verified
+  evidence: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks, crates/compile/tests/artifacts.rs::oversized_results_are_rejected_before_allocation, crates/compile/src/runtime.rs::memory_maximum_is_declared, crates/compile/src/runtime.rs::no_working_directory_fallback]
+  textSha256: 731d6b0d340ec134
+CL-FR-29:
+  feature: specs/004-compiler-bundles
+  stage: 13
+  tests: [CL-T-28]
+  status: verified
+  evidence: [scripts/e2e.sh, crates/compile/tests/artifacts.rs::ts_wrapper_is_exact_for_64_bit_integers_and_bounded, crates/compile/tests/artifacts.rs::python_wrapper_is_exact_for_64_bit_integers, crates/compile/tests/artifacts.rs::lens_wrappers_enforce_ttl_by_default, crates/compile/src/runtime.rs::digest_pin_is_enforced, crates/compile/src/runtime.rs::unpinned_runtime_is_reported, crates/compile/src/runtime.rs::pin_policy_fails_closed_when_required]
+  textSha256: 9e0fa2ea7b4a0e20
+CL-FR-30:
+  feature: specs/004-compiler-bundles
+  stage: 16
+  tests: [CL-T-29]
+  status: verified
+  evidence: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, crates/compile/src/zipfile.rs::roundtrip_and_crc, scripts/e2e.sh]
+  textSha256: f624321de56c4954
+CL-FR-31:
+  feature: specs/005-cli
+  stage: 17
+  tests: [CL-T-30]
+  status: verified
+  evidence: [scripts/e2e.sh, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, sdk/python/tests/test_sdk.py::test_sdk_lifecycle, sdk/typescript/test/sdk.test.mjs, sdk/python/tests/test_sdk.py::test_job_result_exposes_narrowed_scope, crates/server/tests/api.rs::sse_delivers_the_terminal_event_written_after_the_state]
+  textSha256: 74706af95158a016
+CL-FR-32:
+  feature: specs/010-web-ui
+  stage: 18
+  tests: [CL-T-30]
+  status: implemented
+  evidence: [web/tests/unit/components.test.tsx, web/tests/unit/verdict.test.ts, web/tests/unit/witness.test.ts, web/tests/e2e/screens.spec.ts, web/tests/e2e/walkthrough.spec.ts, web/tests/e2e/gov.screens.spec.ts, web/tests/e2e/flow.screens.spec.ts]
+  gap: "The keyboard walkthrough runs against a real server; the governance, drift, composition and field graph screens are tested with recorded responses only."
+  textSha256: 14bd75c2fbf7b692
+CL-FR-33:
+  feature: specs/007-mcp
+  stage: 17
+  tests: [CL-T-30]
+  status: verified
+  evidence: [integrations/mcp/tests/test_tools.py::test_tools_lifecycle, integrations/mcp/tests/test_tools.py::test_streamable_http_requires_api_token, integrations/mcp/tests/test_tools.py::test_evidence_ignores_compile_jobs_and_shows_revocation, integrations/mcp/tests/test_tools.py::test_job_summary_reports_narrowed_scope]
+  textSha256: e2dbd5310c4fffde
+CL-FR-34:
+  feature: specs/008-ai-provider
+  stage: 15
+  tests: [CL-T-31]
+  status: verified
+  evidence: [services/ai-worker/tests/test_worker.py::test_off_by_default, services/ai-worker/tests/test_worker.py::test_redaction_drops_pii_defaults_and_secrets, services/ai-worker/tests/test_worker.py::test_redaction_follows_rust_ty_serialization]
+  textSha256: f9ee761b64175ded
+CL-FR-35:
+  feature: specs/013-plugins
+  stage: 18
+  tests: [CL-T-31]
+  status: verified
+  evidence: [crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, plugins/avro, plugins/avro/src/lib.rs::arrays_with_nullable_items_stay_opaque, plugins/avro/src/lib.rs::same_short_name_in_two_namespaces_stays_distinct, plugins/avro/src/lib.rs::decimals_beyond_the_canonical_range_are_opaque, crates/compile/tests/plugin_avro.rs::annotations_apply_to_namespaced_avro_entities, crates/compile/src/plugin.rs::plugin_types_are_revalidated, crates/compile/src/plugin.rs::pins_accept_bare_or_prefixed_hex, crates/compile/tests/plugin_adapter.rs::reference_plugins_pass_the_contract_suite, crates/compile/tests/plugin_adapter.rs::limits_cancel_and_budget_are_typed, crates/compile/tests/plugin_adapter.rs::the_suite_fails_bad_plugins, crates/verify/tests/plugin_ops.rs::a_correct_plugin_is_tested_but_never_proved, crates/cli/tests/plugin_adapter.rs::a_plugin_operation_is_unknown_and_blocks_verified_gates, crates/server/tests/plugins.rs::an_installed_plugin_imports_with_provenance_limits_and_audit]
+  textSha256: 7b9a21aabcc12f4a
+CL-FR-36:
+  feature: specs/011-deploy-ci
+  stage: 18
+  tests: [CL-T-32]
+  status: implemented
+  evidence: [crates/server/tests/api.rs::personal_mode_refuses_non_loopback_and_webhooks_are_signed, .github/workflows/ci.yml, deploy/ci/gitlab-ci.yml, crates/server/tests/api.rs::webhooks_are_scoped_to_the_bound_project, crates/server/tests/api.rs::only_managers_bind_webhooks, crates/server/tests/api.rs::webhook_replays_with_a_new_delivery_id_are_rejected, crates/server/tests/api.rs::client_profiles_are_bounded_and_weak_proofs_do_not_open_the_gate, scripts/e2e.sh]
+  gap: "Webhooks are bound per project with per-project secret directories and enqueue drift jobs (tested on the default store); the PostgreSQL delivery-idempotency path has no automated test without a database (CONTRACTLENS_TEST_DATABASE_URL), and webhook secret rotation is a manual operator step."
+  textSha256: 91fc4f3847660dc4
+CL-FR-37:
+  feature: specs/006-server-api
+  stage: 19
+  tests: [CL-T-33]
+  status: implemented
+  evidence: [crates/core/tests/semantics.rs::complement_is_denied_by_default_and_pii_needs_approval, services/ai-worker/tests/test_worker.py::test_redaction_drops_pii_defaults_and_secrets, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/server/tests/api.rs::queued_jobs_of_revoked_versions_do_not_run, crates/server/tests/api.rs::operators_cancel_without_reading_payloads, crates/compile/tests/artifacts.rs::lens_wrappers_enforce_ttl_by_default, crates/server/tests/retention.rs::evidence_expires_and_a_purged_proof_never_opens_the_gate, crates/server/tests/retention.rs::a_legal_hold_keeps_everything_and_blocks_deletion, crates/server/tests/retention.rs::deleting_a_schema_cascades_only_when_asked, crates/server/tests/retention.rs::retention_periods_are_one_versioned_part_of_the_project_policy, crates/server/tests/retention.rs::expiry_and_deletion_give_storage_quota_back_and_take_reviewed_semantics_along]
+  gap: "Expired or deleted data stays in backups until they rotate out; the time until it is gone everywhere depends on the operator's backup rotation."
+  textSha256: f57f6f06e74b62bf
+CL-FR-38:
+  feature: specs/011-deploy-ci
+  stage: 19
+  tests: [CL-T-33]
+  status: implemented
+  evidence: [crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/server/tests/api.rs::postgres_backend_lifecycle, deploy/helm/contractlens, scripts/backup.sh, crates/server/tests/api.rs::a_worker_that_lost_its_lease_cannot_finish_the_job, crates/server/tests/api.rs::concurrent_retries_with_one_idempotency_key_create_one_object, crates/server/tests/api.rs::in_flight_idempotency_reservations_are_not_taken_over, crates/server/tests/api.rs::stale_idempotency_reservations_are_taken_over, crates/server/tests/api.rs::failed_creation_does_not_burn_the_idempotency_key, crates/server/tests/storage.rs::collection_never_loses_an_object_written_during_it, crates/server/tests/storage.rs::split_roles_need_postgres_and_one_process_owns_a_file_store, crates/server/tests/migrations.rs::concurrent_startups_on_an_empty_database_migrate_once, crates/server/tests/s3.rs::the_s3_store_verifies_digests_and_is_idempotent, scripts/restore-drill.sh, scripts/oidc-keycloak-test.sh, scripts/ops/helm-kind-smoke.sh, scripts/test-s3.sh]
+  gap: "The tests against a real identity provider, an S3 server and a kind cluster run in the nightly workflow, not on every change; restore times on reference hardware are not published."
+  textSha256: 6cbeb05f3309d7db
+CL-FR-39:
+  feature: specs/012-benchmark
+  stage: 21
+  tests: [CL-T-34]
+  status: implemented
+  evidence: [bench/results/results.json, crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, README.md]
+  gap: "GA needs maintainer acceptance, release signing keys and an independent clean-install run."
+  textSha256: 5cd25a541fd250a6
+CL-NFR-01:
+  feature: specs/003-verifier
+  stage: 20
+  status: verified
+  evidence: [crates/verify/src/obligations.rs, crates/verify/tests/verify.rs::unsupported_operations_are_unknown_with_empirical_results, crates/verify/tests/supervision.rs::a_hanging_solver_is_killed_at_the_wall_clock_limit]
+  textSha256: 8bc95f4a76915bbb
+CL-NFR-02:
+  feature: specs/002-schema-import
+  stage: 20
+  status: verified
+  evidence: [crates/import/tests/importers.rs::limits_are_enforced, crates/core/src/schema.rs::ref_expansion_is_bounded, crates/core/src/schema.rs::multibyte_dates_and_timestamps_are_rejected_without_panic]
+  textSha256: 0cd5bcda84e6c9dc
+CL-NFR-03:
+  feature: specs/003-verifier
+  stage: 20
+  status: verified
+  evidence: [crates/verify/src/obligations.rs, bench/cases/B5-first-item-3, crates/verify/tests/soundness.rs::narrowed_profile_scope_is_not_verified, crates/verify/tests/soundness.rs::timestamps_are_not_narrowed_to_canonical_form, crates/server/tests/api.rs::client_profiles_are_bounded_and_weak_proofs_do_not_open_the_gate]
+  textSha256: 9d491282842ab987
+CL-NFR-04:
+  feature: specs/004-compiler-bundles
+  stage: 20
+  status: verified
+  evidence: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, scripts/e2e.sh]
+  textSha256: 79dd46b13f275468
+CL-NFR-05:
+  feature: specs/012-benchmark
+  stage: 20
+  status: verified
+  evidence: [bench/results/results.json, crates/cli/src/bin/bench.rs, crates/verify/tests/soundness.rs::chain_handoff_through_open_record_into_timestamp_is_not_proved, crates/verify/tests/soundness.rs::unmodeled_target_constraints_keep_target_validity_unknown, crates/verify/tests/soundness.rs::unmodeled_source_constraints_keep_inverse_totality_unknown, crates/verify/tests/soundness.rs::solver_timeout_or_unknown_is_never_proved]
+  textSha256: 69d4c2e039dc3093
+CL-NFR-06:
+  feature: specs/012-benchmark
+  stage: 20
+  status: verified
+  evidence: [bench/results/results.json, crates/verify/tests/verify.rs::status_collision_is_a_validated_counterexample, crates/verify/src/witness.rs::undecodable_models_are_errors_not_defaults, crates/verify/src/solver.rs::model_entries_must_name_the_requested_terms, crates/verify/tests/supervision.rs::spurious_and_undecodable_models_are_unknown]
+  textSha256: 33ebbfbc48c46204
+CL-NFR-07:
+  feature: specs/001-core-semantics
+  stage: 20
+  status: implemented
+  measurement: unmeasured
+  evidence: [crates/core/src/dsl.rs::enforces_node_limit, bench/perf/results/results.json]
+  gap: "p95 13.7 ms (preserve_selected) and 24.6 ms (bijective) for a 1000-node mapping. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results."
+  textSha256: 3eb68ab9247e88b0
+CL-NFR-08:
+  feature: specs/012-benchmark
+  stage: 20
+  status: verified
+  evidence: [bench/results/results.json]
+  textSha256: 2b7066aa496767d9
+CL-NFR-09:
+  feature: specs/004-compiler-bundles
+  stage: 20
+  status: verified
+  evidence: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, scripts/e2e.sh, crates/compile/tests/artifacts.rs::ts_wrapper_is_exact_for_64_bit_integers_and_bounded, crates/compile/tests/artifacts.rs::python_wrapper_is_exact_for_64_bit_integers, crates/compile/src/runtime.rs::digest_pin_is_enforced, crates/compile/src/runtime.rs::unpinned_runtime_is_reported, crates/compile/src/runtime.rs::pin_policy_fails_closed_when_required]
+  textSha256: 7b0462f85fefe3f9
+CL-NFR-10:
+  feature: specs/004-compiler-bundles
+  stage: 20
+  status: implemented
+  measurement: unmeasured
+  evidence: [crates/server/src/worker.rs, bench/perf/results/results.json]
+  gap: "Compile p95 1.23 s cold, 0.25 s cached. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results."
+  textSha256: 30e8572baa0e887a
+CL-NFR-11:
+  feature: specs/004-compiler-bundles
+  stage: 20
+  status: implemented
+  measurement: unmeasured
+  evidence: [crates/core/src/interp.rs, bench/perf/results/results.json]
+  gap: "Native p5 632,488 records/s; WASM 14,183, Python 2,348 and TypeScript 1,397 records/s published separately. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results."
+  textSha256: ed06ac95494307f6
+CL-NFR-12:
+  feature: specs/004-compiler-bundles
+  stage: 20
+  status: verified
+  evidence: [crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks, scripts/e2e.sh]
+  textSha256: 75f223834a84d9b4
+CL-NFR-13:
+  feature: specs/004-compiler-bundles
+  stage: 20
+  status: verified
+  evidence: [crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks, crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/compile/tests/artifacts.rs::oversized_results_are_rejected_before_allocation, crates/compile/src/runtime.rs::memory_maximum_is_declared, crates/verify/tests/supervision.rs::cancellation_kills_the_running_solver, crates/verify/tests/supervision.rs::memory_cap_is_unknown, crates/verify/tests/supervision.rs::oversized_output_is_cut_off, crates/verify/tests/supervision.rs::the_real_solver_works_under_the_os_limits]
+  textSha256: b4d4d47406479ba2
+CL-NFR-14:
+  feature: specs/008-ai-provider
+  stage: 20
+  status: verified
+  evidence: [services/ai-worker/tests/test_worker.py::test_redaction_drops_pii_defaults_and_secrets, crates/core/tests/semantics.rs::complement_is_denied_by_default_and_pii_needs_approval, services/ai-worker/tests/test_worker.py::test_redaction_follows_rust_ty_serialization]
+  textSha256: 63b1f01d88ae527d
+CL-NFR-15:
+  feature: specs/006-server-api
+  stage: 20
+  status: implemented
+  measurement: unmeasured
+  evidence: [crates/server/src/api.rs, bench/perf/results/results.json]
+  gap: "p95 17.6 ms over 85,793 requests with 50 clients and 20 running jobs, no errors, fair queue. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results."
+  textSha256: 1d91ceb0588efee7
+CL-NFR-16:
+  feature: specs/006-server-api
+  stage: 20
+  status: implemented
+  evidence: [crates/server/src/worker.rs, crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/server/tests/api.rs::a_worker_that_lost_its_lease_cannot_finish_the_job, crates/server/tests/api.rs::concurrent_retries_with_one_idempotency_key_create_one_object, crates/server/tests/api.rs::in_flight_idempotency_reservations_are_not_taken_over, crates/server/tests/api.rs::stale_idempotency_reservations_are_taken_over, crates/server/tests/outbox.rs::each_job_event_reaches_a_deduplicating_sink_once_across_restarts, crates/server/tests/migrations.rs::a_failed_event_write_rolls_back_the_state_change, crates/server/tests/runtime.rs::crashed_worker_job_is_recovered, crates/server/tests/runtime.rs::draining_worker_releases_its_job_and_another_worker_finishes_it]
+  gap: "Worker crash recovery is tested in one process; killing a worker container of a running stack is not automated."
+  textSha256: 6dfff62f41d4d11a
+CL-NFR-17:
+  feature: specs/006-server-api
+  stage: 20
+  status: verified
+  evidence: [crates/server/tests/api.rs::lifecycle_verify_compile_bundle, bench/cases/D3-drift-source-range-widened, crates/server/tests/api.rs::queued_jobs_of_revoked_versions_do_not_run, crates/server/tests/api.rs::compositions_are_idempotent_and_refuse_revoked_stages]
+  textSha256: 7bd27f98af790390
+CL-NFR-18:
+  feature: specs/011-deploy-ci
+  stage: 20
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::encoder_conforms_to_interpreter_exhaustively, scripts/ops/coverage.sh, scripts/ops/coverage-policy.json, crates/core/tests/coverage_typecheck.rs, crates/verify/tests/coverage_encoding.rs, crates/compile/tests/coverage_bundle.rs, crates/server/tests/coverage_auth.rs, integrations/mcp/tests/test_security.py, services/ai-worker/tests/test_screening.py]
+  textSha256: 741ac6cbaf8b69eb
+CL-NFR-19:
+  feature: specs/010-web-ui
+  stage: 20
+  status: verified
+  evidence: [web/tests/unit/i18n.test.ts, web/tests/e2e/screens.spec.ts, web/tests/e2e/walkthrough.spec.ts, web/tests/e2e/gov.screens.spec.ts, web/tests/e2e/flow.screens.spec.ts]
+  textSha256: 7c50465a0f753bcb
+CL-NFR-20:
+  feature: specs/011-deploy-ci
+  stage: 20
+  status: implemented
+  evidence: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, SECURITY.md, deny.toml, .github/scripts/test-deny-policy.sh, scripts/ops/sbom.sh]
+  gap: "The images of the web UI, MCP server and AI worker have no known fixable high or critical finding, but some findings in the Debian base have no fix yet. Keyless signing of a release has not been exercised."
+  textSha256: 754925603e55be5f
+CL-NFR-21:
+  feature: specs/011-deploy-ci
+  stage: 20
+  status: implemented
+  measurement: unmeasured
+  evidence: [scripts/backup.sh, scripts/restore-drill.sh, docs/operations/backup.md]
+  gap: "Scheduled backups, verified restore and a timed restore drill exist; RPO/RTO on the reference environment were not measured."
+  textSha256: 530722a3a3a46e7e
+CL-NFR-22:
+  feature: specs/011-deploy-ci
+  stage: 20
+  status: implemented
+  evidence: [README.md, docs/proof-scope.md, docs/compatibility.md, docs/guides/install.md, docs/guides/upgrade.md, scripts/docs-smoke.sh]
+  gap: "docs/compatibility.md, docs/guides/install.md, docs/guides/upgrade.md and docs/reference/cli.md (generated from --help and diffed by the docs-smoke CI job) were added after this entry was marked covered. macOS 14 and Windows Server 2025 are smoke level only (scripts/smoke-portable.*), and that CI job has not run yet; no independent clean install has been done."
+  textSha256: 146696f3dbe28ccd
+CL-T-01:
+  feature: specs/006-server-api
+  stage: 2
+  validates: [CL-FR-01]
+  status: verified
+  evidence: [crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/server/tests/api.rs::project_replay_requires_membership]
+  textSha256: 69a9ae4abef6b432
+CL-T-02:
+  feature: specs/002-schema-import
+  stage: 2
+  validates: [CL-FR-02]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::json_schema_import_keeps_unknowns_and_denies_remote_refs, crates/import/tests/importers.rs::approved_remote_ref_is_pinned_by_digest, crates/import/tests/regressions.rs::approved_remote_ref_does_not_collide_with_local_definitions]
+  textSha256: 2f96b1bebc32377b
+CL-T-03:
+  feature: specs/002-schema-import
+  stage: 3
+  validates: [CL-FR-03]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::openapi_30_nullable_and_components, crates/import/tests/regressions.rs::jsonschema_allof_siblings_are_not_dropped, crates/import/tests/regressions.rs::jsonschema_string_keywords_not_consumed_are_retained]
+  textSha256: c8c7f470a87276bc
+CL-T-04:
+  feature: specs/002-schema-import
+  stage: 4
+  validates: [CL-FR-04]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::graphql_lists_nullability_and_recursion, crates/import/tests/regressions.rs::graphql_input_presence_follows_nullability_and_defaults, crates/import/tests/unions.rs::a_graphql_union_of_objects_is_tagged_by_typename]
+  textSha256: f1b09c8f76f6e9ac
+CL-T-05:
+  feature: specs/002-schema-import
+  stage: 4
+  validates: [CL-FR-05]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::ddl_constraints_without_execution, crates/import/tests/regressions.rs::sql_column_attributes_are_modeled_or_retained, crates/import/tests/regressions.rs::sql_decimal_checks_keep_the_tighter_bound]
+  textSha256: 26c9b159a83919e7
+CL-T-06:
+  feature: specs/002-schema-import
+  stage: 4
+  validates: [CL-FR-06]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::odata_and_csv_profiles, crates/import/tests/regressions.rs::odata_aliased_and_unknown_annotation_terms_are_retained, crates/import/tests/regressions.rs::csv_semicolon_header_with_decimal_arguments]
+  textSha256: cb53543a3a6a24c6
+CL-T-07:
+  feature: specs/001-core-semantics
+  stage: 5
+  validates: [CL-FR-07]
+  status: verified
+  evidence: [crates/core/tests/semantics.rs::null_missing_and_empty_are_distinct, crates/core/tests/soundness.rs::decimal_string_literals_are_never_dropped, crates/core/tests/soundness.rs::identifiers_do_not_cross_namespaces_implicitly, crates/core/tests/language.rs::a_tagged_union_is_decoded_by_its_discriminator]
+  textSha256: 8439a64b200a30c0
+CL-T-08:
+  feature: specs/008-ai-provider
+  stage: 5
+  validates: [CL-FR-08, CL-FR-09, CL-FR-34]
+  status: verified
+  evidence: [services/ai-worker/tests/test_worker.py::test_heuristic_draft_is_reviewable, crates/core/tests/policy.rs::annotation_sets_apply_only_when_approved_reviewed_current_and_supported, crates/server/tests/provenance.rs::annotation_review_marks_dependent_proofs_stale]
+  textSha256: 8f6b91f57301380c
+CL-T-09:
+  feature: specs/006-server-api
+  stage: 6
+  validates: [CL-FR-10, CL-FR-18]
+  status: verified
+  evidence: [crates/server/tests/api.rs::lifecycle_verify_compile_bundle]
+  textSha256: bb59d127916a507c
+CL-T-10:
+  feature: specs/001-core-semantics
+  stage: 6
+  validates: [CL-FR-11]
+  status: verified
+  evidence: [crates/core/src/dsl.rs::rejects_shell_op_with_span, crates/core/src/dsl.rs::enforces_node_limit]
+  textSha256: 8e0e2a4099dc953a
+CL-T-11:
+  feature: specs/001-core-semantics
+  stage: 7
+  validates: [CL-FR-12]
+  status: verified
+  evidence: [crates/core/tests/semantics.rs::typechecker_rejects_unsafe_mappings, crates/core/tests/soundness.rs::identifiers_do_not_cross_namespaces_implicitly, crates/core/tests/soundness.rs::opaque_fields_cannot_be_preserved_or_prohibited, crates/core/tests/language.rs::unsafe_union_mappings_are_rejected]
+  textSha256: 286f5451424e7090
+CL-T-12:
+  feature: specs/001-core-semantics
+  stage: 7
+  validates: [CL-FR-13]
+  status: verified
+  evidence: [crates/core/tests/semantics.rs::status_collision_mapping_compiles_and_runs]
+  textSha256: c9c29f65de940a70
+CL-T-13:
+  feature: specs/001-core-semantics
+  stage: 7
+  validates: [CL-FR-14]
+  status: verified
+  evidence: [crates/core/tests/semantics.rs::rounding_and_overflow_are_exact, crates/verify/tests/verify.rs::decimal_minor_units_need_a_domain_rule, crates/core/tests/soundness.rs::currency_of_an_amount_must_come_from_its_currency_field, crates/core/tests/soundness.rs::nested_units_are_checked_through_records_and_vectors, crates/core/tests/soundness.rs::nested_amounts_take_their_currency_from_their_own_currency_field]
+  textSha256: 4eddb114b0986cee
+CL-T-14:
+  feature: specs/003-verifier
+  stage: 7
+  validates: [CL-FR-15, CL-FR-22]
+  status: verified
+  evidence: [examples/serial-cardinality, bench/cases/B5-first-item-3]
+  textSha256: a7ce8f375d63c0ef
+CL-T-15:
+  feature: specs/003-verifier
+  stage: 8
+  validates: [CL-FR-16, CL-FR-21]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::bijective_round_trips_are_proved, bench/cases/A2-enum-perm-3, crates/verify/tests/soundness.rs::bijection_must_be_onto_the_target_domain]
+  textSha256: 951e7f566635e176
+CL-T-16:
+  feature: specs/003-verifier
+  stage: 8
+  validates: [CL-FR-16, CL-FR-22]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::status_collision_is_a_validated_counterexample, crates/core/tests/semantics.rs::non_injective_enum_has_no_synthesized_inverse, crates/verify/tests/soundness.rs::bijective_without_inverse_is_not_verified]
+  textSha256: 721abcef6264c8a8
+CL-T-17:
+  feature: specs/001-core-semantics
+  stage: 8
+  validates: [CL-FR-17]
+  status: verified
+  evidence: [crates/core/tests/semantics.rs::lens_complement_put_get_and_stale_snapshot, crates/verify/tests/verify.rs::lens_laws, crates/core/tests/soundness.rs::lens_put_never_accepts_an_unbound_complement, crates/compile/tests/artifacts.rs::lens_wrappers_enforce_ttl_by_default]
+  textSha256: e0f17ecb056ba753
+CL-T-18:
+  feature: specs/003-verifier
+  stage: 6
+  validates: [CL-FR-18]
+  status: verified
+  evidence: [bench/cases/C1-approved-equiv-3, bench/cases/C2-wrong-equiv-3]
+  textSha256: d1cfc2268e6bee59
+CL-T-19:
+  feature: specs/003-verifier
+  stage: 9
+  validates: [CL-FR-19]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::encoder_conforms_to_interpreter_exhaustively, crates/verify/tests/conformance.rs::every_supported_operation_conforms_to_the_interpreter, crates/verify/tests/conformance.rs::inverse_and_complement_reads_conform, crates/verify/tests/conformance.rs::chain_handoff_conforms, crates/verify/tests/invariants.rs::invariant_encoding_agrees_with_the_interpreter, crates/verify/tests/language.rs::unions_lookup_and_nullable_items_conform_to_the_interpreter]
+  textSha256: 0726cdb4aeba7f0b
+CL-T-20:
+  feature: specs/003-verifier
+  stage: 9
+  validates: [CL-FR-20, CL-FR-21, CL-FR-23]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::empty_domain_is_reported, crates/verify/tests/verify.rs::unsupported_operations_are_unknown_with_empirical_results, crates/verify/tests/soundness.rs::opaque_preserved_fields_are_unknown, crates/verify/tests/invariants.rs::opaque_and_narrowed_invariants_are_not_verified, crates/verify/tests/language.rs::what_the_encoding_does_not_model_is_unknown]
+  textSha256: 3fadba18b12ae3d3
+CL-T-21:
+  feature: specs/003-verifier
+  stage: 10
+  validates: [CL-FR-22]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::status_collision_is_a_validated_counterexample, crates/verify/src/solver.rs::parses_answers, crates/verify/tests/supervision.rs::spurious_and_undecodable_models_are_unknown, crates/verify/tests/supervision.rs::malformed_answers_are_unknown, crates/verify/tests/supervision.rs::crashed_solver_answers_are_discarded]
+  textSha256: 448830b039926f2c
+CL-T-22:
+  feature: specs/003-verifier
+  stage: 10
+  validates: [CL-FR-21, CL-FR-23]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::unsupported_operations_are_unknown_with_empirical_results, crates/verify/tests/soundness.rs::solver_timeout_or_unknown_is_never_proved, crates/verify/tests/supervision.rs::a_hanging_solver_is_killed_at_the_wall_clock_limit, crates/verify/tests/invariants.rs::unsupported_invariants_are_unknown_with_guided_samples]
+  textSha256: b9b17d36c9a8e4e7
+CL-T-23:
+  feature: specs/004-compiler-bundles
+  stage: 11
+  validates: [CL-FR-24]
+  status: verified
+  evidence: [scripts/e2e.sh, crates/cli/tests/witness_fixtures.rs::witness_becomes_versioned_regression_fixture]
+  textSha256: 1763b86ecec09525
+CL-T-24:
+  feature: specs/003-verifier
+  stage: 14
+  validates: [CL-FR-25]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::multi_hop_composition, bench/cases/D2-chain-loss-0, crates/verify/tests/soundness.rs::composition_checks_every_hop, crates/verify/tests/soundness.rs::mixed_composition_lists_every_hop_law, crates/verify/tests/invariants.rs::composition_checks_the_invariants_of_every_hop]
+  textSha256: 281f8537d7b6745f
+CL-T-25:
+  feature: specs/002-schema-import
+  stage: 14
+  validates: [CL-FR-26]
+  status: verified
+  evidence: [crates/import/tests/importers.rs::drift_detects_enum_and_scale_changes, crates/server/tests/api.rs::lifecycle_verify_compile_bundle, crates/cli/tests/drift.rs::target_gaining_an_unwritten_required_field_is_breaking, crates/import/tests/regressions.rs::drift_reports_decimal_fraction_digits]
+  textSha256: 5b3fbfb616db026c
+CL-T-26:
+  feature: specs/003-verifier
+  stage: 15
+  validates: [CL-FR-27]
+  status: verified
+  evidence: [crates/verify/tests/verify.rs::repairs_are_explicit_and_never_applied]
+  textSha256: e847c28383fdcd52
+CL-T-27:
+  feature: specs/004-compiler-bundles
+  stage: 12
+  validates: [CL-FR-28]
+  status: verified
+  evidence: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks, crates/compile/tests/artifacts.rs::oversized_results_are_rejected_before_allocation, crates/compile/src/runtime.rs::memory_maximum_is_declared]
+  textSha256: a9ead876c22bb91a
+CL-T-28:
+  feature: specs/004-compiler-bundles
+  stage: 13
+  validates: [CL-FR-29]
+  status: verified
+  evidence: [scripts/e2e.sh, crates/compile/tests/artifacts.rs::ts_wrapper_is_exact_for_64_bit_integers_and_bounded, crates/compile/tests/artifacts.rs::python_wrapper_is_exact_for_64_bit_integers]
+  textSha256: 462434f873b73e8b
+CL-T-29:
+  feature: specs/004-compiler-bundles
+  stage: 16
+  validates: [CL-FR-30]
+  status: verified
+  evidence: [crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, scripts/e2e.sh]
+  textSha256: 03839adb8dcc4981
+CL-T-30:
+  feature: specs/007-mcp
+  stage: 17
+  validates: [CL-FR-31, CL-FR-32, CL-FR-33]
+  status: implemented
+  evidence: [integrations/mcp/tests/test_tools.py::test_tools_lifecycle, sdk/python/tests/test_sdk.py::test_sdk_lifecycle, scripts/e2e.sh, scripts/conformance.py, crates/server/tests/openapi.rs]
+  gap: "The newer web screens are tested with recorded responses, not against a live server."
+  textSha256: 2585a74b103d7634
+CL-T-31:
+  feature: specs/013-plugins
+  stage: 15
+  validates: [CL-FR-34, CL-FR-35]
+  status: verified
+  evidence: [services/ai-worker/tests/test_worker.py::test_off_by_default, crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, crates/compile/src/plugin.rs::plugin_types_are_revalidated, plugins/avro/src/lib.rs::arrays_with_nullable_items_stay_opaque]
+  textSha256: 7ec6e266e9d9521c
+CL-T-32:
+  feature: specs/011-deploy-ci
+  stage: 18
+  validates: [CL-FR-36]
+  status: verified
+  evidence: [crates/server/tests/api.rs::personal_mode_refuses_non_loopback_and_webhooks_are_signed, crates/server/tests/api.rs::webhook_replays_with_a_new_delivery_id_are_rejected, crates/server/tests/api.rs::webhooks_are_scoped_to_the_bound_project, crates/server/tests/api.rs::only_managers_bind_webhooks, scripts/e2e.sh]
+  textSha256: 4eb4704326c69aac
+CL-T-33:
+  feature: specs/006-server-api
+  stage: 16
+  validates: [CL-FR-37, CL-FR-38]
+  status: implemented
+  evidence: [crates/server/tests/api.rs::idempotency_pagination_and_cancel, crates/server/tests/api.rs::team_mode_auth_roles_and_isolation, crates/server/tests/api.rs::a_worker_that_lost_its_lease_cannot_finish_the_job, crates/server/tests/api.rs::operators_cancel_without_reading_payloads, crates/server/tests/retention.rs::evidence_expires_and_a_purged_proof_never_opens_the_gate, crates/server/tests/retention.rs::a_legal_hold_keeps_everything_and_blocks_deletion, crates/server/tests/retention.rs::deleting_a_schema_cascades_only_when_asked, crates/server/tests/runtime.rs::crashed_worker_job_is_recovered]
+  gap: "Worker recovery is tested in one process, not by killing a container of a running stack."
+  textSha256: 32cd7433ab62eb1e
+CL-T-34:
+  feature: specs/011-deploy-ci
+  stage: 21
+  validates: [CL-FR-39]
+  status: implemented
+  evidence: [deploy/compose/docker-compose.yml, README.md]
+  gap: "Independent clean install and release signatures are owner steps."
+  textSha256: 124fde1360bf70a0
+SD-01:
+  feature: specs/000-sdd
+  stage: 1
+  status: implemented
+  evidence: [specs/revision-manifest.json, specs/approvals.md]
+  gap: "Constitution is a draft until the owner approves it."
+  textSha256: 4f8a97012c3432a0
+SD-02:
+  feature: specs/000-sdd
+  stage: 1
+  status: verified
+  evidence: [scripts/spec/check.py, specs/requirements.yaml]
+  textSha256: 0703edc807eccfa3
+SD-03:
+  feature: specs/000-sdd
+  stage: 1
+  status: implemented
+  evidence: [specs/README.md]
+  gap: "Feature folders were written alongside implementation, not strictly before it. Update: checklist.md, analyze.md and test-plan.md were added to all 14 folders after the fact and are labelled as retroactive."
+  textSha256: 7620dd5d09fd0944
+SD-04:
+  feature: specs/006-server-api
+  stage: 1
+  status: implemented
+  evidence: [scripts/gen-openapi.py, schemas/openapi.json, crates/server/tests/openapi.rs::committed_openapi_matches_regeneration, crates/server/tests/openapi.rs::live_responses_match_the_document, crates/server/tests/openapi.rs::problem_codes_cover_the_specified_set, crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/server/tests/openapi.rs::router_and_extractor_errors_are_problems, crates/server/tests/error_codes.rs::every_code_in_the_sources_is_listed, crates/cli/tests/schemas.rs::committed_schemas_match_the_rust_types, crates/cli/tests/schemas.rs::schemas_are_as_strict_as_the_parsers, integrations/mcp/tests/test_contract.py::test_the_tool_surface_matches_the_reviewed_snapshot]
+  gap: "The previous release's contracts are not compared automatically for breaking changes: v1 stays additive by review of the schemas/ diff."
+  textSha256: 5f3eebca41929f71
+SD-05:
+  feature: specs/000-sdd
+  stage: 1
+  status: verified
+  evidence: [CONTRIBUTING.md]
+  textSha256: d08d742a0a4d1a9c
+SD-06:
+  feature: specs/000-sdd
+  stage: 1
+  status: implemented
+  evidence: [.github/pull_request_template.md]
+  gap: "Branch protection of main with required checks is a repository setting the owner must enable; it cannot be verified from the repository."
+  textSha256: 7df47ccc9ea92e27
+SD-07:
+  feature: specs/000-sdd
+  stage: 1
+  status: implemented
+  evidence: [scripts/spec/check.py, .github/workflows/ci.yml, scripts/spec/test_check.py]
+  gap: "scripts/spec/check.py now detects stale evidence, schema violations, duplicate keys and IDs, missing feature artifacts, the §19 FR->CL-T mapping and stages, threat-model coverage and unapproved acceptance (scripts/spec/test_check.py). It stays implemented until the gate has run in CI on main; semantic review stays a human step."
+  textSha256: 3e92dda67bd912b8
+SD-08:
+  feature: specs/000-sdd
+  stage: 1
+  status: implemented
+  evidence: [CONTRIBUTING.md]
+  gap: "Independent human review is a maintainer step."
+  textSha256: dc8eb88bff16a405
+SD-09:
+  feature: specs/000-sdd
+  stage: 1
+  status: implemented
+  evidence: [specs/traceability.yaml]
+  gap: "Statuses are covered/partial/unmeasured; none is accepted until the maintainer signs off. Update: the RTM now uses the §16.3 vocabulary (covered->verified, partial and unmeasured->implemented); no entry is accepted, and check.py --release fails until every entry is."
+  textSha256: eb1921a711cec415
+SD-10:
+  feature: specs/000-sdd
+  stage: 1
+  status: verified
+  evidence: [CONTRIBUTING.md, docs/rfcs/README.md]
+  textSha256: 50091b3e5d59d9cf
+SD-11:
+  feature: specs/000-sdd
+  stage: 1
+  status: verified
+  evidence: [CONTRIBUTING.md]
+  textSha256: b46b3efd8e15add4
+SD-12:
+  feature: specs/000-sdd
+  stage: 1
+  status: implemented
+  evidence: [Cargo.lock, deploy/docker/dev.Dockerfile, .github/workflows/ci.yml, uv.lock, rust-toolchain.toml, .github/dependabot.yml]
+  gap: "Lockfiles, the toolchain, actions and base images are pinned and updates arrive as reviewed proposals. No maintainer approval of a Master spec revision is recorded yet."
+  textSha256: f5cb4351d449f21a
+# Public protocol contracts (spec §19: every public protocol spec is part of the RTM): contract schema
+# or defining source, the conformance suite, and status in the same vocabulary as above.
+protocols:
+  rest-api-v1:
+    feature: specs/006-server-api
+    version: v1
+    schema: schemas/openapi.json
+    conformance: [crates/server/tests/openapi.rs::committed_openapi_matches_regeneration, crates/server/tests/openapi.rs::live_responses_match_the_document, crates/server/tests/openapi.rs::problem_codes_cover_the_specified_set, crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/server/tests/error_codes.rs::the_document_and_both_sdks_list_every_code]
+    status: implemented
+    gap: "See SD-04: breaking changes against the previous release are found by review only."
+  mcp-tools:
+    feature: specs/007-mcp
+    version: contractlens-mcp 0.1.0
+    schema: schemas/mcp/tools.v1.json
+    conformance: [integrations/mcp/tests/test_contract.py::test_the_tool_surface_matches_the_reviewed_snapshot, integrations/mcp/tests/test_tools.py::test_tools_lifecycle, integrations/mcp/tests/test_tools.py::test_streamable_http_requires_api_token, integrations/mcp/tests/test_tools.py::test_resource_rejects_cross_project]
+    status: implemented
+    gap: "See SD-04: breaking changes against the previous release are found by review only."
+  bundle-manifest-v1:
+    feature: specs/004-compiler-bundles
+    version: manifest v1
+    schema: schemas/bundle/manifest.v1.json
+    conformance: [crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, crates/compile/src/zipfile.rs::roundtrip_and_crc]
+    status: implemented
+    gap: "See SD-04: breaking changes against the previous release are found by review only."
+  wasm-runtime-abi:
+    feature: specs/004-compiler-bundles
+    version: cl_alloc/cl_forward/cl_backward/cl_lens_get exports
+    schema: crates/wasm-runtime/src/lib.rs
+    conformance: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks, crates/compile/tests/artifacts.rs::oversized_results_are_rejected_before_allocation]
+    status: implemented
+    gap: "The ABI is documented in source only; no versioned ABI document or ABI-version export is checked."
+  plugin-abi:
+    feature: specs/013-plugins
+    version: contractlens.io/v1 Plugin
+    schema: crates/compile/src/plugin.rs
+    conformance: [crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, crates/compile/src/plugin.rs::plugin_types_are_revalidated]
+    status: implemented
+    gap: "Schema-import plugins only; the runtime-adapter plugin contract and its timeout/cancel/retry suite do not exist (see CL-FR-35)."
+  cli-exit-codes:
+    feature: specs/005-cli
+    version: "0 ok, 2 invalid/policy, 3 violation, 4 inconclusive, 5 infrastructure"
+    schema: crates/cli/src/main.rs
+    conformance: [scripts/e2e.sh, docs/reference/cli.md]
+    status: implemented
+    gap: "Exit codes are asserted by scripts/e2e.sh; the cancellation (128+N) convention of spec §17.1 is not implemented or documented."
+  spec-schemas:
+    feature: specs/006-server-api
+    version: v1
+    schema: schemas/mapping/mapping.v1.json
+    conformance: [crates/cli/tests/schemas.rs::committed_schemas_match_the_rust_types, crates/cli/tests/schemas.rs::examples_and_benchmark_cases_validate, crates/cli/tests/schemas.rs::cli_output_validates, crates/cli/tests/schemas.rs::invalid_documents_are_rejected, crates/cli/tests/schemas.rs::schemas_are_as_strict_as_the_parsers]
+    status: implemented
+    gap: "See SD-04: breaking changes against the previous release are found by review only. The schemas cover the shape of a document; paths, types and operator arity are checked by the tools."

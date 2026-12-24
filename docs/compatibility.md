@@ -1,7 +1,7 @@
 # Compatibility matrix
 
 What each platform has been run on, and how (spec §2 "Delivery", §10, §18; CL-NFR-22). Read this page
-together with [`docs/specifications/traceability.yaml`](specifications/traceability.yaml). ContractLens
+together with [`specs/traceability.yaml`](../specs/traceability.yaml). ContractLens
 is pre-release, so nothing here is "certified" yet. A profile becomes certified only when the
 maintainer accepts its evidence (spec §16.3, CL-T-34).
 

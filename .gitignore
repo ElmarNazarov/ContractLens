@@ -23,3 +23,6 @@ deploy/compose/.signing_key
 deploy/compose/.ai_token
 backups/
 bench/results/*.tmp
+
+# Local clone of the internal documents (scripts/spec/requirements.py)
+/internal/

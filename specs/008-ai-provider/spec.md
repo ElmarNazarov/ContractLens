@@ -40,7 +40,7 @@ counts and outcome, never content. Provider failures map to one fixed 502.
 | CL-T-08 | AI wrong units/source path not auto-approved, reviewer annotations versioned (FR08/09/34) | verified |
 
 Status here is the implementer's assessment; acceptance is recorded by the maintainer in
-`docs/specifications/traceability.yaml`.
+`specs/traceability.yaml`.
 
 ## Known gaps
 

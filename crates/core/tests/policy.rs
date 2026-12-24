@@ -875,7 +875,7 @@ fn the_spec_7_1_example_parses_and_type_checks() {
             f("status", en(&["new", "paid", "cancelled"])),
         ]),
     );
-    // Verbatim from docs/specifications/technical-specification.md section 7.1.
+    // Verbatim from the Master spec, section 7.1.
     let text = r#"apiVersion: contractlens.io/v1
 name: order-to-accounting
 source: erp-order-v1#Order

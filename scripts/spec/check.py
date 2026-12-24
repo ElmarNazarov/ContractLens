@@ -1,5 +1,11 @@
-"""SDD gate (SD-02, SD-07, SD-09): the machine-readable RTM in docs/specifications/traceability.yaml
-is complete, consistent with the Master spec and backed by evidence that exists.
+"""SDD gate (SD-02, SD-07, SD-09): the machine-readable RTM in specs/traceability.yaml is complete,
+consistent with the Master spec and backed by evidence that exists.
+
+The Master spec, the constitution and the feature templates are internal documents of the maintainers.
+Their local clone is read from `internal/` or from the directory in CONTRACTLENS_INTERNAL_DIR
+(scripts/spec/requirements.py). Without it, in the public CI and for contributors, the checks that need
+their text are listed as SKIPPED with the reason; every other check runs as usual. The digests of the
+current revisions are public in specs/revision-manifest.json, so approvals are checked in both modes.
 
 Usage:
   python scripts/spec/check.py              gate (PR CI): exit 1 on any error
@@ -19,7 +25,7 @@ unmapped requirements, FR entries that miss the acceptance tests or stage of the
 stale evidence (the spec or a requirement's text changed since the entry was stamped), evidence paths
 or test names that do not exist (names are matched on real test definitions, not comments), expired run
 artifacts, and unapproved changes (an `accepted` status without a maintainer approval recorded in
-docs/specifications/approvals.md). Semantic review stays a human step.
+specs/approvals.md). Semantic review stays a human step.
 """
 
 from __future__ import annotations
@@ -43,12 +49,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import requirements as reqgen  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = "docs/specifications/technical-specification.md"
-REQS = "docs/specifications/requirements.yaml"
-TRACE = "docs/specifications/traceability.yaml"
-APPROVALS = "docs/specifications/approvals.md"
-CONSTITUTION = ".specify/memory/constitution.md"
+REQS = reqgen.OUT
+MANIFEST = reqgen.MANIFEST
+TRACE = "specs/traceability.yaml"
+APPROVALS = "specs/approvals.md"
 PR_TEMPLATE = ".github/pull_request_template.md"
+# Relative to the internal documents directory.
+SPEC = reqgen.SPEC
+CONSTITUTION = reqgen.CONSTITUTION
 TEMPLATES = ".specify/templates"
 SCHEMA = Path(__file__).resolve().parent / "traceability.schema.json"
 THREAT_MODEL = "docs/threat-model.md"
@@ -76,6 +84,14 @@ PR_FIELDS = {
 }
 # Sections of the Master spec that define IDs (other tables, e.g. §19, only reference them).
 DEFINING_SECTIONS = {"CL-FR": "4.", "CL-NFR": "5.", "CL-T": "12.", "SD": "16.4."}
+# Checks that read the text of the internal documents; reported as SKIPPED without them.
+INTERNAL_CHECKS = (
+    f"{REQS} and {MANIFEST} match the Master spec and the constitution",
+    "requirement IDs are defined once, in their section of the Master spec",
+    "stages and acceptance tests match the Master spec (§15, §19)",
+    f"{THREAT_MODEL} covers every threat of the Master spec (§11, §17.3)",
+    f"{TEMPLATES} has a template for every feature artifact (§16.1)",
+)
 NFR_STAGE = 20  # §19: CL-NFR-01…22 are separate stage-20 gates
 SD_STAGE = 1  # §15 stage 1 "Repo / CI / SDD": spec guard, exit gate "SD initial"
 
@@ -84,6 +100,7 @@ SD_STAGE = 1  # §15 stage 1 "Repo / CI / SDD": spec guard, exit gate "SD initia
 class Result:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
     trace: dict[str, Any] = field(default_factory=dict)
     reqs: dict[str, Any] = field(default_factory=dict)
 
@@ -241,14 +258,17 @@ def spec_threats(text: str) -> list[str]:
     return out
 
 
-def threat_model_errors(root: Path, spec_text: str, reqs: dict[str, Any]) -> list[str]:
+def threat_model_errors(root: Path, spec_text: str | None, reqs: dict[str, Any]) -> list[str]:
     """docs/threat-model.md covers every §11/§17.3 threat; each row names its attacker assumption,
-    verification and residual risk, and every cited test exists (ops: threat model check)."""
-    required = spec_threats(spec_text)
-    if not required:
+    verification and residual risk, and every cited test exists (ops: threat model check). Without the
+    spec text the rows are still checked, but not that they cover every threat."""
+    required = spec_threats(spec_text) if spec_text is not None else []
+    if spec_text is not None and not required:
         return []
     path = root / THREAT_MODEL
     if not path.exists():
+        if spec_text is None:
+            return [f"{THREAT_MODEL}: missing"]
         return [f"{THREAT_MODEL}: missing; it must cover the {len(required)} threats of Master spec §11 and §17.3"]
     errors: list[str] = []
     rows: list[dict[str, str]] = []
@@ -414,10 +434,17 @@ def run(root: Path = ROOT, release: bool = False, today: dt.date | None = None) 
     res = Result()
     errors, warnings = res.errors, res.warnings
     today = today or dt.date.today()
-    spec_text = (root / SPEC).read_text(encoding="utf-8")
+    try:
+        internal = reqgen.internal_dir(root)
+    except reqgen.InternalDocsError as exc:
+        errors.append(str(exc))
+        return res
+    spec_text = (internal / SPEC).read_text(encoding="utf-8") if internal else None
 
-    if not reqgen.is_current(root):
-        errors.append(f"{REQS} is stale: run python scripts/spec/requirements.py")
+    if internal is None:
+        res.skipped += [f"{what}: {reqgen.NO_INTERNAL}" for what in INTERNAL_CHECKS]
+    elif not reqgen.is_current(root):
+        errors.append(f"{REQS} or {MANIFEST} is stale: run python scripts/spec/requirements.py")
     try:
         reqdoc = load_yaml(root / REQS)
         trace = load_yaml(root / TRACE)
@@ -431,7 +458,7 @@ def run(root: Path = ROOT, release: bool = False, today: dt.date | None = None) 
         return res
 
     # Duplicate IDs inside the defining tables (§19 and other reference rows legitimately repeat IDs).
-    counts, misplaced = defined_ids(spec_text)
+    counts, misplaced = defined_ids(spec_text or "")
     for rid, n in sorted(counts.items()):
         if n > 1:
             errors.append(f"{rid}: defined {n} times in the Master spec")
@@ -440,10 +467,10 @@ def run(root: Path = ROOT, release: bool = False, today: dt.date | None = None) 
 
     errors.extend(schema_errors(trace))
 
-    rtm = rtm_table(spec_text)
-    tstages = test_stages(spec_text)
+    rtm = rtm_table(spec_text or "")
+    tstages = test_stages(spec_text or "")
     for fr in (r for r in reqs if r.startswith("CL-FR-")):
-        if fr not in rtm:
+        if internal and fr not in rtm:
             errors.append(f"{fr}: missing from the §19 RTM table of the Master spec")
 
     # Staleness (§16.3): the spec changed since the RTM was stamped.
@@ -507,7 +534,8 @@ def run(root: Path = ROOT, release: bool = False, today: dt.date | None = None) 
         # Stage and §19 acceptance tests.
         want = expected_stage(rid, rtm, tstages)
         if want is None:
-            errors.append(f"{rid}: no stage can be derived from the Master spec (§15/§19)")
+            if internal:
+                errors.append(f"{rid}: no stage can be derived from the Master spec (§15/§19)")
         elif e.get("stage") != want:
             errors.append(f"{rid}: stage must be {want} (Master spec §15/§19), not {e.get('stage')}")
         if rid.startswith("CL-FR-"):
@@ -584,7 +612,7 @@ def run(root: Path = ROOT, release: bool = False, today: dt.date | None = None) 
 
     # SD-03/§16.1: local templates (the Spec Kit substitute) exist for every feature artifact.
     for art in FEATURE_ARTIFACTS:
-        if not (root / TEMPLATES / art).exists():
+        if internal and not (internal / TEMPLATES / art).exists():
             errors.append(f"{TEMPLATES}/{art}: missing template for a feature artifact (spec §16.1)")
 
     # §16.3: stateful and security-relevant features describe their state and threat model in plan.md.
@@ -612,10 +640,17 @@ def run(root: Path = ROOT, release: bool = False, today: dt.date | None = None) 
         if not re.search(pat, body, flags=re.M):
             errors.append(f"{PR_TEMPLATE}: missing the SD-06 field '{label}'")
 
-    # SD-01/SD-12: the approved Master and Constitution revisions are recorded by the maintainer.
-    const = root / CONSTITUTION
-    const_sha = hashlib.sha256(const.read_bytes()).hexdigest() if const.exists() else ""
-    for artifact, rev in (("master-spec", spec_sha), ("constitution", const_sha)):
+    # SD-01/SD-12: the approved Master and Constitution revisions are recorded by the maintainer. The
+    # manifest is generated from the documents, and compared with them above when they are present.
+    try:
+        manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+        revisions = {a: str(manifest["artifacts"][a]["sha256"]) for a in reqgen.ARTIFACTS}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        errors.append(f"{MANIFEST}: missing or invalid ({type(exc).__name__}: {exc})")
+        revisions = {}
+    if revisions and revisions["master-spec"] != spec_sha:
+        errors.append(f"{MANIFEST}: the master-spec revision differs from specSha256 in {REQS}")
+    for artifact, rev in revisions.items():
         if not approved(log, artifact, rev):
             msg = f"{APPROVALS}: no maintainer approval recorded for the current {artifact} revision {rev[:12]} (SD-01, SD-12)"
             (errors if release else warnings).append(msg)
@@ -713,6 +748,8 @@ def main(argv: list[str]) -> int:
         print("ERROR", line)
     for line in res.warnings:
         print("WARN ", line)
+    for line in res.skipped:
+        print("SKIPPED", line)
     c = Counter((res.trace.get(r) or {}).get("status") for r in res.reqs)
     print(f"{len(res.reqs)} requirements; " + ", ".join(f"{k} {v}" for k, v in sorted(c.items(), key=lambda kv: str(kv[0]))))
     if "--report" in argv:
