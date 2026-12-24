@@ -1,6 +1,6 @@
 // Structured view of a replayed witness (Counterexample Lab, spec §3 and §8.3). A witness
 // input marks an absent field as {"$missing": true}; Missing, null and values are kept apart
-// (AGENTS.md: missing is not null). Numbers are the exact texts from `lib/json`.
+// (CONTRIBUTING.md: missing is not null). Numbers are the exact texts from `lib/json`.
 import { numberText, stringify } from "./json";
 
 export type Cell =
@@ -110,7 +110,7 @@ export interface ShownWitness {
 
 /**
  * The witnesses of an obligation result that may be shown: only those the reference
- * interpreter replayed (`validated`), never a raw solver model (AGENTS.md).
+ * interpreter replayed (`validated`), never a raw solver model (CONTRIBUTING.md).
  */
 export function shownWitnesses(r: Record<string, any>): ShownWitness[] {
   const out: ShownWitness[] = [];

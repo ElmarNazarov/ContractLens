@@ -1,17 +1,17 @@
 # Contributing
 
-ContractLens follows spec-driven development (Master spec §16). The short version:
+ContractLens follows spec-driven development. The short version:
 
 1. **Find the requirement.** Every change maps to an ID in
-   [`docs/specifications/requirements.yaml`](docs/specifications/requirements.yaml) and to a feature
-   folder in [`specs/`](specs). Behaviour changes that the spec does not describe need an RFC in
+   [`specs/requirements.yaml`](specs/requirements.yaml) and to a feature
+   folder in [`specs/`](specs). Behaviour changes that they do not describe need an RFC in
    [`docs/rfcs/`](docs/rfcs) first (SD-10).
 2. **Write the failing test first** for algorithms, security checks, state machines, data integrity
    and bug fixes (SD-05). Cover the positive case, the negative case, missing information and denial.
 3. **Implement**, keeping the interpreter the reference semantics: anything the SMT encoder, the WASM
    runtime or the wrappers do must match it (differential tests).
-4. **Update evidence.** Add the test to `docs/specifications/traceability.yaml`; run
-   `python scripts/spec/check.py` (after a Master spec change, rerun the evidence, then
+4. **Update evidence.** Add the test to `specs/traceability.yaml`; run
+   `python scripts/spec/check.py` (maintainers, after a Master spec change: rerun the evidence, then
    `python scripts/spec/check.py --stamp`). Changes of the API, the document formats or the MCP tools
    regenerate `schemas/` (`just contracts`) in the same change; review that diff (SD-04).
 5. **Open a pull request** with the template filled in. CI must pass; a maintainer reviews the
@@ -47,14 +47,39 @@ contractlens --version
 cd examples/status-collision && contractlens schema inspect --file schemas/accounting.schema.json
 ```
 
+## The Master spec
+
+Requirement IDs, their text and their evidence are public in [`specs/`](specs). The full technical
+specification behind them (the "Master spec"; `§` numbers in code and docs refer to it) is an internal
+document of the maintainers, and you do not need it to contribute. Without it, `scripts/spec/check.py`
+prints `SKIPPED` with the reason for the few checks that read its text and runs all the others.
+Maintainers keep a clone of the internal documents in `internal/` (ignored by git) or point
+`CONTRACTLENS_INTERNAL_DIR` at one; then nothing is skipped.
+
+If a requirement, a feature folder and a test disagree, report the conflict instead of picking one.
+
 ## Rules that are easy to break
 
 - Never turn an UNKNOWN, a timeout or an empirical pass into PROVED.
 - Never weaken a benchmark label or threshold to make a run pass; fix the cause or record the gap.
-- Missing and null are different values. Decimals are exact.
-- No secrets in fixtures, prompts, logs or artifacts.
+- Missing and null are different values. Decimals are exact scaled integers.
+- Every counterexample shown to a user was replayed by the interpreter.
+- Unsupported constructs give UNKNOWN; empirical results are reported separately.
+- Approvals, equivalences and domain rules weaken a contract only through an explicit, reviewed change.
+  Repair suggestions are never applied automatically.
+- A change of the verifier or the encoder also runs `just bench`: zero false PROVED and 100% validated
+  counterexamples are hard requirements.
+- No secrets, customer schemas or real data in fixtures, prompts, logs or artifacts, and none sent to
+  external services. Test data is synthetic.
 - Benchmark numbers in docs come from a committed run (`bench/results`), not from estimates.
+
+## Automated changes
+
+The same rules apply to changes made with an AI agent or another tool (SD-11). It works only within the
+task it was given and creates no pull request, release, tag or deployment unless a maintainer asked for
+that action. It never invents approvals, reviews, benchmark numbers or test results, and never marks a
+requirement as accepted: acceptance belongs to the maintainer.
 
 ## Commits
 
-Small, self-contained commits with a message that says what changed and why.
+Small, self-contained commits with a message that says what changed and why, and the requirement IDs.

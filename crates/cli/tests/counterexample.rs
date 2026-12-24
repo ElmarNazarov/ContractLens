@@ -1,4 +1,4 @@
-//! CL-FR-31 (AGENTS.md: every counterexample shown was replayed by the interpreter):
+//! CL-FR-31 (CONTRIBUTING.md: every counterexample shown was replayed by the interpreter):
 //! `contractlens counterexample` never shows an unconfirmed solver candidate. For an UNKNOWN
 //! obligation whose solver model was not reproduced, it shows the validated empirical
 //! witness instead, labelled as empirical.

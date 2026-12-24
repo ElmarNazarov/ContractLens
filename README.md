@@ -189,7 +189,7 @@ These are known gaps, open to contributions. There are no promised dates.
 - [ ] **First release:** an independent clean install, an external security review and signed binaries
 
 The full list, requirement by requirement, is in
-[`traceability.yaml`](docs/specifications/traceability.yaml).
+[`traceability.yaml`](specs/traceability.yaml).
 
 <details>
 <summary><b>Repository layout</b></summary>
@@ -205,8 +205,8 @@ crates/server        REST API, auth, storage, worker
 integrations/mcp     MCP server          services/ai-worker  optional suggestion service
 sdk/                 Python and TypeScript clients        web/  Next.js UI
 deploy/              Docker images, Compose, Helm, CI templates
-docs/                Master spec, requirements, traceability, ADRs, guides, CLI reference
-specs/               feature folders (spec, plan, tasks, acceptance, decisions, checklist, test plan)
+docs/                ADRs, RFCs, guides, operations, threat model, CLI reference
+specs/               requirements, traceability and feature folders (spec, plan, tasks, acceptance, decisions, checklist, test plan)
 ```
 
 </details>
@@ -221,8 +221,7 @@ Ideas, bug reports and pull requests are welcome. Good places to start:
 - Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the workflow and local checks.
 
 Please report vulnerabilities as described in [`SECURITY.md`](SECURITY.md), and follow the
-[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Coding agents follow [`AGENTS.md`](AGENTS.md).
-
+[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
 ## License
 
 Apache-2.0, see [`LICENSE`](LICENSE).

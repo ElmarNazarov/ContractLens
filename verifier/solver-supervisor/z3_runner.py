@@ -35,7 +35,7 @@ def main() -> int:
         if msg.lstrip().startswith(("sat", "unsat", "unknown", "(")):
             sys.stdout.write(msg if msg.endswith("\n") else msg + "\n")
         else:
-            sys.stdout.write('(error "%s")\n' % msg.replace('"', "'"))
+            sys.stdout.write('(error "{}")\n'.format(msg.replace('"', "'")))
         return 0
     sys.stdout.write(out)
     return 0

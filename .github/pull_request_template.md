@@ -3,7 +3,7 @@
 ## Requirements and spec
 
 - Requirement IDs:
-- Spec link (Master spec section, e.g. `docs/specifications/technical-specification.md` §8.2):
+- Spec link (requirement in `specs/requirements.yaml` and the feature folder; a Master spec section such as §8.2 if you have it):
 - Feature folder / RFC (`specs/NNN-name/`, `docs/rfcs/NNNN-*.md`):
 - Tasks (rows of the feature's `tasks.md` this PR completes):
 

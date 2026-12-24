@@ -2,10 +2,10 @@
 
 > Written after the implementation, to close the SD-03 artifact gap. It is not backdated and does not claim the feature was planned this way before coding.
 > Master spec revision: sha256 65e3b1f30f2f. Current status and evidence live in
-> `docs/specifications/traceability.yaml` (`python scripts/spec/check.py --rtm md`).
+> `specs/traceability.yaml` (`python scripts/spec/check.py --rtm md`).
 
 Ticked items were checked against the repository on the date above; open items name the RTM entry that
-tracks them. Ticking an item is not acceptance (constitution §9).
+tracks them. Ticking an item is not acceptance (CONTRIBUTING.md).
 
 ## Consistency
 
@@ -29,7 +29,7 @@ tracks them. Ticking an item is not acceptance (constitution §9).
 - [ ] SD-07 is implemented: scripts/spec/check.py now detects stale evidence, schema violations, duplicate keys and IDs, missing feature artifacts, the §19 FR->CL-T mapping and stages, threat-model coverage and unapproved acceptance (scripts/spec/test_check.py). It stays implemented until the gate has run in CI on main; semantic review stays a human step.
 - [ ] SD-08 is implemented: Independent human review is a maintainer step.
 - [ ] SD-09 is implemented: Statuses are covered/partial/unmeasured; none is accepted until the maintainer signs off. Update: the RTM now uses the §16.3 vocabulary (covered->verified, partial and unmeasured->implemented); no entry is accepted, and check.py --release fails until every entry is.
-- [ ] SD-12 is implemented: uv.lock, rust-toolchain.toml, SHA-pinned actions and digest-pinned CI images make CI repeatable, and Dependabot proposes updates. Base images in deploy/docker are still pinned by tag, not digest, and no maintainer approval of a Master/Constitution revision is recorded in docs/specifications/approvals.md.
+- [ ] SD-12 is implemented: uv.lock, rust-toolchain.toml, SHA-pinned actions and digest-pinned CI images make CI repeatable, and Dependabot proposes updates. Base images in deploy/docker are still pinned by tag, not digest, and no maintainer approval of a Master/Constitution revision is recorded in specs/approvals.md.
 
 ## Measurability
 
