@@ -92,13 +92,13 @@ fn json_schema_items_that_allow_null_are_nullable_items() {
             true
         )
     );
-    // Items without null are unchanged, also when the schema does not name a type.
-    for items in [
-        json!({"$ref": "#/$defs/Line"}),
-        json!({"properties": {"sku": {"type": "string"}}}),
+    // Items without null are unchanged; an object schema that does not name its type accepts null.
+    for (items, nullable) in [
+        (json!({"$ref": "#/$defs/Line"}), false),
+        (json!({"properties": {"sku": {"type": "string"}}}), true),
     ] {
         let s = js(list(items.clone()), defs.clone());
-        assert!(!item(&ty(&s, "R", "v")).1, "{items}");
+        assert_eq!(item(&ty(&s, "R", "v")).1, nullable, "{items}");
     }
 }
 
@@ -513,7 +513,12 @@ fn a_field_is_nullable_exactly_when_all_its_keywords_accept_null() {
         (json!({"enum": ["a", null]}), true),
         (json!({"type": ["string", "null"], "const": "a"}), false),
         (json!({"enum": ["a", "b", null], "const": "a"}), false),
-        (json!({"properties": {"x": {"type": "string"}}}), false),
+        // Without `type` nothing refuses null.
+        (json!({"properties": {"x": {"type": "string"}}}), true),
+        (
+            json!({"oneOf": [{"properties": {"x": {"type": "string"}}}, {"type": "null"}]}),
+            false,
+        ),
     ] {
         assert_eq!(null_field(v.clone(), defs()), (nullable, false), "{v}");
     }
@@ -625,4 +630,37 @@ fn null_of_an_approved_remote_definition_reaches_the_field() {
     };
     assert!(nullable("R", "v") && nullable("A", "v") && !nullable("R", "s"));
     assert!(s.unsupported.is_empty(), "{:?}", s.unsupported);
+}
+
+/// Values that the source accepts and its record type has no place for are reported once each.
+#[test]
+fn object_schemas_that_accept_other_values_are_reported() {
+    let codes = |d: J| {
+        let s = load(&d.to_string(), Format::JsonSchema);
+        let mut c: Vec<(String, String)> = s
+            .diagnostics
+            .iter()
+            .map(|d| (d.code.clone(), d.path.clone()))
+            .collect();
+        c.sort();
+        c
+    };
+    let props = json!({"v": {"type": "string"}});
+    let one = |code: &str, path: &str| vec![(code.to_string(), path.to_string())];
+    assert_eq!(
+        codes(json!({"title": "R", "type": "object", "properties": props})),
+        vec![]
+    );
+    assert_eq!(
+        codes(json!({"title": "R", "type": ["object", "null"], "properties": props})),
+        one("SCHEMA_RECORD_NULLABLE", "")
+    );
+    assert_eq!(
+        codes(json!({"title": "R", "properties": props})),
+        one("SCHEMA_TYPE_ASSUMED", "")
+    );
+    assert_eq!(
+        codes(json!({"title": "R", "type": "object", "properties": {"v": {"properties": props}}})),
+        one("SCHEMA_TYPE_ASSUMED", "/properties/v")
+    );
 }

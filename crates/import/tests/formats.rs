@@ -217,11 +217,16 @@ fn nullable_is_honoured_only_in_openapi_30_schemas_with_a_type() {
     assert!(!field(&resolve(&j, "R"), "s").nullable);
     assert!(has_unsupported(&j, "/properties/s", "nullable"));
     // OAS 3.0 ignores siblings of $ref, and `nullable` without `type` (3.0.3).
-    let s = oas(
-        "3.0.3",
-        r##"{"type":"object","properties":{"a":{"$ref":"#/components/schemas/S","nullable":true},
-             "b":{"allOf":[{"$ref":"#/components/schemas/S"}],"nullable":true}}}"##,
-    );
+    let s = import(
+        "api",
+        r##"{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{},"components":{"schemas":{
+             "S":{"type":"string"},
+             "R":{"type":"object","properties":{"a":{"$ref":"#/components/schemas/S","nullable":true},
+             "b":{"allOf":[{"$ref":"#/components/schemas/S"}],"nullable":true}}}}}}"##,
+        Format::OpenApi,
+        &opts(),
+    )
+    .unwrap();
     let r = resolve(&s, "R");
     assert!(!field(&r, "a").nullable && !field(&r, "b").nullable);
     assert!(has_unsupported(

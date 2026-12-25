@@ -112,42 +112,33 @@ struct Ctx<'a> {
 /// Schemas visited to find out whether one schema accepts `null`.
 const MAX_NULL_VISITS: usize = 1000;
 
-/// What a schema says about the value `null`.
+/// What a schema says about the value `null`. A schema refuses only what one of its keywords refuses,
+/// so one that says nothing about null accepts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Null {
     Yes,
     No,
-    /// No keyword is about null.
-    Unstated,
-    /// `properties` without `type`: read as an object, like its type.
-    AssumedObject,
     /// It depends on a keyword or a reference that is not looked into.
     Unknown,
 }
 
 impl Null {
-    /// Every part has to accept null. A part that says nothing about null refuses nothing.
+    /// Every part has to accept null.
     fn all(parts: &[Null]) -> Null {
-        [Null::No, Null::Unknown, Null::Yes, Null::AssumedObject]
+        [Null::No, Null::Unknown]
             .into_iter()
             .find(|n| parts.contains(n))
-            .unwrap_or(Null::Unstated)
+            .unwrap_or(Null::Yes)
     }
 
     /// One of the branches has to accept null; with `exactly_one` (`oneOf`) no other may.
     fn any(branches: &[Null], exactly_one: bool) -> Null {
         let accepting = branches.iter().filter(|n| **n == Null::Yes).count();
-        let silent = |n: &Null| matches!(n, Null::Unstated | Null::AssumedObject);
         if exactly_one && accepting > 1 {
             Null::No
         } else if accepting > 0 && !exactly_one {
             Null::Yes
-        } else if !branches.is_empty() && branches.iter().all(silent) {
-            Null::all(branches)
-        } else if branches
-            .iter()
-            .any(|n| matches!(n, Null::Unknown | Null::Unstated))
-        {
+        } else if branches.contains(&Null::Unknown) {
             Null::Unknown
         } else if accepting > 0 {
             Null::Yes
@@ -511,7 +502,8 @@ impl Ctx<'_> {
     }
 
     /// The record type of a union branch: an inline object schema or a local `$ref` to one.
-    /// `None` when the branch is anything else.
+    /// `None` when the branch is anything else. A branch without `type` accepts null as well; that is
+    /// part of what the whole union says about null ([`Ctx::null_state`]).
     fn union_branch(&mut self, v: &Value, ptr: &str, depth: usize) -> Option<Ty> {
         let plain = |o: &serde_json::Map<String, Value>| {
             o.contains_key("properties")
@@ -528,7 +520,7 @@ impl Ctx<'_> {
                 return None;
             }
             return match self.conv(v, ptr, depth + 1) {
-                (t @ Ty::Record { .. }, false) => Some(t),
+                (t @ Ty::Record { .. }, _) => Some(t),
                 _ => None,
             };
         };
@@ -555,7 +547,7 @@ impl Ctx<'_> {
         self.union_stack.push(def.clone());
         // The definition is converted (and its constraints are recorded) on its own as well.
         let (u, d) = (self.schema.unsupported.len(), self.schema.diagnostics.len());
-        let (t, nullable) = self.conv(node, &def, depth + 1);
+        let (t, _) = self.conv(node, &def, depth + 1);
         self.schema.unsupported.truncate(u);
         // A union cut here because it is recursive is complete in the definition's own
         // conversion, so only this conversion can report it.
@@ -568,7 +560,7 @@ impl Ctx<'_> {
             .collect();
         self.schema.diagnostics.extend(cut);
         self.union_stack.pop();
-        let t = Some(t).filter(|t| matches!(t, Ty::Record { .. }) && !nullable);
+        let t = Some(t).filter(|t| matches!(t, Ty::Record { .. }));
         self.branch_cache.insert(def, t.clone());
         t
     }
@@ -857,14 +849,17 @@ impl Ctx<'_> {
                 yes(c.is_null())
             });
         }
-        if obj.contains_key("if") {
+        if ["if", "$dynamicRef", "$recursiveRef"]
+            .iter()
+            .any(|k| obj.contains_key(*k))
+        {
             all.push(Null::Unknown);
         }
         if let Some(n) = obj.get("not") {
             all.push(match self.null_of(n, scope, budget, unread) {
                 Null::Yes => Null::No,
                 Null::No => Null::Yes,
-                _ => Null::Unknown,
+                Null::Unknown => Null::Unknown,
             });
         }
         for comb in ["allOf", "oneOf", "anyOf"] {
@@ -882,9 +877,6 @@ impl Ctx<'_> {
                 _ => Null::any(&r, comb == "oneOf"),
             });
         }
-        if obj.contains_key("properties") && !obj.contains_key("type") {
-            all.push(Null::AssumedObject);
-        }
         let own = Null::all(&all);
         let Some(r) = obj.get("$ref") else {
             return own;
@@ -892,7 +884,7 @@ impl Ctx<'_> {
         let target = r
             .as_str()
             .and_then(|r| self.null_target(r, scope, unread))
-            .map_or(Null::Unstated, |(t, scope)| {
+            .map_or(Null::Unknown, |(t, scope)| {
                 self.null_of(t, scope, budget, unread)
             });
         // Keywords next to `$ref` count in some dialects only (not in OpenAPI 3.0 and in JSON
@@ -923,6 +915,21 @@ impl Ctx<'_> {
             );
         }
         (t, matches!(null, Null::Yes | Null::Unknown))
+    }
+
+    /// A mapping is about records. When a whole record may be null, that is reported: a field that
+    /// refers to the record is nullable, the record itself has no place for it.
+    fn null_record(&mut self, v: &Value, t: &Ty, ptr: &str) {
+        if matches!(t, Ty::Record { .. } | Ty::TaggedUnion { .. })
+            && (v.get("type").is_some() || v.get("properties").is_none())
+            && self.null_state(v) == Null::Yes
+        {
+            self.schema.diagnostics.push(Diagnostic::warning(
+                contractlens_core::schema::RECORD_NULLABLE,
+                ptr,
+                "the whole record may be null; null in place of a mapped record is not modeled and is refused at run time",
+            ));
+        }
     }
 
     /// The type of a schema node, apart from null.
@@ -1406,6 +1413,13 @@ impl Ctx<'_> {
                         || types.first().map(|s| s.as_str()) == Some("object") =>
                 {
                     handled.extend(["properties", "required", "additionalProperties"]);
+                    if !obj.contains_key("type") {
+                        self.schema.diagnostics.push(Diagnostic::warning(
+                            contractlens_core::schema::TYPE_ASSUMED,
+                            ptr,
+                            "`properties` without `type` also accepts values that are not objects; they are not modeled (except null in a field or an item) and are refused at run time",
+                        ));
+                    }
                     let required: Vec<String> = obj
                         .get("required")
                         .and_then(|r| r.as_array())
@@ -1587,6 +1601,7 @@ pub fn import(
     for (ptr, n) in &defs {
         if let Some(v) = doc.pointer(ptr) {
             let (t, _) = ctx.conv(v, ptr, 0);
+            ctx.null_record(v, &t, ptr);
             ctx.define(n.clone(), t, ptr);
         }
     }
@@ -1655,6 +1670,7 @@ pub fn import(
                     .unwrap_or_else(|| "Root".into());
                 let root_name = ctx.fresh(&title, "");
                 let (t, _) = ctx.conv(&doc, "", 0);
+                ctx.null_record(&doc, &t, "");
                 ctx.define(root_name.clone(), t, "");
                 ctx.schema.root = Some(root_name);
             }
@@ -1749,6 +1765,7 @@ impl Ctx<'_> {
             let sptr = format!("{mptr}/schema");
             let n = self.fresh(base_name, &sptr);
             let (t, _) = self.conv(sch, &sptr, 0);
+            self.null_record(sch, &t, &sptr);
             self.define(n, t, &sptr);
         }
     }

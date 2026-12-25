@@ -2638,6 +2638,15 @@ pub fn compile_with(
         }
     }
 
+    // Values that the source schema accepts and the source type has no place for: the proofs do
+    // not speak about them, so every report says so. The runtime refuses them.
+    for d in &inp.source.diagnostics {
+        if [crate::schema::TYPE_ASSUMED, crate::schema::RECORD_NULLABLE].contains(&d.code.as_str())
+        {
+            assumptions.push(format!("source schema at '{}': {}", d.path, d.message));
+        }
+    }
+
     // Constructs that only make sense in some modes (CL-FR-16, CL-FR-17, spec 8.1: a lossy
     // transform is never called reversible). An inverse outside bijective/lens would be shipped
     // without any round-trip obligation; a complement outside lens would never be put back.

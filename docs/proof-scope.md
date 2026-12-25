@@ -105,6 +105,9 @@ invariants:
   target records unless the schema or an approved `closed: true` domain rule closes them (the
   runtime guard then rejects undeclared keys); `explicit_loss` lists the dropped undeclared
   properties as an assumption.
+- JSON Schema and OpenAPI sources: `properties` without `type` also accepts values that are not objects, and
+  a whole record may be null. Null in a field is modeled. The other such values are not: they are listed as
+  an assumption, and the runtime guard refuses them.
 - The runtime guard skips opaque fields of a target, and so does the encoding: `target_validity` is
   then UNKNOWN (naming the skipped part), while the other obligations remain decidable.
 - Timestamps are opaque strings of any length a legal RFC 3339 form can have (20 to 35

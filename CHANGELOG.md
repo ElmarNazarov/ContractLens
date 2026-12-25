@@ -1,8 +1,8 @@
 # Changelog
 
-All notable changes are listed here. Versions follow SemVer once the first release is tagged.
+All notable changes are listed here. Versions follow SemVer.
 
-## Unreleased
+## 0.1.0-rc.1
 
 First feature-complete build against the Master spec.
 
@@ -17,6 +17,9 @@ First feature-complete build against the Master spec.
   a field whose `type`, `enum`, `const` or `oneOf` disagree about null was imported as nullable. A field is
   now nullable only when all of its keywords accept null; what cannot be settled is widened and retained.
   Import such schemas and verify their mappings again.
+- A field whose schema has `properties` but no `type` accepts null; it was imported as not nullable, so a mapping
+  could be PROVED although null breaks it. A source whose whole record may be null, or may be something other
+  than an object, now says so in the report.
 - `const` next to `enum`, and an `enum` whose values do not have the declared `type`, are no longer ignored.
 - A PostgreSQL `timestamptz(p)` precision is no longer ignored at import.
 - Narrowing a domain by `closed`, `decimalScale`, `minMinor` or `maxMinor` now needs a domain reviewer like

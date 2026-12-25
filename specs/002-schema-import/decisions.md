@@ -58,4 +58,10 @@ outside the certified regex subset is retained as an unsupported constraint, for
   narrowed and target validity stays unknown. This applies to `if`, to a `not` that is not only about null, to
   keywords next to `$ref` that would change the answer (dialects differ on whether they count), and to
   `const` in OpenAPI 3.0, which does not define it.
-- A schema with `properties` and no `type` is read as an object, so it does not accept `null`.
+- A schema with `properties` and no `type` is read as an object. It accepts `null` as well, so a field or an
+  item with such a schema is nullable. It also accepts other values that are not objects: they are not
+  modeled, the import warns (`SCHEMA_TYPE_ASSUMED`), and the runtime refuses them.
+- A mapping is about records. When the schema of a whole record accepts `null`, the import warns
+  (`SCHEMA_RECORD_NULLABLE`); the runtime refuses null in place of the record.
+- Both warnings about a source schema are listed as assumptions in the report. They do not concern a target,
+  which only accepts more.

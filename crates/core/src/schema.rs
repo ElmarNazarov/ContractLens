@@ -112,6 +112,10 @@ pub enum Ty {
     },
 }
 
+/// Importer warning: an object schema does not say that it is one, so it accepts other values too.
+pub const TYPE_ASSUMED: &str = "SCHEMA_TYPE_ASSUMED";
+/// Importer warning: a schema accepts null in place of a whole record.
+pub const RECORD_NULLABLE: &str = "SCHEMA_RECORD_NULLABLE";
 /// `Nullable<T>` as a field type would give a field two ways to allow null.
 pub const NULLABLE_FIELD: &str = "a record field uses its 'nullable' flag, not a nullable type";
 

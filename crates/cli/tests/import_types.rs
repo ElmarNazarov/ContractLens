@@ -307,3 +307,63 @@ fn unsettled_null_of_the_target_is_unknown() {
         "Unknown"
     );
 }
+
+/// A schema with `properties` and no `type` accepts null as well: null reaches the proofs.
+#[test]
+fn an_object_schema_without_a_type_can_be_null() {
+    let body = r#""additionalProperties":false,"required":["a"],"properties":{"a":{"type":"string","maxLength":5}}"#;
+    let untyped = format!("{{{body}}}");
+    let typed = format!(r#"{{"type":"object",{body}}}"#);
+    let tgt = js(&typed);
+    let mut wrong = vec![];
+    for (name, src, f) in [
+        ("inline", js(&untyped), Format::JsonSchema),
+        (
+            "ref",
+            js_defs(r##"{"$ref":"#/$defs/D"}"##, &format!(r#""D":{untyped}"#)),
+            Format::JsonSchema,
+        ),
+        ("3.0", oas("3.0.3", &untyped, ""), Format::OpenApi),
+        ("3.1", oas("3.1.0", &untyped, ""), Format::OpenApi),
+    ] {
+        let got = outcome(
+            (&src, f),
+            (&tgt, Format::JsonSchema),
+            COPY,
+            "target_validity",
+        );
+        if got != "Counterexample" {
+            wrong.push(format!("{name}: {got}"));
+        }
+        let r = run((&src, f), (&tgt, Format::JsonSchema), COPY).unwrap();
+        if !r.assumptions.iter().any(|a| a.contains("without `type`")) {
+            wrong.push(format!("{name}: the assumption is not listed"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // The other way round nothing is lost: the target accepts what a typed source gives.
+    let got = outcome(
+        (&tgt, Format::JsonSchema),
+        (&js(&untyped), Format::JsonSchema),
+        COPY,
+        "target_validity",
+    );
+    assert_eq!(got, "Proved");
+}
+
+/// The proofs are about records: a source whose whole record may be null says so in the report.
+#[test]
+fn a_record_that_may_be_null_is_listed_as_an_assumption() {
+    let tgt = js(r#"{"type":"string"}"#);
+    let record = |t: &str| {
+        format!(
+            r#"{{"title":"R","type":{t},"additionalProperties":false,"required":["v"],"properties":{{"v":{{"type":"string"}}}}}}"#
+        )
+    };
+    for (t, listed) in [(r#"["object","null"]"#, true), (r#""object""#, false)] {
+        let src = record(t);
+        let r = run((&src, Format::JsonSchema), (&tgt, Format::JsonSchema), COPY).unwrap();
+        let found = r.assumptions.iter().any(|a| a.contains("whole record"));
+        assert_eq!(found, listed, "{t}: {:#?}", r.assumptions);
+    }
+}
