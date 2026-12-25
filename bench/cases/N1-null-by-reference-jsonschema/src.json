@@ -1,0 +1,23 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "S",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "v"
+ ],
+ "properties": {
+  "v": {
+   "$ref": "#/$defs/Maybe"
+  }
+ },
+ "$defs": {
+  "Maybe": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "maxLength": 5
+  }
+ }
+}

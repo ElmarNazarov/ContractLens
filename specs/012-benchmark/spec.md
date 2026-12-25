@@ -4,7 +4,8 @@
 
 - 100 core cases with JSON Schema on both sides: 30 valid, 35 counterexample, 15 lens/approved loss, 10 drift/multi-hop, 10 unsupported/empty.
 - 120 schema format cases in the same proportions (36, 42, 18, 12, 12): 20 each for OpenAPI, GraphQL SDL, PostgreSQL DDL, MySQL DDL, OData CSDL and typed CSV.
-- A stratified holdout of every third case (33 + 40). Labels come from construction, not from running ContractLens.
+- 6 null keyword cases, JSON Schema and OpenAPI 3.0: null accepted through a reference, and types and enums that disagree about null (4 counterexample, 2 valid).
+- A stratified holdout of every third case (33 + 40 + 2). Labels come from construction, not from running ContractLens.
 - Baselines over the same cases: field rename plus schema validation, property tests only, the verifier, and suggestions off and on with a scripted local provider (a harness check).
 
 ## Requirements

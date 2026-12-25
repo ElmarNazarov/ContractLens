@@ -1,0 +1,20 @@
+{
+ "id": "N3-enum-without-null-openapi",
+ "category": "null_keywords",
+ "kind": "verify",
+ "expect": {
+  "verdict": "verified",
+  "obligations": {
+   "target_validity": "PROVED",
+   "collision:v": "PROVED"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the type of the source accepts null, its enum does not, so null never occurs",
+ "formats": [
+  "openapi"
+ ],
+ "holdout": false
+}

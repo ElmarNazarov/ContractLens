@@ -44,3 +44,9 @@ result is labelled `harness-check`; a claim about a model needs a recorded run w
 
 [`docs/guides/benchmark.md`](../../docs/guides/benchmark.md) explains how to reproduce and read a run.
 It repeats no measured numbers; those live only in `bench/results`.
+
+## D-012-06: Null keyword cases are a separate group
+
+They follow the other 220 cases, so the labels and the holdout of those stay unchanged. The group has its
+own name: the baseline comparisons cover the `valid` and `counterexample` groups, whose proportions follow
+spec §12.

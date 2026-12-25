@@ -54,7 +54,7 @@ First feature-complete build against the Master spec.
   timed restore drill.
 - Published JSON Schemas for mapping documents, loss policies, fixtures, both IRs, obligations and
   reports, and a reviewed snapshot of the MCP tools, all generated from the code.
-- ContractLensBench: 220 labelled cases over every supported schema format, with holdout, runner and
+- ContractLensBench: 226 labelled cases over every supported schema format, with holdout, runner and
   rename, property-test and suggestion baselines.
 - Sandboxed, digest-pinned schema-import plugins with an Avro reference plugin.
 - Runtime-adapter plugins: typed operations a mapping calls with `op: plugin`, never proved, with a

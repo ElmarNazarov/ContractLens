@@ -1,0 +1,30 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "T",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "v"
+ ],
+ "properties": {
+  "v": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "enum": [
+    "a",
+    "b"
+   ]
+  }
+ },
+ "$defs": {
+  "Maybe": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "maxLength": 5
+  }
+ }
+}

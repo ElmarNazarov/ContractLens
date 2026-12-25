@@ -1,0 +1,19 @@
+{
+ "id": "N2-enum-refuses-null-jsonschema",
+ "category": "null_keywords",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "target_validity": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the type of the target accepts null, its enum does not",
+ "formats": [
+  "jsonschema"
+ ],
+ "holdout": true
+}
