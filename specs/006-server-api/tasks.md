@@ -11,7 +11,7 @@
 | Implement and test CL-T-01 | CL-T-01 | `crates/server/tests/api.rs::team_mode_auth_roles_and_isolation`; `crates/server/tests/api.rs::lifecycle_verify_compile_bundle`; `crates/server/tests/isolation.rs::cross_project_objects_and_downloads_are_404_and_member_removal_revokes_access`; `crates/server/tests/isolation.rs::job_event_streams_end_when_access_is_revoked` |
 | Implement and test CL-T-09 | CL-T-09 | `crates/server/tests/api.rs::lifecycle_verify_compile_bundle`; `crates/server/tests/governance.rs::changing_mode_requires_reverification`; `crates/server/tests/governance.rs::weakening_revisions_need_a_domain_reviewer_who_is_not_the_author` |
 | Implement and test CL-T-33 | CL-T-33 | `crates/server/tests/api.rs::idempotency_pagination_and_cancel`; `crates/server/tests/api.rs::team_mode_auth_roles_and_isolation`; `crates/server/tests/isolation.rs::cross_project_objects_and_downloads_are_404_and_member_removal_revokes_access`; `crates/server/tests/hooks_lists.rs::project_lists_are_paged_filtered_and_isolated`; `crates/server/tests/retention.rs::evidence_expires_and_a_purged_proof_never_opens_the_gate`; `crates/server/tests/retention.rs::a_legal_hold_keeps_everything_and_blocks_deletion`; `crates/server/tests/retention.rs::deleting_a_schema_cascades_only_when_asked` |
-| Implement and test SD-04 | SD-04 | `scripts/gen-openapi.py`; `schemas/openapi.json` |
+| Implement and test SD-04 | SD-04 | `scripts/gen-openapi.py`; `schemas/openapi.json`; `scripts/spec/contract_compat.py`; `scripts/spec/test_contract_compat.py` |
 
 Evidence for requirements traced to other feature folders (listed here for
 reference):

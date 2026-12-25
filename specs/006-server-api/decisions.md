@@ -70,6 +70,21 @@ Reversible defaults chosen during implementation (D0). Architecture decisions li
   anything, then swaps by rename and keeps the previous state. RPO/RTO are only claimed from
   measured drills (`scripts/restore-drill.sh`).
 
+## Compatibility of the published contracts (SD-04)
+
+- **Check.** `scripts/spec/contract_compat.py` compares `schemas/` with the latest `vX.Y.Z` tag in the
+  history or, before the first release, with the merge base with `main` (a push to `main`: with the
+  commit before it). It fails when the base cannot be resolved.
+- **Direction.** Mappings, loss policies, fixtures, requests and tool arguments are inputs: what was valid
+  stays valid. Responses and tool results are outputs: nothing new may appear where the old contract
+  excluded it, so a new enum value is breaking. The IRs, obligations, reports, stored results and the
+  bundle manifest are written and read again, so both rules apply.
+- **Stricter than the schemas.** Removing a property is breaking even where unknown properties are allowed,
+  because a client that sends or reads it silently loses it. What the check cannot compare is reported for
+  review, never passed.
+- **Intended breaks** are listed in `specs/contract-breaks.json` with the exact finding and a reason. An
+  entry that matches nothing fails the check, so it is removed once the base contains the change.
+
 ## Policy, approvals and reviewed semantics
 
 - **Policy lives on the project document.** `aiConsent` and `allowSelfApproval` stay top-level

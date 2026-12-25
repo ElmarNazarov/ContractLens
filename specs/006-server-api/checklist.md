@@ -27,7 +27,7 @@ tracks them. Ticking an item is not acceptance (CONTRIBUTING.md).
 - [ ] CL-NFR-15 is implemented: Latency under 50 concurrent clients not load-tested.
 - [ ] CL-NFR-16 is implemented: Leases (120 s) with heartbeat and retry are implemented; a crash/restart recovery test is not automated.
 - [ ] CL-T-33 is implemented: Worker restore and retention expiry are not tested automatically.
-- [ ] SD-04 is implemented: The previous release's contracts are not compared automatically for breaking changes: v1 stays additive by review of the schemas/ diff.
+- [x] SD-04: the published contracts are compared with the previous release or `main`, and unlisted breaking changes fail CI.
 
 ## Measurability
 

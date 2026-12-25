@@ -712,9 +712,8 @@ SD-03:
 SD-04:
   feature: specs/006-server-api
   stage: 1
-  status: implemented
-  evidence: [scripts/gen-openapi.py, schemas/openapi.json, crates/server/tests/openapi.rs::committed_openapi_matches_regeneration, crates/server/tests/openapi.rs::live_responses_match_the_document, crates/server/tests/openapi.rs::problem_codes_cover_the_specified_set, crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/server/tests/openapi.rs::router_and_extractor_errors_are_problems, crates/server/tests/error_codes.rs::every_code_in_the_sources_is_listed, crates/cli/tests/schemas.rs::committed_schemas_match_the_rust_types, crates/cli/tests/schemas.rs::schemas_are_as_strict_as_the_parsers, integrations/mcp/tests/test_contract.py::test_the_tool_surface_matches_the_reviewed_snapshot]
-  gap: "The previous release's contracts are not compared automatically for breaking changes: v1 stays additive by review of the schemas/ diff."
+  status: verified
+  evidence: [scripts/gen-openapi.py, schemas/openapi.json, crates/server/tests/openapi.rs::committed_openapi_matches_regeneration, crates/server/tests/openapi.rs::live_responses_match_the_document, crates/server/tests/openapi.rs::problem_codes_cover_the_specified_set, crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/server/tests/openapi.rs::router_and_extractor_errors_are_problems, crates/server/tests/error_codes.rs::every_code_in_the_sources_is_listed, crates/cli/tests/schemas.rs::committed_schemas_match_the_rust_types, crates/cli/tests/schemas.rs::schemas_are_as_strict_as_the_parsers, integrations/mcp/tests/test_contract.py::test_the_tool_surface_matches_the_reviewed_snapshot, scripts/spec/contract_compat.py, specs/contract-breaks.json, .github/workflows/ci.yml, scripts/spec/test_contract_compat.py::test_openapi_breaks, scripts/spec/test_contract_compat.py::test_mcp_breaks, scripts/spec/test_contract_compat.py::test_a_narrowed_schema_breaks_inputs_only, scripts/spec/test_contract_compat.py::test_a_widened_schema_breaks_outputs_only, scripts/spec/test_contract_compat.py::test_an_unknown_keyword_that_changes_needs_review, scripts/spec/test_contract_compat.py::test_a_removed_contract_file_is_breaking, scripts/spec/test_contract_compat.py::test_an_unused_accepted_break_fails, scripts/spec/test_contract_compat.py::test_the_latest_release_tag_is_the_base, scripts/spec/test_contract_compat.py::test_a_base_that_cannot_be_resolved_fails]
   textSha256: 5f3eebca41929f71
 SD-05:
   feature: specs/000-sdd
@@ -776,23 +775,20 @@ protocols:
     feature: specs/006-server-api
     version: v1
     schema: schemas/openapi.json
-    conformance: [crates/server/tests/openapi.rs::committed_openapi_matches_regeneration, crates/server/tests/openapi.rs::live_responses_match_the_document, crates/server/tests/openapi.rs::problem_codes_cover_the_specified_set, crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/server/tests/error_codes.rs::the_document_and_both_sdks_list_every_code]
-    status: implemented
-    gap: "See SD-04: breaking changes against the previous release are found by review only."
+    conformance: [crates/server/tests/openapi.rs::committed_openapi_matches_regeneration, crates/server/tests/openapi.rs::live_responses_match_the_document, crates/server/tests/openapi.rs::problem_codes_cover_the_specified_set, crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/server/tests/error_codes.rs::the_document_and_both_sdks_list_every_code, scripts/spec/test_contract_compat.py::test_openapi_breaks, scripts/spec/test_contract_compat.py::test_openapi_additions_are_compatible]
+    status: verified
   mcp-tools:
     feature: specs/007-mcp
     version: contractlens-mcp 0.1.0
     schema: schemas/mcp/tools.v1.json
-    conformance: [integrations/mcp/tests/test_contract.py::test_the_tool_surface_matches_the_reviewed_snapshot, integrations/mcp/tests/test_tools.py::test_tools_lifecycle, integrations/mcp/tests/test_tools.py::test_streamable_http_requires_api_token, integrations/mcp/tests/test_tools.py::test_resource_rejects_cross_project]
-    status: implemented
-    gap: "See SD-04: breaking changes against the previous release are found by review only."
+    conformance: [integrations/mcp/tests/test_contract.py::test_the_tool_surface_matches_the_reviewed_snapshot, integrations/mcp/tests/test_tools.py::test_tools_lifecycle, integrations/mcp/tests/test_tools.py::test_streamable_http_requires_api_token, integrations/mcp/tests/test_tools.py::test_resource_rejects_cross_project, scripts/spec/test_contract_compat.py::test_mcp_breaks, scripts/spec/test_contract_compat.py::test_mcp_additions_are_compatible]
+    status: verified
   bundle-manifest-v1:
     feature: specs/004-compiler-bundles
     version: manifest v1
     schema: schemas/bundle/manifest.v1.json
-    conformance: [crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, crates/compile/src/zipfile.rs::roundtrip_and_crc]
-    status: implemented
-    gap: "See SD-04: breaking changes against the previous release are found by review only."
+    conformance: [crates/server/tests/openapi.rs::every_operation_has_a_checked_success_and_problem, crates/compile/tests/artifacts.rs::bundles_are_signed_and_tamper_evident, crates/compile/src/zipfile.rs::roundtrip_and_crc, scripts/spec/test_contract_compat.py::test_a_document_that_is_written_and_read_is_checked_in_both_directions]
+    status: verified
   wasm-runtime-abi:
     feature: specs/004-compiler-bundles
     version: cl_alloc/cl_forward/cl_backward/cl_lens_get exports
@@ -818,6 +814,6 @@ protocols:
     feature: specs/006-server-api
     version: v1
     schema: schemas/mapping/mapping.v1.json
-    conformance: [crates/cli/tests/schemas.rs::committed_schemas_match_the_rust_types, crates/cli/tests/schemas.rs::examples_and_benchmark_cases_validate, crates/cli/tests/schemas.rs::cli_output_validates, crates/cli/tests/schemas.rs::invalid_documents_are_rejected, crates/cli/tests/schemas.rs::schemas_are_as_strict_as_the_parsers]
+    conformance: [crates/cli/tests/schemas.rs::committed_schemas_match_the_rust_types, crates/cli/tests/schemas.rs::examples_and_benchmark_cases_validate, crates/cli/tests/schemas.rs::cli_output_validates, crates/cli/tests/schemas.rs::invalid_documents_are_rejected, crates/cli/tests/schemas.rs::schemas_are_as_strict_as_the_parsers, scripts/spec/test_contract_compat.py::test_a_narrowed_schema_breaks_inputs_only, scripts/spec/test_contract_compat.py::test_a_document_that_is_written_and_read_is_checked_in_both_directions]
     status: implemented
-    gap: "See SD-04: breaking changes against the previous release are found by review only. The schemas cover the shape of a document; paths, types and operator arity are checked by the tools."
+    gap: "The schemas cover the shape of a document; paths, types and operator arity are checked by the tools."

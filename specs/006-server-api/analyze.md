@@ -27,6 +27,5 @@ CL-FR-01, CL-FR-10, CL-FR-37, CL-NFR-15, CL-NFR-16, CL-NFR-17, CL-T-01, CL-T-09,
 - CL-NFR-15 (implemented): Latency under 50 concurrent clients not load-tested.
 - CL-NFR-16 (implemented): Leases (120 s) with heartbeat and retry are implemented; a crash/restart recovery test is not automated.
 - CL-T-33 (implemented): Worker restore and retention expiry are not tested automatically.
-- SD-04 (implemented): The previous release's contracts are not compared automatically for breaking changes: v1 stays additive by review of the schemas/ diff.
 
 Gaps are tracked as tasks, never deleted from the spec (spec §16.3 Converge).
