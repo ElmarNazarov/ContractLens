@@ -9,7 +9,7 @@
 services:
   seaweedfs:
     profiles: [s3]
-    image: ${CONTRACTLENS_S3_IMAGE:-chrislusf/seaweedfs:3.80}
+    image: ${CONTRACTLENS_S3_IMAGE:-chrislusf/seaweedfs:3.99}
     command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/run/secrets/s3_config"]
     secrets: [s3_config]
     volumes: [s3:/data]
@@ -17,7 +17,7 @@ services:
     security_opt: ["no-new-privileges:true"]
   seaweedfs-init:
     profiles: [s3]
-    image: ${CONTRACTLENS_S3_IMAGE:-chrislusf/seaweedfs:3.80}
+    image: ${CONTRACTLENS_S3_IMAGE:-chrislusf/seaweedfs:3.99}
     entrypoint: ["sh", "-c", "until echo 's3.bucket.create -name contractlens' | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888; do sleep 2; done"]
     networks: [backend]
     depends_on: [seaweedfs]
