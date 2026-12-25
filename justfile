@@ -166,6 +166,11 @@ spec-contract-check:
     {{dev}} cargo run --release --locked -p contractlens-cli --example gen-schemas -- --check
     uv run --frozen python scripts/gen-mcp-tools.py --check
 
+# No breaking change of the published contracts since the latest release tag or, before the first release,
+# since the merge base with origin/main (`just contract-compat --base REV` for another revision).
+contract-compat *args:
+    {{python}} scripts/spec/contract_compat.py {{args}}
+
 # `check.py --release` fails until the maintainer has accepted every RTM entry.
 # Everything a release candidate needs (spec §14); expected to fail before maintainer acceptance.
 spec-release-check: spec-check spec-contract-check bench e2e supply-chain sbom release-verify-test

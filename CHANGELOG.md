@@ -17,6 +17,8 @@ First feature-complete build against the Master spec.
 
 ### Added
 
+- `just contract-compat` and CI compare the published contracts with the previous release and fail on
+  breaking changes that are not listed with a reason in `specs/contract-breaks.json`.
 - `just perf` measures the numeric performance targets (parse/check, compile, transform throughput,
   API latency under load, restore times) and records the machine, load and build profile.
 - Canonical type system with distinct missing and null, exact scaled decimals, enums, identifiers,

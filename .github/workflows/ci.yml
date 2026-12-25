@@ -94,7 +94,9 @@ jobs:
       matrix: {python: ["3.12", "3.13"]}  # spec §6: Python >=3.12
     env: {UV_PYTHON: "${{ matrix.python }}"}
     steps:
+      # Full history and tags: the contract check below needs its base revision.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {fetch-depth: 0}
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with: {python-version: "${{ matrix.python }}"}
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
@@ -109,6 +111,10 @@ jobs:
       - run: uv run --frozen mypy -p contractlens_mcp -p contractlens_ai -p contractlens
       - run: uv run --frozen mypy scripts/spec scripts/ops scripts/release deploy/observability .github/scripts
       - run: uv run --frozen python scripts/spec/check.py --report
+      # No breaking change of the published contracts (SD-04) since the latest release tag or, before the
+      # first release, since main; a push to main is compared with the commit main had before it.
+      - run: uv run --frozen python scripts/spec/contract_compat.py --main "$MAIN"
+        env: {MAIN: "${{ github.event_name == 'pull_request' && 'origin/main' || github.event.before }}"}
       - run: uv run --frozen pytest -q -p no:cacheprovider scripts/spec scripts/ops scripts/release scripts/test_docs_smoke.py .github/scripts deploy/observability
       - run: CONTRACTLENS_SERVER_BIN=$PWD/bin/release/contractlens-server uv run --frozen pytest -q -rs --junitxml=pytest.xml integrations/mcp services/ai-worker sdk/python examples/odata-mock/gateway verifier/solver-supervisor
       - run: uv run --frozen python .github/scripts/no_skips.py --junit pytest.xml
