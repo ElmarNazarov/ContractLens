@@ -43,7 +43,7 @@ CL-FR-03:
   stage: 3
   tests: [CL-T-03]
   status: verified
-  evidence: [crates/import/tests/importers.rs::json_schema_import_keeps_unknowns_and_denies_remote_refs, crates/import/tests/importers.rs::openapi_30_nullable_and_components, crates/import/tests/regressions.rs::jsonschema_allof_siblings_are_not_dropped, crates/import/tests/regressions.rs::jsonschema_integer_bounds_do_not_wrap, crates/import/tests/regressions.rs::jsonschema_exclusive_integer_bounds_at_i64_limits_are_retained, crates/import/tests/regressions.rs::jsonschema_multipleof_with_x_scale_is_retained, crates/import/tests/regressions.rs::jsonschema_string_keywords_not_consumed_are_retained, crates/verify/tests/soundness.rs::unmodeled_target_constraints_keep_target_validity_unknown, crates/verify/tests/soundness.rs::unmodeled_source_constraints_keep_inverse_totality_unknown, crates/import/tests/unions.rs::a_one_of_with_distinct_constant_tags_is_a_tagged_union, crates/import/tests/unions.rs::ambiguous_unions_stay_opaque_with_a_diagnostic, crates/import/tests/unions.rs::an_openapi_discriminator_names_the_tag, crates/import/tests/unions.rs::patterns_keep_their_search_meaning_or_are_retained, crates/import/tests/types.rs::a_field_is_nullable_exactly_when_all_its_keywords_accept_null, crates/cli/tests/import_types.rs::null_accepted_through_a_reference_reaches_the_proofs]
+  evidence: [crates/import/tests/importers.rs::json_schema_import_keeps_unknowns_and_denies_remote_refs, crates/import/tests/importers.rs::openapi_30_nullable_and_components, crates/import/tests/regressions.rs::jsonschema_allof_siblings_are_not_dropped, crates/import/tests/regressions.rs::jsonschema_integer_bounds_do_not_wrap, crates/import/tests/regressions.rs::jsonschema_exclusive_integer_bounds_at_i64_limits_are_retained, crates/import/tests/regressions.rs::jsonschema_multipleof_with_x_scale_is_retained, crates/import/tests/regressions.rs::jsonschema_string_keywords_not_consumed_are_retained, crates/verify/tests/soundness.rs::unmodeled_target_constraints_keep_target_validity_unknown, crates/verify/tests/soundness.rs::unmodeled_source_constraints_keep_inverse_totality_unknown, crates/import/tests/unions.rs::a_one_of_with_distinct_constant_tags_is_a_tagged_union, crates/import/tests/unions.rs::ambiguous_unions_stay_opaque_with_a_diagnostic, crates/import/tests/unions.rs::an_openapi_discriminator_names_the_tag, crates/import/tests/unions.rs::patterns_keep_their_search_meaning_or_are_retained, crates/import/tests/types.rs::a_field_is_nullable_exactly_when_all_its_keywords_accept_null, crates/import/tests/types.rs::object_schemas_that_accept_other_values_are_reported, crates/cli/tests/import_types.rs::null_accepted_through_a_reference_reaches_the_proofs, crates/cli/tests/import_types.rs::an_object_schema_without_a_type_can_be_null, crates/cli/tests/import_types.rs::a_record_that_may_be_null_is_listed_as_an_assumption]
   textSha256: 9461ea9b5ac66af2
 CL-FR-04:
   feature: specs/002-schema-import
@@ -689,7 +689,7 @@ SD-01:
   stage: 1
   status: implemented
   evidence: [specs/revision-manifest.json, specs/approvals.md]
-  gap: "Constitution is a draft until the owner approves it."
+  gap: "The maintainer approved the current revisions on 2026-12-25, after the implementation and not before it."
   textSha256: 4f8a97012c3432a0
 SD-02:
   feature: specs/000-sdd
@@ -733,7 +733,7 @@ SD-08:
   stage: 1
   status: implemented
   evidence: [CONTRIBUTING.md]
-  gap: "Independent human review is a maintainer step."
+  gap: "The project has one maintainer; no independent person has reviewed or accepted it."
   textSha256: dc8eb88bff16a405
 SD-09:
   feature: specs/000-sdd
@@ -757,9 +757,8 @@ SD-11:
 SD-12:
   feature: specs/000-sdd
   stage: 1
-  status: implemented
-  evidence: [Cargo.lock, deploy/docker/dev.Dockerfile, .github/workflows/ci.yml, uv.lock, rust-toolchain.toml, .github/dependabot.yml]
-  gap: "Lockfiles, the toolchain, actions and base images are pinned and updates arrive as reviewed proposals. No maintainer approval of a Master spec revision is recorded yet."
+  status: verified
+  evidence: [specs/approvals.md, specs/revision-manifest.json, Cargo.lock, deploy/docker/dev.Dockerfile, .github/workflows/ci.yml, uv.lock, rust-toolchain.toml, .github/dependabot.yml]
   textSha256: f5cb4351d449f21a
 # Public protocol contracts (spec §19: every public protocol spec is part of the RTM): contract schema
 # or defining source, the conformance suite, and status in the same vocabulary as above.

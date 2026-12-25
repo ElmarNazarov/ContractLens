@@ -1,7 +1,8 @@
 # Install ContractLens
 
-ContractLens is pre-release. There is no signed release yet, so install from source or build the
-images yourself. Check which platforms have been tested in
+ContractLens is pre-release. Release candidates are for evaluation and appear on the
+[releases page](https://github.com/ElmarNazarov/ContractLens/releases); [verify](#verify-a-release) one before
+you use it. This guide installs from source. Check which platforms have been tested in
 [`docs/compatibility.md`](../compatibility.md). The full flag reference is
 [`docs/reference/cli.md`](../reference/cli.md).
 
@@ -92,7 +93,7 @@ See [`deploy/observability/README.md`](../../deploy/observability/README.md).
 
 ## Verify a release
 
-Once a release is published, verify it before installing:
+Download all files of a release into one directory and verify them before installing:
 
 ```sh
 scripts/release/verify.sh <download-dir> \
@@ -106,5 +107,4 @@ digest shipped with the binaries and, with `--repo`, the GitHub build-provenance
 `cosign` v3 and, for `--repo`, the GitHub CLI. Use exactly the identity published in the release
 notes. Do not install an archive that fails any check.
 
-The maintainer still has to choose the signing identity and registry and enable the release workflow
-(`.github/workflows/release.yml`). Until then the workflow only does dry runs.
+A release candidate has a tag such as `v0.1.0-rc.1`. Its known limits are in `docs/releases/`.

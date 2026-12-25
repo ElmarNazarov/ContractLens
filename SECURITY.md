@@ -16,13 +16,13 @@ escape (spec §8.2).
 
 ## Supported versions
 
-ContractLens is pre-release. No version has been released, so fixes land on `main` only. Once releases
-exist, this table will list which of them receive security fixes.
+ContractLens is pre-release. Fixes land on `main` only; release candidates are not patched, a new candidate
+replaces them.
 
 | Version | Supported |
 |---|---|
 | `main` (pre-release) | yes |
-| any tagged release | none published yet |
+| release candidates (`-rc.N`) | no |
 
 ## Disclosure
 

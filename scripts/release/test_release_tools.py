@@ -26,6 +26,14 @@ def test_tag_and_component_mismatch_are_reported() -> None:
     assert "Chart.yaml version: not found" in check_versions.problems(found, None)
 
 
+def test_a_release_candidate_carries_the_version_it_is_a_candidate_for() -> None:
+    found = check_versions.versions(check_versions.ROOT)
+    version = found["Cargo.toml"]
+    assert check_versions.problems(found, f"v{version}-rc.1") == []
+    for tag in (f"v{version}-rc.0", f"v{version}-rc", f"v{version}-beta.1", "v99.0.0-rc.1"):
+        assert len(check_versions.problems(found, tag)) == len(found), tag
+
+
 def test_archive_is_reproducible(tmp_path: Path) -> None:
     for run in ("a", "b"):
         stage = tmp_path / run / "contractlens-v0"

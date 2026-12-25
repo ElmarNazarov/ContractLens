@@ -1,9 +1,10 @@
 """Check that every released component carries the same version (CL-FR-39; spec §15 stage 21).
 
-Usage: python scripts/release/check_versions.py [--tag vX.Y.Z]
+Usage: python scripts/release/check_versions.py [--tag vX.Y.Z[-rc.N]]
 
 Reads the Cargo workspace, the Python and npm packages, and the Helm chart (version, appVersion and the
-default image tags). With --tag they must also equal the tag. Exit 1 and a list of differences otherwise.
+default image tags). With --tag they must also equal the tag; a release candidate vX.Y.Z-rc.N is built from
+components at version X.Y.Z. Exit 1 and a list of differences otherwise.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ def versions(root: Path) -> dict[str, str]:
 
 def problems(found: dict[str, str], tag: str | None) -> list[str]:
     missing = [k for k in ("Chart.yaml version", "Chart.yaml appVersion", "values.yaml image.server") if k not in found]
-    want = tag.removeprefix("v") if tag else found["Cargo.toml"]
+    want = re.sub(r"-rc\.[1-9]\d*$", "", tag.removeprefix("v")) if tag else found["Cargo.toml"]
     return [f"{k}: not found" for k in missing] + [f"{k}: {v}, expected {want}" for k, v in found.items() if v != want]
 
 

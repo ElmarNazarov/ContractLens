@@ -7,6 +7,9 @@ name: release
 # protected `release` environment approves it. It signs keylessly (Sigstore, GitHub OIDC) and adds build
 # provenance (GitHub attestations). The release is always created as a draft.
 #
+# A release candidate (vX.Y.Z-rc.N) is marked as a pre-release and may have open requirements: the gate only
+# reports them, and docs/releases/<tag>.md states them. Every other tag needs all requirements accepted.
+#
 # Before enabling it the maintainer must:
 #  - create the `release` environment with required reviewers;
 #  - set the variable CONTRACTLENS_REGISTRY (image prefix, for example ghcr.io/<owner>/contractlens). For a
@@ -44,10 +47,10 @@ jobs:
             echo "commit=$(git rev-parse HEAD)"
             echo "epoch=$(git log -1 --format=%ct)"
           } >> "$GITHUB_OUTPUT"
-      # Fails until every requirement is accepted by the maintainer (SD-09). A manual dry run reports it
-      # and goes on; a tag stops here.
+      # Fails until every requirement is accepted by the maintainer (SD-09). A manual dry run and a release
+      # candidate report it and go on; any other tag stops here.
       - run: pip install uv==0.14.0
-      - continue-on-error: ${{ github.event_name != 'push' }}
+      - continue-on-error: ${{ github.event_name != 'push' || contains(github.ref_name, '-rc.') }}
         run: uv run --frozen python scripts/spec/check.py --release
 
   # The WASM runtime is built once. Its digest is baked into every binary, and require-runtime-pin makes the
@@ -267,6 +270,10 @@ jobs:
         with: {subject-name: "${{ vars.CONTRACTLENS_REGISTRY }}/ai-worker", subject-digest: "${{ steps.assemble.outputs.ai-worker }}", push-to-registry: true}
       - env: {GH_TOKEN: "${{ github.token }}"}
         run: |
-          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$VERSION" \
-            --notes "Draft created by the release workflow. Verify with scripts/release/verify.sh before publishing. Signing identity: $CERTIFICATE_IDENTITY" \
-            dist/*
+          kind=()
+          case "$VERSION" in *-rc.*) kind=(--prerelease) ;; esac
+          notes="$RUNNER_TEMP/notes.md"
+          [ ! -f "docs/releases/$VERSION.md" ] || sed 1d "docs/releases/$VERSION.md" > "$notes"
+          printf '\nVerify the files with scripts/release/verify.sh before installing. Signing identity: %s\n' "$CERTIFICATE_IDENTITY" >> "$notes"
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --draft "${kind[@]}" --verify-tag --title "$VERSION" \
+            --notes-file "$notes" dist/*

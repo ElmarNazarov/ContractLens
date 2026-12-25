@@ -18,14 +18,13 @@ Constitution, stable requirement IDs, traceability gate, PR template and agent r
 | SD-09 | final traceability 100% accepted с фактическими artifacts; no unresolved critical/major gaps. | implemented |
 | SD-10 | bug fixes связывать с исходным spec; change behavior requires RFC and test changes before implementation. | verified |
 | SD-11 | AI agent работает в разрешённом scope; не отправляет secret, не создаёт remote PR/release без полномочий. | verified |
-| SD-12 | аудит revision + approvals, возможность повторить CI по pinned checkout и tooling. | implemented |
+| SD-12 | аудит revision + approvals, возможность повторить CI по pinned checkout и tooling. | verified |
 
 ## Known gaps
 
-- SD-01: Constitution is a draft until the owner approves it.
+- SD-01: The maintainer approved the current revisions on 2026-12-25, after the implementation and not before it.
 - SD-03: Feature folders were written alongside implementation, not strictly before it. Update: checklist.md, analyze.md and test-plan.md were added to all 14 folders after the fact and are labelled as retroactive.
-- SD-08: Independent human review is a maintainer step.
+- SD-08: The project has one maintainer; no independent person has reviewed or accepted it.
 - SD-09: Statuses are covered/partial/unmeasured; none is accepted until the maintainer signs off. Update: the RTM now uses the §16.3 vocabulary (covered->verified, partial and unmeasured->implemented); no entry is accepted, and check.py --release fails until every entry is.
-- SD-12: Lockfiles, the toolchain, actions and base images are pinned and updates arrive as reviewed proposals. No maintainer approval of a Master spec revision is recorded yet.
 
 Non-goals and decisions are recorded in `decisions.md`.

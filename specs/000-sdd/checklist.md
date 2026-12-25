@@ -23,13 +23,13 @@ tracks them. Ticking an item is not acceptance (CONTRIBUTING.md).
 ## Completeness
 
 - [x] Positive, negative, missing-information and denial cases are named in `test-plan.md`.
-- [ ] SD-01 is implemented: Constitution is a draft until the owner approves it.
+- [ ] SD-01 is implemented: The maintainer approved the current revisions on 2026-12-25, after the implementation and not before it.
 - [ ] SD-03 is implemented: Feature folders were written alongside implementation, not strictly before it. Update: checklist.md, analyze.md and test-plan.md were added to all 14 folders after the fact and are labelled as retroactive.
 - [x] SD-06: main is protected with the CI jobs as required checks; the nightly job `branch-protection` compares the setting with the jobs of ci.yml.
 - [x] SD-07: the gate runs in CI on every pull request and on main; semantic review stays a human step.
-- [ ] SD-08 is implemented: Independent human review is a maintainer step.
+- [ ] SD-08 is implemented: The project has one maintainer; no independent person has reviewed or accepted it.
 - [ ] SD-09 is implemented: Statuses are covered/partial/unmeasured; none is accepted until the maintainer signs off. Update: the RTM now uses the §16.3 vocabulary (covered->verified, partial and unmeasured->implemented); no entry is accepted, and check.py --release fails until every entry is.
-- [ ] SD-12 is implemented: uv.lock, rust-toolchain.toml, SHA-pinned actions and digest-pinned CI images make CI repeatable, and Dependabot proposes updates. Base images in deploy/docker are still pinned by tag, not digest, and no maintainer approval of a Master/Constitution revision is recorded in specs/approvals.md.
+- [x] SD-12: approvals name the revision by digest; lockfiles, the toolchain, actions and base images are pinned.
 
 ## Measurability
 
