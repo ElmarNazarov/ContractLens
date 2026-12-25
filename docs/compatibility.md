@@ -19,13 +19,10 @@ maintainer accepts its evidence (spec §16.3, CL-T-34).
 |---|---|---|---|---|
 | Linux x86_64, `rust:1.100-trixie` container (Debian 13) | reference | `z3` binary 4.13.3 (Debian `4.13.3-1`) | `rust`, `python`, `node`, `coverage`, `fuzz`, `contract-gate`, `docs-smoke` | runs in CI |
 | Linux x86_64, Compose team stack (PostgreSQL 17) | reference | as above, inside `contractlens/server` | `deploy` (image builds and scans), `compose-smoke` | runs in CI |
-| Kubernetes via Helm chart `deploy/helm/contractlens` | reference (render and lint only) | as above | `deploy` (`helm lint`, NetworkPolicy check, Helm 4.3.3) | no cluster run recorded |
-| macOS 14 arm64 (`macos-14` runner) | smoke | `python:verifier/solver-supervisor/z3_runner.py` with `z3-solver==4.13.3.0` | `portable-smoke` | job added, no run recorded yet |
-| Windows Server 2025 x64 (`windows-2025` runner) | smoke | `python:` runner as above (the Windows wheel ships no `z3` executable, ADR 0002) | `portable-smoke` | job added, no run recorded yet |
+| Kubernetes via Helm chart `deploy/helm/contractlens` | reference | as above | `deploy` (`helm lint`, NetworkPolicy check, Helm 4.3.3); nightly `helm-install` on a throwaway kind cluster | runs in CI |
+| macOS 15 arm64 (`macos-15` runner) | smoke | `python:verifier/solver-supervisor/z3_runner.py` with `z3-solver==4.13.3.0` | `portable-smoke` | runs in CI |
+| Windows Server 2025 x64 (`windows-2025` runner) | smoke | `python:` runner as above (the Windows wheel ships no `z3` executable, ADR 0002) | `portable-smoke` | runs in CI |
 | Windows 11 with Docker Desktop | development | inside `contractlens-dev:local` | none (`scripts/dcargo.ps1`, `scripts/de2e.ps1`) | used for development |
-
-A row marked "no run recorded yet" turns into evidence only when a CI run of that job is linked from
-`traceability.yaml` (CL-NFR-22, CL-T-34).
 
 ## Pinned versions
 
@@ -53,8 +50,8 @@ A row marked "no run recorded yet" turns into evidence only when a CI run of tha
 | MCP tools | v1 | [`schemas/mcp/tools.v1.json`](../schemas/mcp/tools.v1.json) |
 | Mapping DSL | `contractlens.io/v1` | [`schemas/mapping/mapping.v1.json`](../schemas/mapping/mapping.v1.json), `crates/core/src/dsl.rs`, [`docs/proof-scope.md`](proof-scope.md) |
 | Contract bundle | manifest v1 | [`schemas/bundle/manifest.v1.json`](../schemas/bundle/manifest.v1.json) |
-| WASM runtime ABI | pinned by runtime digest (`CONTRACTLENS_RUNTIME_SHA256`) | `crates/compile/src/runtime.rs` |
-| CLI | exit codes 0/2/3/4/5 | [`docs/reference/cli.md`](reference/cli.md) |
+| WASM runtime ABI | 1; the runtime itself is pinned by digest (`CONTRACTLENS_RUNTIME_SHA256`) | [artifact ABI](guides/artifact-abi.md) |
+| CLI | exit codes 0/2/3/4/5 and 128+n | [`docs/reference/cli.md`](reference/cli.md) |
 
 The contracts are generated from the code and checked by the tests; `just contracts` regenerates them.
 An editor can validate a mapping while you type, for example with the YAML language server:
@@ -75,6 +72,6 @@ The status of each contract is listed under `protocols` in `traceability.yaml`.
 | Release verification (`scripts/release/test-verify.sh`, cosign v3.1.7, offline) | 8 of 8 cases pass | local container run, 2026-12-20 |
 | Source SBOMs (`scripts/ops/sbom.sh`: cargo-cyclonedx `--target all`, uv export, npm sbom) | CycloneDX for 8 Rust crates, the locked Python set (82 packages) and both npm packages, plus SPDX for npm; every Cargo.lock registry crate is listed | local container run, 2026-12-20 |
 | Image scan (trivy 0.77.0, CRITICAL/HIGH with a fix available) | server: 0; MCP and AI worker: 5 each (pip-vendored msgpack and urllib3, setuptools); web: 35 (the npm bundled with Node.js). Image SBOMs from syft 1.58.0 parse and list 2691 to 3062 components | local `contractlens/*:local` images built earlier on 2026-12-20 with the current `deploy/docker` Dockerfiles |
-| macOS and Windows smoke | not run yet | CI job `portable-smoke` |
+| macOS and Windows smoke | pass | CI job `portable-smoke`, [2026-12-24](https://github.com/ElmarNazarov/ContractLens/actions/runs/51603927653) |
 
-These are local measurements, not CI evidence. CI evidence replaces them once the jobs have run.
+Rows without a CI link are local measurements, not CI evidence. CI evidence replaces them once the jobs have run.

@@ -23,7 +23,7 @@ Local reference install via Docker Compose, team profile with PostgreSQL, Helm c
 - CL-FR-38: The tests against a real identity provider, an S3 server and a kind cluster run in the nightly workflow, not on every change; restore times on reference hardware are not published.
 - CL-NFR-20: The images of the web UI, MCP server and AI worker have no known fixable high or critical finding, but some findings in the Debian base have no fix yet. Keyless signing of a release has not been exercised.
 - CL-NFR-21: Scheduled backups, verified restore and a timed restore drill exist; RPO/RTO on the reference environment were not measured.
-- CL-NFR-22: docs/compatibility.md, docs/guides/install.md, docs/guides/upgrade.md and docs/reference/cli.md (generated from --help and diffed by the docs-smoke CI job) were added after this entry was marked covered. macOS 14 and Windows Server 2025 are smoke level only (scripts/smoke-portable.*), and that CI job has not run yet; no independent clean install has been done.
+- CL-NFR-22: macOS 15 and Windows Server 2025 are smoke level only (CI job portable-smoke); no independent clean install has been done.
 - CL-T-34: Independent clean install and release signatures are owner steps.
 
 Non-goals and decisions are recorded in `decisions.md`.

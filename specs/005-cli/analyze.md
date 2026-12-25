@@ -15,7 +15,7 @@ CL-FR-31
 
 ## Conflicts between the Master spec and the implementation
 
-- Spec §17.1 asks for a documented cancellation signal (128+N); not implemented (RTM protocol gap).
+- None known. A signal cancels with 128+n as spec §17.1 asks (`docs/cli.md`, `crates/cli/tests/cancel.rs`).
 
 ## Open assumptions
 

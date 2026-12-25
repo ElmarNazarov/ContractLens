@@ -446,7 +446,7 @@ CL-NFR-22:
   stage: 20
   status: implemented
   evidence: [README.md, docs/proof-scope.md, docs/compatibility.md, docs/guides/install.md, docs/guides/upgrade.md, scripts/docs-smoke.sh]
-  gap: "docs/compatibility.md, docs/guides/install.md, docs/guides/upgrade.md and docs/reference/cli.md (generated from --help and diffed by the docs-smoke CI job) were added after this entry was marked covered. macOS 14 and Windows Server 2025 are smoke level only (scripts/smoke-portable.*), and that CI job has not run yet; no independent clean install has been done."
+  gap: "macOS 15 and Windows Server 2025 are smoke level only (CI job portable-smoke, green in https://github.com/ElmarNazarov/ContractLens/actions/runs/51603927653); no independent clean install has been done."
   textSha256: 146696f3dbe28ccd
 CL-T-01:
   feature: specs/006-server-api
@@ -725,16 +725,14 @@ SD-05:
 SD-06:
   feature: specs/000-sdd
   stage: 1
-  status: implemented
-  evidence: [.github/pull_request_template.md]
-  gap: "Branch protection of main with required checks is a repository setting the owner must enable; it cannot be verified from the repository."
+  status: verified
+  evidence: [.github/pull_request_template.md, .github/workflows/nightly.yml, .github/scripts/check_branch_protection.py, .github/scripts/test_check_branch_protection.py::test_gaps_are_reported]
   textSha256: 7df47ccc9ea92e27
 SD-07:
   feature: specs/000-sdd
   stage: 1
-  status: implemented
+  status: verified
   evidence: [scripts/spec/check.py, .github/workflows/ci.yml, scripts/spec/test_check.py]
-  gap: "scripts/spec/check.py now detects stale evidence, schema violations, duplicate keys and IDs, missing feature artifacts, the §19 FR->CL-T mapping and stages, threat-model coverage and unapproved acceptance (scripts/spec/test_check.py). It stays implemented until the gate has run in CI on main; semantic review stays a human step."
   textSha256: 3e92dda67bd912b8
 SD-08:
   feature: specs/000-sdd
@@ -795,25 +793,22 @@ protocols:
     gap: "See SD-04: breaking changes against the previous release are found by review only."
   wasm-runtime-abi:
     feature: specs/004-compiler-bundles
-    version: cl_alloc/cl_forward/cl_backward/cl_lens_get exports
-    schema: crates/wasm-runtime/src/lib.rs
-    conformance: [crates/compile/tests/artifacts.rs::wasm_matches_interpreter, crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks, crates/compile/tests/artifacts.rs::oversized_results_are_rejected_before_allocation]
-    status: implemented
-    gap: "The ABI is documented in source only; no versioned ABI document or ABI-version export is checked."
+    version: ABI 1 (cl_info abiVersion)
+    schema: docs/guides/artifact-abi.md
+    conformance: [crates/compile/tests/artifacts.rs::abi_version_checked, crates/compile/tests/artifacts.rs::lens_abi_matches_interpreter, crates/compile/tests/artifacts.rs::wasm_matches_interpreter, crates/compile/tests/artifacts.rs::sandbox_limits_and_blob_checks, crates/compile/tests/artifacts.rs::oversized_results_are_rejected_before_allocation]
+    status: verified
   plugin-abi:
     feature: specs/013-plugins
-    version: contractlens.io/v1 Plugin
-    schema: crates/compile/src/plugin.rs
-    conformance: [crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, crates/compile/src/plugin.rs::plugin_types_are_revalidated]
-    status: implemented
-    gap: "Schema-import plugins only; the runtime-adapter plugin contract and its timeout/cancel/retry suite do not exist (see CL-FR-35)."
+    version: contractlens.io/v1 Plugin, adapter ABI 1
+    schema: docs/guides/plugin-adapters.md
+    conformance: [crates/compile/tests/plugin_adapter.rs::reference_plugins_pass_the_contract_suite, crates/compile/tests/plugin_adapter.rs::limits_cancel_and_budget_are_typed, crates/compile/tests/plugin_adapter.rs::unusable_plugins_are_refused_at_load, crates/compile/tests/plugin_adapter.rs::the_suite_fails_bad_plugins, crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, crates/compile/src/plugin.rs::plugin_types_are_revalidated]
+    status: verified
   cli-exit-codes:
     feature: specs/005-cli
-    version: "0 ok, 2 invalid/policy, 3 violation, 4 inconclusive, 5 infrastructure"
-    schema: crates/cli/src/main.rs
-    conformance: [scripts/e2e.sh, docs/reference/cli.md]
-    status: implemented
-    gap: "Exit codes are asserted by scripts/e2e.sh; the cancellation (128+N) convention of spec §17.1 is not implemented or documented."
+    version: "0 ok, 2 invalid/policy, 3 violation, 4 inconclusive, 5 infrastructure, 128+n cancelled by signal n"
+    schema: docs/cli.md
+    conformance: [crates/cli/tests/cancel.rs::sigint_cancels_verification_with_exit_130, crates/cli/tests/cancel.rs::sigterm_cancels_verification_with_exit_143, scripts/e2e.sh, docs/reference/cli.md]
+    status: verified
   spec-schemas:
     feature: specs/006-server-api
     version: v1
