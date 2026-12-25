@@ -313,7 +313,7 @@ CL-NFR-02:
   feature: specs/002-schema-import
   stage: 20
   status: verified
-  evidence: [crates/import/tests/importers.rs::limits_are_enforced, crates/core/src/schema.rs::ref_expansion_is_bounded, crates/core/src/schema.rs::multibyte_dates_and_timestamps_are_rejected_without_panic]
+  evidence: [crates/import/tests/importers.rs::limits_are_enforced, crates/core/src/schema.rs::ref_expansion_is_bounded, crates/core/src/schema.rs::multibyte_dates_and_timestamps_are_rejected_without_panic, crates/import/tests/types.rs::union_cases_count_against_the_node_budget]
   textSha256: 0cd5bcda84e6c9dc
 CL-NFR-03:
   feature: specs/003-verifier

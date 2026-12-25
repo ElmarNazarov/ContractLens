@@ -436,3 +436,20 @@ fn nullable_items_count_against_the_node_budget() {
         Some("LIMIT_NODES".into())
     );
 }
+
+#[test]
+fn union_cases_count_against_the_node_budget() {
+    // 200 fields, each a union of two cases with a field: 1 + 200 * (1 + 2 tags + 2 * 2) nodes.
+    let case = |k: &str| json!({"type": "object", "required": ["k"], "properties": {"k": {"const": k}, "x": {"type": "string"}}});
+    let n = |fields: usize| {
+        let props: serde_json::Map<String, J> = (0..fields)
+            .map(|i| (format!("p{i}"), json!({"oneOf": [case("a"), case("b")]})))
+            .collect();
+        let d = json!({"title": "R", "type": "object", "properties": props}).to_string();
+        import("s", &d, Format::JsonSchema, &ImportOptions::new())
+            .err()
+            .map(|e| e[0].code.clone())
+    };
+    assert_eq!(n(200), Some("LIMIT_NODES".into()));
+    assert_eq!(n(142), None);
+}

@@ -15,7 +15,7 @@ First feature-complete build against the Master spec.
 - Adding or comparing amounts whose currencies are in different fields is refused, and so is a decimal bound
   that cannot be read exactly.
 - Drift of a type that is referenced by the members of a GraphQL union is reported for every entity that
-  uses the union, and the typed node budget counts nullable items.
+  uses the union, and the typed node budget counts nullable items and the cases of tagged unions.
 - A PostgreSQL `timestamptz(p)` precision is no longer ignored at import.
 
 ### Added

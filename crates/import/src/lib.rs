@@ -213,6 +213,11 @@ fn typed_nodes(t: &Ty) -> usize {
             Ty::Record { fields, .. } => stack.extend(fields.iter().map(|f| &f.ty)),
             Ty::Vector { item, .. } => stack.push(item),
             Ty::Nullable { of } => stack.push(of),
+            // The tag of a case is a value of the discriminator, like an enum value.
+            Ty::TaggedUnion { cases, .. } => {
+                n += cases.len();
+                stack.extend(cases.iter().map(|c| &c.ty));
+            }
             Ty::Enum { values } => n += values.len(),
             _ => {}
         }
