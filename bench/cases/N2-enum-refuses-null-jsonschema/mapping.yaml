@@ -1,0 +1,8 @@
+apiVersion: contractlens.io/v1
+name: copy
+source: src#S
+target: tgt#T
+mode: preserve_selected
+preserve: [v]
+mapping:
+  v: {op: field, path: v}

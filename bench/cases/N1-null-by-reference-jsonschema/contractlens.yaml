@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "N1-null-by-reference-jsonschema",
+ "schemas": {
+  "src": {
+   "file": "src.json"
+  },
+  "tgt": {
+   "file": "tgt.json"
+  }
+ }
+}

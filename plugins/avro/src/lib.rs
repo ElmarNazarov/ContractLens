@@ -316,14 +316,18 @@ impl Cx {
             }
             (Some("array"), _) => {
                 let (item, nullable) = self.field_type(&t["items"], ns, depth + 1)?;
-                // Canonical vectors have no nullable items: a vector type would narrow the
-                // source domain, so such an array stays opaque (retained, never proved).
-                if nullable {
-                    return Ok(
-                        json!({"kind": "opaque", "reason": "Avro array with nullable items"}),
-                    );
+                if !nullable {
+                    return Ok(json!({"kind": "vector", "item": item}));
                 }
-                Ok(json!({"kind": "vector", "item": item}))
+                // A list with items of an unreadable type would be refused at run time, and a
+                // reference or a nested list may lead to one: such an array stays one opaque
+                // field (retained, never proved).
+                Ok(match item["kind"].as_str() {
+                    Some("opaque" | "ref" | "vector") | None => {
+                        json!({"kind": "opaque", "reason": "Avro array with nullable items"})
+                    }
+                    _ => json!({"kind": "vector", "item": {"kind": "nullable", "of": item}}),
+                })
             }
             (Some("record"), _) => {
                 Ok(json!({"kind": "ref", "name": self.record(t, ns, depth + 1)?}))
@@ -363,15 +367,27 @@ mod tests {
     }
 
     #[test]
-    fn arrays_with_nullable_items_stay_opaque() {
+    fn arrays_with_nullable_scalar_items_have_nullable_items() {
         let out = import(json!({"type": "record", "name": "Order", "fields": [
             {"name": "tags", "type": {"type": "array", "items": ["null", "string"]}},
-            {"name": "ids", "type": {"type": "array", "items": "long"}}
+            {"name": "ids", "type": {"type": "array", "items": "long"}},
+            {"name": "raw", "type": {"type": "array", "items": ["null", "bytes"]}},
+            {"name": "next", "type": {"type": "array", "items": ["null", "Order"]}},
+            {"name": "rows", "type": {"type": "array", "items": ["null", {"type": "array", "items": "bytes"}]}}
         ]}))
         .unwrap();
         let f = &out["entities"]["Order"]["fields"];
-        assert_eq!(f[0]["type"]["kind"], "opaque");
-        assert_eq!(f[1]["type"]["kind"], "vector");
+        assert_eq!(
+            f[0]["type"],
+            json!({"kind": "vector", "item": {"kind": "nullable", "of": {"kind": "string"}}})
+        );
+        assert_eq!(
+            f[1]["type"],
+            json!({"kind": "vector", "item": {"kind": "int"}})
+        );
+        for i in 2..5 {
+            assert_eq!(f[i]["type"]["kind"], "opaque", "{}", f[i]);
+        }
     }
 
     #[test]

@@ -426,6 +426,26 @@ fn diff_ty(entity: &str, path: &str, a: &Ty, b: &Ty, out: &mut Vec<Change>) {
             }
             diff_ty(entity, &format!("{path}[]"), ia, ib, out);
         }
+        // Whether items may be null is compared like the `nullable` flag of a field.
+        (Ty::Nullable { of: ia }, Ty::Nullable { of: ib }) => diff_ty(entity, path, ia, ib, out),
+        (Ty::Nullable { of }, b) => {
+            push!(
+                "nullable_changed",
+                Impact::Narrowing,
+                true.into(),
+                false.into()
+            );
+            diff_ty(entity, path, of, b, out);
+        }
+        (a, Ty::Nullable { of }) => {
+            push!(
+                "nullable_changed",
+                Impact::Widening,
+                false.into(),
+                true.into()
+            );
+            diff_ty(entity, path, a, of, out);
+        }
         // Changes inside a case are reported at the path of the union: mappings read case
         // fields through the union value.
         (
@@ -484,13 +504,15 @@ pub fn diff(before: &SchemaIr, after: &SchemaIr) -> SchemaDiff {
 }
 
 /// References of a type (not expanded).
-fn refs(t: &Ty, out: &mut Vec<String>) {
+pub(crate) fn refs(t: &Ty, out: &mut Vec<String>) {
     let mut stack = vec![t];
     while let Some(t) = stack.pop() {
         match t {
             Ty::Ref { name } => out.push(name.clone()),
             Ty::Record { fields, .. } => stack.extend(fields.iter().map(|f| &f.ty)),
             Ty::Vector { item, .. } => stack.push(item),
+            Ty::Nullable { of } => stack.push(of),
+            Ty::TaggedUnion { cases, .. } => stack.extend(cases.iter().map(|c| &c.ty)),
             _ => {}
         }
     }

@@ -1458,5 +1458,53 @@
   "formats": [
    "csv"
   ]
+ },
+ {
+  "id": "N1-null-by-reference-jsonschema",
+  "category": "null_keywords",
+  "holdout": false,
+  "formats": [
+   "jsonschema"
+  ]
+ },
+ {
+  "id": "N2-enum-refuses-null-jsonschema",
+  "category": "null_keywords",
+  "holdout": true,
+  "formats": [
+   "jsonschema"
+  ]
+ },
+ {
+  "id": "N3-enum-without-null-jsonschema",
+  "category": "null_keywords",
+  "holdout": false,
+  "formats": [
+   "jsonschema"
+  ]
+ },
+ {
+  "id": "N1-null-by-reference-openapi",
+  "category": "null_keywords",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "N2-enum-refuses-null-openapi",
+  "category": "null_keywords",
+  "holdout": true,
+  "formats": [
+   "openapi"
+  ]
+ },
+ {
+  "id": "N3-enum-without-null-openapi",
+  "category": "null_keywords",
+  "holdout": false,
+  "formats": [
+   "openapi"
+  ]
  }
 ]

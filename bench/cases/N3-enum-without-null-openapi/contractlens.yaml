@@ -1,0 +1,13 @@
+{
+ "apiVersion": "contractlens.io/v1",
+ "kind": "Project",
+ "name": "N3-enum-without-null-openapi",
+ "schemas": {
+  "src": {
+   "file": "src.openapi.json"
+  },
+  "tgt": {
+   "file": "tgt.openapi.json"
+  }
+ }
+}

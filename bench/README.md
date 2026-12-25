@@ -1,6 +1,6 @@
 # ContractLensBench
 
-220 labelled mapping cases for checking the verifier against ground truth fixed by construction
+226 labelled mapping cases for checking the verifier against ground truth fixed by construction
 (spec §12). `generate.py` writes the cases deterministically; labels describe the structure of each
 case (for example "two enum values map to one target value while the source enum is preserved"),
 never the output of ContractLens.
@@ -33,9 +33,21 @@ GraphQL SDL has no exact decimal, so its amounts are `Int` cents. GraphQL `ID` a
 the canonical identifier type, which excludes the empty string: text enters them through `cast_exact`
 from a non-empty string. `case.json` and `index.json` name the format of each of these cases in `formats`.
 
+## Null keywords: 6 cases
+
+Whether a field accepts `null` follows from all of its keywords together and from the definitions they
+refer to. Group `null_keywords`, each template once in JSON Schema and once in OpenAPI 3.0:
+
+| ID | What it checks |
+|---|---|
+| N1 | null accepted only through `$ref` reaches a target that refuses it: counterexample |
+| N2 | the target type accepts null and its enum does not: counterexample |
+| N3 | the source type accepts null and its enum does not: `verified` |
+
 ## Holdout
 
-Every third case of the generated order is in the holdout: 33 core cases and 40 schema format cases.
+Every third case of the generated order is in the holdout: 33 core cases, 40 schema format cases and 2
+null keyword cases.
 The order of the schema format cases rotates the templates from format to format, so the holdout
 reaches every format.
 

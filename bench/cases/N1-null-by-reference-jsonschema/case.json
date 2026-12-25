@@ -1,0 +1,19 @@
+{
+ "id": "N1-null-by-reference-jsonschema",
+ "category": "null_keywords",
+ "kind": "verify",
+ "expect": {
+  "verdict": "rejected",
+  "obligations": {
+   "target_validity": "COUNTEREXAMPLE"
+  }
+ },
+ "mappings": [
+  "mapping.yaml"
+ ],
+ "note": "the referenced definition accepts null and the target refuses it",
+ "formats": [
+  "jsonschema"
+ ],
+ "holdout": false
+}

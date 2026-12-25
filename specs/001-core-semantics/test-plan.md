@@ -14,7 +14,7 @@
 
 | Requirement | Kind | Acceptance tests (spec §19) | Where the tests live |
 |---|---|---|---|
-| CL-FR-07 | acceptance | CL-T-07 | `crates/core/tests/semantics.rs`; `crates/core/src/decimal.rs`; `crates/core/tests/soundness.rs` |
+| CL-FR-07 | acceptance | CL-T-07 | `crates/core/tests/semantics.rs`; `crates/core/src/decimal.rs`; `crates/core/tests/soundness.rs`; `crates/import/tests/types.rs`; `crates/cli/tests/import_types.rs` |
 | CL-FR-08 | acceptance | CL-T-08 | `crates/cli/src/project.rs`; `examples/decimal-units`; `crates/core/tests/soundness.rs` |
 | CL-FR-11 | acceptance | CL-T-10 | `crates/core/src/dsl.rs`; `crates/core/src/srcmap.rs` |
 | CL-FR-12 | acceptance | CL-T-11 | `crates/core/tests/semantics.rs`; `crates/core/tests/soundness.rs` |

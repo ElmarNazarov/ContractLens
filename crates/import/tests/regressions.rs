@@ -467,7 +467,7 @@ fn odata_collection_facets_and_validation_annotations() {
             ..
         }
     ));
-    // v4: Nullable applies to the items; nullable items are not modeled.
+    // v4: Nullable applies to the items; without it nothing is known about them.
     assert!(matches!(field(&t, "Notes").ty, Ty::Opaque { .. }));
     assert!(!field(&t, "Notes").nullable);
     assert!(

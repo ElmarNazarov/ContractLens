@@ -6,7 +6,8 @@
 //! Interfaces, `Float` and custom scalars are retained as opaque; a custom scalar becomes
 //! `Timestamp` or `Date` only when it is declared with `@specifiedBy` pointing to the GraphQL
 //! Scalars date-time or local-date specification (never because of its name).
-//! Recursive object references are flagged (no implicit unrolling).
+//! Recursive object references are flagged (no implicit unrolling). A list whose elements may be
+//! null has nullable items; it stays opaque when the element type is opaque or recursive.
 //!
 //! Directives: `@deprecated` is modeled (field/enum value deprecation). The Apollo Federation
 //! directives in [`NON_VALUE_DIRECTIVES`] describe ownership, keys and query planning, never the
@@ -357,19 +358,26 @@ fn non_null(t: &TRef) -> bool {
     }
 }
 
+/// Reason of a list with nullable elements whose element type is not modeled.
+const NULLABLE_ITEMS: &str = "list with nullable items";
+
 /// Declared custom scalars: name and `@specifiedBy` URL.
 type Scalars = Vec<(String, Option<String>)>;
 
 fn to_ty(t: &TRef, enums: &[String], objects: &[String], scalars: &Scalars) -> Ty {
     match t {
         TRef::List(inner, _) => {
+            let mut item = to_ty(inner, enums, objects, scalars);
             if !non_null(inner) {
-                return Ty::Opaque {
-                    reason: "list with nullable items".into(),
-                };
+                if matches!(item, Ty::Opaque { .. }) {
+                    return Ty::Opaque {
+                        reason: NULLABLE_ITEMS.into(),
+                    };
+                }
+                item = Ty::Nullable { of: Box::new(item) };
             }
             Ty::Vector {
-                item: Box::new(to_ty(inner, enums, objects, scalars)),
+                item: Box::new(item),
                 min_len: 0,
                 max_len: None,
                 unique: false,
@@ -808,5 +816,6 @@ pub fn import(
             "no GraphQL types found",
         )]);
     }
+    crate::keep_unreadable_lists_opaque(&mut s, NULLABLE_ITEMS);
     Ok(s)
 }

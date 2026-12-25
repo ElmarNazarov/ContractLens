@@ -1,7 +1,8 @@
 """Generates ContractLensBench: labelled mapping cases with ground truth fixed by construction.
 
 The first 100 cases use JSON Schema on both sides; 120 more repeat the groups for OpenAPI,
-GraphQL SDL, PostgreSQL and MySQL DDL, OData CSDL and typed CSV.
+GraphQL SDL, PostgreSQL and MySQL DDL, OData CSDL and typed CSV. The last 6 are about schemas
+whose keywords or references decide together whether null is accepted.
 
 Labels are derived from the structure of each case (for example "two enum values map to one
 target value while the source enum is preserved"), never from running ContractLens.
@@ -1090,6 +1091,48 @@ for per_format in NEW.values():
         CASES.extend(per_format[fmt][(k + j) % size] for j in range(size))
 
 assert len(CASES) == 220, len(CASES)
+
+# ================================================================ null keywords (6)
+# Whether a field accepts null is the conjunction of its keywords and of what they refer to. Each
+# template is written once in JSON Schema and once in OpenAPI 3.0 (`nullable`).
+NULLABLE = {"jsonschema": lambda s: {**s, "type": ["string", "null"]}, "openapi": lambda s: {**s, "nullable": True}}
+for fmt, nullable in NULLABLE.items():
+
+    def null_schema(title: str, v: dict, fmt=fmt) -> str:
+        """Record `title` with the field `v`, next to a definition `Maybe` that accepts null."""
+        maybe = NULLABLE[fmt](STR(5))
+        if fmt == "jsonschema":
+            return json.dumps({**json.loads(schema(title, {"v": v})), "$defs": {"Maybe": maybe}}, indent=1)
+        record = {"type": "object", "additionalProperties": False, "required": ["v"], "properties": {"v": v}}
+        info = {"title": "Bench", "version": "1"}
+        schemas = {title: record, "Maybe": maybe}
+        return json.dumps({"openapi": "3.0.3", "info": info, "paths": {}, "components": {"schemas": schemas}}, indent=1)
+
+    REF = {"$ref": "#/$defs/Maybe" if fmt == "jsonschema" else "#/components/schemas/Maybe"}
+    AB = ENUM(["a", "b"])
+    OK = {"verdict": "verified", "obligations": {"target_validity": "PROVED", "collision:v": "PROVED"}}
+    BAD = {"verdict": "rejected", "obligations": {"target_validity": "COUNTEREXAMPLE"}}
+    for name, src, tgt, expect, note in (
+        ("N1-null-by-reference", REF, STR(5), BAD, "the referenced definition accepts null and the target refuses it"),
+        (
+            "N2-enum-refuses-null",
+            nullable(ENUM(["a", "b", None])),
+            nullable(AB),
+            BAD,
+            "the type of the target accepts null, its enum does not",
+        ),
+        ("N3-enum-without-null", nullable(AB), AB, OK, "the type of the source accepts null, its enum does not, so null never occurs"),
+    ):
+        ext = "json" if fmt == "jsonschema" else "openapi.json"
+        files = {
+            f"src.{ext}": null_schema("S", src),
+            f"tgt.{ext}": null_schema("T", tgt),
+            "mapping.yaml": mapping("copy", "src#S", "tgt#T", "preserve_selected", f"  v: {f('v')}\n", "preserve: [v]\n"),
+        }
+        case(f"{name}-{fmt}", "null_keywords", files, expect, note=note)
+        CASES[-1] |= {"formats": [fmt], "schemas": {side: {"file": f"{side}.{ext}"} for side in ("src", "tgt")}}
+
+assert len(CASES) == 226, len(CASES)
 assert len({c["id"] for c in CASES}) == len(CASES)
 if ROOT.exists():
     shutil.rmtree(ROOT)

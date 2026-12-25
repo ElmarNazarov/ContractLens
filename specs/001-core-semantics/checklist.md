@@ -23,7 +23,7 @@ tracks them. Ticking an item is not acceptance (CONTRIBUTING.md).
 ## Completeness
 
 - [x] Positive, negative, missing-information and denial cases are named in `test-plan.md`.
-- [ ] CL-FR-07 is implemented: UnitValue is modelled as a Decimal plus a unit/dimension annotation, not a distinct type; TaggedUnion is imported as opaque (proofs over it are UNKNOWN).
+- [ ] CL-FR-07 is implemented: UnitValue is modelled as a number with a unit, dimension and currency annotation, not a distinct type (ADR-0005, proposed).
 - [ ] CL-FR-08 is implemented: Annotation sets are applied only when their schema digest matches; there is no dedicated automated test for annotation versioning.
 - [ ] CL-FR-15 is implemented: keys/join with declared bounds (spec §2 support matrix, DSL row) is not implemented; the DSL offers vmap, split, filter and fold only.
 - [ ] CL-NFR-07 is implemented: p95 on the 8 vCPU / 32 GiB reference machine was not measured.

@@ -7,9 +7,11 @@
 //! only in OpenAPI 3.0 documents, on a schema that declares `type` and is not a `$ref`),
 //! local `$ref` to `$defs`/`definitions`/`components/schemas`, single-branch `allOf`,
 //! `deprecated`, and `oneOf`/`anyOf` of object schemas told apart by one required string
-//! property (a tagged union). A `pattern` is kept when it is in the certified regex subset, with
-//! its JSON Schema search semantics. Everything else is retained as an opaque type or constraint with its JSON
-//! pointer. Fields and diagnostics carry the source line of their pointer.
+//! property (a tagged union). A field or an array item is nullable when all of its keywords accept `null`,
+//! also through references; when that is not known it is widened and retained. A `pattern` is kept when it is in the
+//! certified regex subset, with its JSON Schema search semantics; one that is a single anchored,
+//! repeated character class becomes a charset with length bounds. Everything else is retained as
+//! an opaque type or constraint with its JSON pointer. Fields and diagnostics carry the source line of their pointer.
 //!
 //! OpenAPI payloads: request bodies and responses (also through local `components/requestBodies`,
 //! `components/responses` and `components/pathItems` references) whose media type is
@@ -107,6 +109,54 @@ struct Ctx<'a> {
     branch_cache: BTreeMap<String, Option<Ty>>,
 }
 
+/// Schemas visited to find out whether one schema accepts `null`.
+const MAX_NULL_VISITS: usize = 1000;
+
+/// What a schema says about the value `null`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Null {
+    Yes,
+    No,
+    /// No keyword is about null.
+    Unstated,
+    /// `properties` without `type`: read as an object, like its type.
+    AssumedObject,
+    /// It depends on a keyword or a reference that is not looked into.
+    Unknown,
+}
+
+impl Null {
+    /// Every part has to accept null. A part that says nothing about null refuses nothing.
+    fn all(parts: &[Null]) -> Null {
+        [Null::No, Null::Unknown, Null::Yes, Null::AssumedObject]
+            .into_iter()
+            .find(|n| parts.contains(n))
+            .unwrap_or(Null::Unstated)
+    }
+
+    /// One of the branches has to accept null; with `exactly_one` (`oneOf`) no other may.
+    fn any(branches: &[Null], exactly_one: bool) -> Null {
+        let accepting = branches.iter().filter(|n| **n == Null::Yes).count();
+        let silent = |n: &Null| matches!(n, Null::Unstated | Null::AssumedObject);
+        if exactly_one && accepting > 1 {
+            Null::No
+        } else if accepting > 0 && !exactly_one {
+            Null::Yes
+        } else if !branches.is_empty() && branches.iter().all(silent) {
+            Null::all(branches)
+        } else if branches
+            .iter()
+            .any(|n| matches!(n, Null::Unknown | Null::Unstated))
+        {
+            Null::Unknown
+        } else if accepting > 0 {
+            Null::Yes
+        } else {
+            Null::No
+        }
+    }
+}
+
 const RECURSIVE: &str = "contains this union (recursive)";
 
 /// Local definition pointer and definition name of a `$ref`.
@@ -116,6 +166,35 @@ fn local_def(r: &str) -> Option<(String, String)> {
         .find_map(|pre| r.strip_prefix(pre))
         .filter(|n| !n.contains('/'))
         .map(|n| (r[1..].to_string(), n.replace("~1", "/").replace("~0", "~")))
+}
+
+/// The string type of a pattern and length bounds. A pattern that is one repeated character class
+/// is a charset with length bounds, which the proofs can use; it is kept as a pattern when its
+/// bounds and the declared ones exclude each other.
+fn string_type(pattern: Option<String>, min_len: u32, max_len: Option<u32>) -> Ty {
+    if let Some((class, lo, hi)) = pattern
+        .as_deref()
+        .and_then(contractlens_core::regex_subset::repeated_class)
+    {
+        let lo = lo.max(min_len);
+        let hi = hi.into_iter().chain(max_len).min();
+        if hi.is_none_or(|h| lo <= h) {
+            return Ty::String {
+                min_len: lo,
+                max_len: hi,
+                pattern: None,
+                format: None,
+                charset: Some(class),
+            };
+        }
+    }
+    Ty::String {
+        min_len,
+        max_len,
+        pattern,
+        format: None,
+        charset: None,
+    }
 }
 
 fn esc(k: &str) -> String {
@@ -190,9 +269,10 @@ impl Ctx<'_> {
     /// OAS 3.0 `nullable`: honoured only in an OpenAPI 3.0 document, on a schema that declares
     /// `type` itself and is not a `$ref` (OAS 3.0.3). Anywhere else it is not a keyword (null is
     /// rejected), so the type is not widened and a `nullable: true` is retained as unsupported.
-    fn nullable_keyword(&mut self, obj: &serde_json::Map<String, Value>, ptr: &str) -> bool {
+    /// Whether null is accepted is decided in [`Ctx::null_of`].
+    fn nullable_keyword(&mut self, obj: &serde_json::Map<String, Value>, ptr: &str) {
         let Some(v) = obj.get("nullable") else {
-            return false;
+            return;
         };
         let dialect = self.dialect();
         if dialect != Dialect::Oas30 {
@@ -207,7 +287,7 @@ impl Ctx<'_> {
             && obj.contains_key("type")
             && v.is_boolean()
         {
-            return v == &Value::Bool(true);
+            return;
         }
         if v != &Value::Bool(false) {
             let reason = if dialect != Dialect::Oas30 {
@@ -219,7 +299,6 @@ impl Ctx<'_> {
             };
             self.unsupported(ptr, "nullable", v, reason);
         }
-        false
     }
 
     /// A `maxLength`/`maxItems` facet: a value beyond `u32` is unbounded and retained.
@@ -672,36 +751,201 @@ impl Ctx<'_> {
         }
     }
 
-    /// Convert a schema node into (type, nullable).
+    /// The document that references inside the schema being converted resolve against, and its
+    /// URI when it is an approved remote one.
+    fn null_scope(&self) -> Option<&str> {
+        self.remote_stack.last().map(String::as_str)
+    }
+
+    /// Whether the schema accepts `null`. Approved remote documents it refers to are read first.
+    fn null_state(&mut self, v: &Value) -> Null {
+        loop {
+            let mut unread = None;
+            let n = self.null_of(v, self.null_scope(), &mut { MAX_NULL_VISITS }, &mut unread);
+            match unread {
+                Some(uri) if self.load_remote(&uri) => {}
+                _ => return n,
+            }
+        }
+    }
+
+    /// Parse an approved remote document whose digest matches; false when it is unusable, which
+    /// [`Ctx::ref_type`] reports.
+    fn load_remote(&mut self, uri: &str) -> bool {
+        if let Some((digest, text)) = self.opts.approved_refs.get(uri)
+            && &contractlens_core::digest::sha256(text.as_bytes()) == digest
+            && let Ok(p) = contractlens_core::srcmap::parse(text, &self.opts.limits)
+        {
+            self.remote_docs
+                .insert(uri.to_string(), (Dialect::of(&p.value), p));
+            return true;
+        }
+        false
+    }
+
+    /// The schema a `$ref` names and the approved remote document it is in, resolved like
+    /// [`Ctx::ref_type`] does. `None` when that gives no type either; `unread` names an approved
+    /// document that has to be parsed first.
+    fn null_target<'b>(
+        &'b self,
+        r: &'b str,
+        scope: Option<&'b str>,
+        unread: &mut Option<String>,
+    ) -> Option<(&'b Value, Option<&'b str>)> {
+        let (uri, frag) = match (r.strip_prefix('#'), scope) {
+            (Some(_), None) => {
+                let (ptr, _) = local_def(r)?;
+                return Some((self.doc.pointer(&ptr)?, None));
+            }
+            (Some(frag), Some(uri)) => (uri, frag),
+            (None, _) => r.split_once('#').unwrap_or((r, "")),
+        };
+        let Some((_, p)) = self.remote_docs.get(uri) else {
+            if self.opts.approved_refs.contains_key(uri) {
+                *unread = Some(uri.to_string());
+            }
+            return None;
+        };
+        Some((p.value.pointer(frag)?, Some(uri)))
+    }
+
+    /// [`Ctx::null_state`] of a schema in the document `scope`: every keyword that is present has
+    /// to accept `null`, so the result is the conjunction of what each of them says. `budget`
+    /// bounds the schemas visited (references may be cyclic).
+    fn null_of(
+        &self,
+        v: &Value,
+        scope: Option<&str>,
+        budget: &mut usize,
+        unread: &mut Option<String>,
+    ) -> Null {
+        let Some(left) = budget.checked_sub(1) else {
+            return Null::Unknown;
+        };
+        *budget = left;
+        let obj = match v {
+            Value::Object(o) => o,
+            Value::Bool(true) => return Null::Yes,
+            _ => return Null::No,
+        };
+        let dialect = match scope {
+            Some(uri) => self
+                .remote_docs
+                .get(uri)
+                .map_or(Dialect::JsonSchema, |d| d.0),
+            None => self.dialect,
+        };
+        let yes = |b: bool| if b { Null::Yes } else { Null::No };
+        let mut all: Vec<Null> = vec![];
+        if let Some(t) = obj.get("type") {
+            let named = t == "null" || t.as_array().is_some_and(|a| a.iter().any(|x| x == "null"));
+            let keyword =
+                dialect == Dialect::Oas30 && obj.get("nullable") == Some(&Value::Bool(true));
+            all.push(yes(named || keyword));
+        }
+        if let Some(e) = obj.get("enum") {
+            all.push(match e.as_array() {
+                Some(a) => yes(a.contains(&Value::Null)),
+                None => Null::Unknown,
+            });
+        }
+        if let Some(c) = obj.get("const") {
+            // OpenAPI 3.0 has no `const`, so it cannot refuse null there.
+            all.push(if dialect == Dialect::Oas30 {
+                Null::Unknown
+            } else {
+                yes(c.is_null())
+            });
+        }
+        if obj.contains_key("if") {
+            all.push(Null::Unknown);
+        }
+        if let Some(n) = obj.get("not") {
+            all.push(match self.null_of(n, scope, budget, unread) {
+                Null::Yes => Null::No,
+                Null::No => Null::Yes,
+                _ => Null::Unknown,
+            });
+        }
+        for comb in ["allOf", "oneOf", "anyOf"] {
+            let Some(branches) = obj.get(comb) else {
+                continue;
+            };
+            let r: Vec<Null> = branches
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|b| self.null_of(b, scope, budget, unread))
+                .collect();
+            all.push(match comb {
+                "allOf" => Null::all(&r),
+                _ => Null::any(&r, comb == "oneOf"),
+            });
+        }
+        if obj.contains_key("properties") && !obj.contains_key("type") {
+            all.push(Null::AssumedObject);
+        }
+        let own = Null::all(&all);
+        let Some(r) = obj.get("$ref") else {
+            return own;
+        };
+        let target = r
+            .as_str()
+            .and_then(|r| self.null_target(r, scope, unread))
+            .map_or(Null::Unstated, |(t, scope)| {
+                self.null_of(t, scope, budget, unread)
+            });
+        // Keywords next to `$ref` count in some dialects only (not in OpenAPI 3.0 and in JSON
+        // Schema before 2019-09), so the result is known only when they change nothing.
+        match Null::all(&[target, own]) {
+            n if n == target => n,
+            _ => Null::Unknown,
+        }
+    }
+
+    /// Convert a schema node into (type, nullable). When it is not known whether the schema
+    /// accepts null, the value is nullable (wider, sound for sources) and the open question is
+    /// retained as an unsupported constraint (target validity stays unknown).
     fn conv(&mut self, v: &Value, ptr: &str, depth: usize) -> (Ty, bool) {
+        let before = self.schema.unsupported.len();
+        let t = self.conv_type(v, ptr, depth);
+        let null = self.null_state(v);
+        if null == Null::Unknown
+            && !self.schema.unsupported[before..]
+                .iter()
+                .any(|u| u.path == ptr)
+        {
+            self.unsupported(
+                ptr,
+                "null",
+                &Value::Null,
+                "whether null is accepted depends on keywords that are not modeled",
+            );
+        }
+        (t, matches!(null, Null::Yes | Null::Unknown))
+    }
+
+    /// The type of a schema node, apart from null.
+    fn conv_type(&mut self, v: &Value, ptr: &str, depth: usize) -> Ty {
         if depth > self.opts.limits.max_depth {
             self.schema.diagnostics.push(Diagnostic::error(
                 "LIMIT_DEPTH",
                 ptr,
                 "schema nesting exceeds depth limit",
             ));
-            return (
-                Ty::Opaque {
-                    reason: "depth limit".into(),
-                },
-                false,
-            );
+            return Ty::Opaque {
+                reason: "depth limit".into(),
+            };
         }
         let Some(obj) = v.as_object() else {
             if v == &Value::Bool(true) {
-                return (
-                    Ty::Opaque {
-                        reason: "unconstrained schema (true)".into(),
-                    },
-                    true,
-                );
+                return Ty::Opaque {
+                    reason: "unconstrained schema (true)".into(),
+                };
             }
-            return (
-                Ty::Opaque {
-                    reason: "boolean/invalid schema".into(),
-                },
-                false,
-            );
+            return Ty::Opaque {
+                reason: "boolean/invalid schema".into(),
+            };
         };
         if let Some(Value::String(r)) = obj.get("$ref") {
             for k in obj.keys() {
@@ -713,16 +957,15 @@ impl Ctx<'_> {
                     self.unsupported(ptr, k, &obj[k], "keyword next to $ref is not modeled");
                 }
             }
-            let nullable = self.nullable_keyword(obj, ptr);
-            return (self.ref_type(r, ptr, depth), nullable);
+            self.nullable_keyword(obj, ptr);
+            return self.ref_type(r, ptr, depth);
         }
         if let Some(Value::Array(all)) = obj.get("allOf")
             && all.len() == 1
         {
             self.unsupported_siblings(obj, ptr, "allOf");
-            let nullable = self.nullable_keyword(obj, ptr);
-            let (t, n) = self.conv(&all[0], &format!("{ptr}/allOf/0"), depth + 1);
-            return (t, n || nullable);
+            self.nullable_keyword(obj, ptr);
+            return self.conv(&all[0], &format!("{ptr}/allOf/0"), depth + 1).0;
         }
         for comb in ["oneOf", "anyOf"] {
             if let Some(Value::Array(br)) = obj.get(comb) {
@@ -734,12 +977,8 @@ impl Ctx<'_> {
                 if non_null.len() == 1 && br.len() == 2 {
                     self.unsupported_siblings(obj, ptr, comb);
                     self.nullable_keyword(obj, ptr);
-                    let (t, _) = self.conv(
-                        non_null[0].1,
-                        &format!("{ptr}/{comb}/{}", non_null[0].0),
-                        depth + 1,
-                    );
-                    return (t, true);
+                    let ptr = format!("{ptr}/{comb}/{}", non_null[0].0);
+                    return self.conv(non_null[0].1, &ptr, depth + 1).0;
                 }
                 let null_branches = br.len() - non_null.len();
                 let why = if non_null.len() > 1 && null_branches <= 1 {
@@ -752,9 +991,8 @@ impl Ctx<'_> {
                                 rest.remove("type");
                             }
                             self.unsupported_siblings(&rest, ptr, comb);
-                            let nullable = null_branches == 1
-                                || obj.get("nullable") == Some(&Value::Bool(true));
-                            return (t, nullable);
+                            self.nullable_keyword(obj, ptr);
+                            return t;
                         }
                         Err(e) => {
                             // Nothing of the branches is kept: the whole union is opaque.
@@ -777,15 +1015,12 @@ impl Ctx<'_> {
                     &Value::Null,
                     "union without an unambiguous discriminator is not in the certified subset",
                 );
-                return (
-                    Ty::Opaque {
-                        reason: format!("{comb} union at {ptr}"),
-                    },
-                    false,
-                );
+                return Ty::Opaque {
+                    reason: format!("{comb} union at {ptr}"),
+                };
             }
         }
-        let mut nullable = self.nullable_keyword(obj, ptr);
+        self.nullable_keyword(obj, ptr);
         let mut types: Vec<String> = match obj.get("type") {
             Some(Value::String(t)) => vec![t.clone()],
             Some(Value::Array(a)) => a
@@ -794,27 +1029,33 @@ impl Ctx<'_> {
                 .collect(),
             _ => vec![],
         };
-        if types.iter().any(|t| t == "null") {
-            nullable = true;
-            types.retain(|t| t != "null");
-        }
+        types.retain(|t| t != "null");
         let mut handled: Vec<&str> = vec!["type", "nullable"];
         // enum / const of strings
         let enum_vals = match (obj.get("enum"), obj.get("const")) {
-            (Some(Value::Array(a)), _) => Some(a.clone()),
+            // Both keywords apply: the values that satisfy the two of them.
+            (Some(Value::Array(a)), Some(c)) => {
+                Some(a.iter().filter(|x| *x == c).cloned().collect())
+            }
+            (Some(Value::Array(a)), None) => Some(a.clone()),
             (_, Some(c)) => Some(vec![c.clone()]),
             _ => None,
         };
         let ty = if let Some(vals) = enum_vals {
             handled.extend(["enum", "const"]);
-            if vals.iter().any(|x| x.is_null()) {
-                nullable = true;
-            }
             let strs: Vec<String> = vals
                 .iter()
                 .filter_map(|x| x.as_str().map(String::from))
                 .collect();
             if strs.len() == vals.iter().filter(|x| !x.is_null()).count() && !strs.is_empty() {
+                if !types.is_empty() && !types.iter().any(|t| t == "string") {
+                    self.unsupported(
+                        ptr,
+                        "type",
+                        &obj["type"],
+                        "the listed values do not have the declared type",
+                    );
+                }
                 let mut s = strs;
                 s.sort();
                 s.dedup();
@@ -1117,14 +1358,10 @@ impl Ctx<'_> {
                                         "string format is not validated",
                                     );
                                 }
-                                let pat = self.pattern(obj, ptr);
-                                Ty::String {
-                                    min_len: self.min_facet(obj, "minLength", ptr),
-                                    max_len: self.max_facet(obj, "maxLength", ptr),
-                                    pattern: pat,
-                                    format: None,
-                                    charset: None,
-                                }
+                                let pattern = self.pattern(obj, ptr);
+                                let min_len = self.min_facet(obj, "minLength", ptr);
+                                let max_len = self.max_facet(obj, "maxLength", ptr);
+                                string_type(pattern, min_len, max_len)
                             }
                         }
                     }
@@ -1134,7 +1371,9 @@ impl Ctx<'_> {
                     let item = match obj.get("items") {
                         Some(it) => {
                             let (t, n) = self.conv(it, &format!("{ptr}/items"), depth + 1);
-                            if n {
+                            if !matches!(t, Ty::Opaque { .. }) && self.null_state(it) == Null::Yes {
+                                Ty::Nullable { of: Box::new(t) }
+                            } else if n {
                                 self.unsupported(
                                     ptr,
                                     "items",
@@ -1271,7 +1510,7 @@ impl Ctx<'_> {
             }
             self.unsupported(ptr, k, val, "keyword not modeled; retained");
         }
-        (ty, nullable)
+        ty
     }
 }
 

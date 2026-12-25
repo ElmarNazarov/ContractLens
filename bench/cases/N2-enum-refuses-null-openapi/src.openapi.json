@@ -1,0 +1,35 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "Bench",
+  "version": "1"
+ },
+ "paths": {},
+ "components": {
+  "schemas": {
+   "S": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "v"
+    ],
+    "properties": {
+     "v": {
+      "type": "string",
+      "enum": [
+       "a",
+       "b",
+       null
+      ],
+      "nullable": true
+     }
+    }
+   },
+   "Maybe": {
+    "type": "string",
+    "maxLength": 5,
+    "nullable": true
+   }
+  }
+ }
+}

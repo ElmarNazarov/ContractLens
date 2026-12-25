@@ -136,8 +136,8 @@ code the crate emits is listed.
   is inverted by the copy back.
 - `Nullable<T>` is the type of vector items that may be `null`. Record fields keep their
   `nullable` flag. A vector with nullable items is not assignable to one without: the mapping
-  handles the nulls (`vmap` with `coalesce`). Importers do not produce the type: arrays with
-  nullable items stay unsupported there, as before.
+  handles the nulls (`vmap` with `coalesce`). Importers produce the type only where the source
+  states it (D-002-03).
 - `String.charset` is one character class every character must belong to. `Timestamp` has a
   profile, `precision` (0 to 9 fraction digits) and `offset` (`required` or `utc`); a wider
   profile is not assignable to a narrower one.

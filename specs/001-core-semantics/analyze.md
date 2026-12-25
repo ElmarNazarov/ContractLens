@@ -17,7 +17,7 @@ CL-FR-07, CL-FR-08, CL-FR-11, CL-FR-12, CL-FR-13, CL-FR-14, CL-FR-15, CL-FR-16, 
 
 - Resolved 2026-12-20: CL-NFR-02 and §11 require nesting to be rejected by the depth limit, but a mapping or project file with deep block nesting (`- - - … x`, about 2 KB for 1000 levels) overflowed the stack in yaml_rust2's recursive `Parser::load`, used by `srcmap::parse`, and aborted the process. `srcmap::parse` now pulls events iteratively; `crates/core/tests/fuzz_parsers.rs::deep_nesting_is_rejected_without_crashing` guards it. The same fuzz run found a panic on a key with an unclosed `[` (`keys_with_unclosed_brackets_give_diagnostics`), also fixed.
 - Spec §2 (DSL row) lists keys/join with declared bounds; the DSL offers vmap, split, filter and fold only (CL-FR-15 gap).
-- Spec §7.1 lists UnitValue and TaggedUnion as canonical types; UnitValue is a Decimal with a unit annotation and TaggedUnion is imported as opaque (CL-FR-07 gap).
+- Spec §7.1 lists UnitValue and TaggedUnion as canonical types; UnitValue is a number with a unit annotation (CL-FR-07 gap, ADR-0005).
 
 ## Open assumptions
 
@@ -26,7 +26,7 @@ CL-FR-07, CL-FR-08, CL-FR-11, CL-FR-12, CL-FR-13, CL-FR-14, CL-FR-15, CL-FR-16, 
 
 ## Unresolved items carried by the RTM
 
-- CL-FR-07 (implemented): UnitValue is modelled as a Decimal plus a unit/dimension annotation, not a distinct type; TaggedUnion is imported as opaque (proofs over it are UNKNOWN).
+- CL-FR-07 (implemented): UnitValue is modelled as a number with a unit, dimension and currency annotation, not a distinct type (ADR-0005, proposed).
 - CL-FR-08 (implemented): Annotation sets are applied only when their schema digest matches; there is no dedicated automated test for annotation versioning.
 - CL-FR-15 (implemented): keys/join with declared bounds (spec §2 support matrix, DSL row) is not implemented; the DSL offers vmap, split, filter and fold only.
 - CL-NFR-07 (implemented): p95 on the 8 vCPU / 32 GiB reference machine was not measured.

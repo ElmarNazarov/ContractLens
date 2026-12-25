@@ -365,3 +365,19 @@ fn drift_reports_changes_of_union_cases_at_the_union() {
             .any(|c| c.1 == "type_changed" && c.2 == Impact::Breaking)
     );
 }
+
+#[test]
+fn drift_follows_the_members_of_a_graphql_union() {
+    let g = |title: &str| {
+        let sdl = format!(
+            "union Hit = Book | Shop\ntype Book {{ title: {title} }}\ntype Shop {{ name: String! }}\ntype Query {{ best: Hit }}\n"
+        );
+        load(&sdl, Format::Graphql)
+    };
+    let d = drift::diff(&g("String!"), &g("String"));
+    let query: Vec<_> = d.changes.iter().filter(|c| c.entity == "Query").collect();
+    assert_eq!(query.len(), 1, "{:?}", d.changes);
+    assert_eq!(query[0].path, "best");
+    assert_eq!(query[0].kind, "nullable_changed");
+    assert_eq!(query[0].impact, Impact::Widening);
+}

@@ -186,6 +186,18 @@ impl Parser {
         Ok(TermKind::Other)
     }
 
+    /// One character class (`[...]`, `\d`, `\w`, `\s`, their negations, or `.`), translated.
+    fn single_class(&mut self) -> Option<String> {
+        match self.next()? {
+            '[' => self.class(0).ok(),
+            '.' => Some(DOT.into()),
+            '\\' if matches!(self.peek(), Some('d' | 'D' | 'w' | 'W' | 's' | 'S')) => {
+                self.atom_escape(0).ok()
+            }
+            _ => None,
+        }
+    }
+
     fn number(&mut self) -> Option<u32> {
         let start = self.i;
         while self.peek().is_some_and(|c| c.is_ascii_digit()) {
@@ -201,12 +213,14 @@ impl Parser {
             .ok()
     }
 
-    fn quantifier(&mut self, out: &mut String) -> Result<(), String> {
+    /// The quantifier at the cursor, if any; returns its bounds (`(1, Some(1))` without one).
+    fn quantifier(&mut self, out: &mut String) -> Result<(u32, Option<u32>), String> {
         let pos = self.at();
-        match self.peek() {
+        let bounds = match self.peek() {
             Some(c @ ('*' | '+' | '?')) => {
                 self.i += 1;
                 out.push(c);
+                (u32::from(c == '+'), (c == '?').then_some(1))
             }
             Some('{') => {
                 self.i += 1;
@@ -240,14 +254,15 @@ impl Parser {
                     (true, None) => format!("{{{n},}}"),
                     (true, Some(m)) => format!("{{{n},{m}}}"),
                 });
+                (n, m)
             }
-            _ => return Ok(()),
-        }
+            _ => return Ok((1, Some(1))),
+        };
         if self.peek() == Some('?') {
             self.i += 1;
             out.push('?');
         }
-        Ok(())
+        Ok(bounds)
     }
 
     fn hex(&mut self, n: usize, pos: usize) -> Result<u32, String> {
@@ -429,25 +444,31 @@ pub fn to_rust(pat: &str) -> Result<String, String> {
 /// characters.
 pub fn charset_to_rust(cs: &str) -> Result<String, String> {
     let mut ps = Parser::new(cs);
-    let mut out = String::new();
-    let single = match ps.next() {
-        Some('[') => ps.class(0).map(|c| out.push_str(&c)).is_ok(),
-        Some('.') => {
-            out.push_str(DOT);
-            true
-        }
-        Some('\\') if matches!(ps.peek(), Some('d' | 'D' | 'w' | 'W' | 's' | 'S')) => {
-            out.push_str(&ps.atom_escape(0)?);
-            true
-        }
-        _ => false,
-    };
-    if !single || ps.peek().is_some() {
-        return Err(format!(
+    match ps.single_class() {
+        Some(out) if ps.peek().is_none() => Ok(format!("^(?:{out})*$")),
+        _ => Err(format!(
             "charset '{cs}' is not a single character class of the certified subset"
-        ));
+        )),
     }
-    Ok(format!("^(?:{out})*$"))
+}
+
+/// A charset with length bounds: (charset, least length, greatest length).
+pub type RepeatedClass = (String, u32, Option<u32>);
+
+/// Split a pattern that is exactly `^`, one character class with an optional quantifier, and
+/// `$` into the class and the bounds of the quantifier. A string matches the pattern exactly when
+/// all its characters belong to the class and its length is within the bounds. `None` for every
+/// other pattern.
+pub fn repeated_class(pat: &str) -> Option<RepeatedClass> {
+    let mut ps = Parser::new(pat);
+    if ps.next() != Some('^') {
+        return None;
+    }
+    let start = ps.i;
+    ps.single_class()?;
+    let class: String = ps.s[start..ps.i].iter().collect();
+    let (min, max) = ps.quantifier(&mut String::new()).ok()?;
+    (ps.next() == Some('$') && ps.peek().is_none()).then_some((class, min, max))
 }
 
 /// Translate a JSON Schema / OpenAPI `pattern` (ECMA-262, *search* semantics: the pattern may
@@ -574,6 +595,34 @@ mod tests {
         assert!(!m(&ir, "ax"));
         assert!(m(&from_ecma_search("").unwrap(), "anything"));
         assert!(from_ecma_search("(?=x)").is_err());
+    }
+
+    #[test]
+    fn repeated_classes_are_split_only_when_exact() {
+        let r = |p: &str| repeated_class(p);
+        let one = |c: &str, min, max| Some((c.to_string(), min, max));
+        assert_eq!(r("^[A-Z]{2,3}$"), one("[A-Z]", 2, Some(3)));
+        assert_eq!(r("^[A-Z]{2,}?$"), one("[A-Z]", 2, None));
+        assert_eq!(r(r"^\S$"), one(r"\S", 1, Some(1)));
+        assert_eq!(r(r"^[\]$]*$"), one(r"[\]$]", 0, None));
+        for p in [
+            "[a]",
+            "^[a]",
+            "[a]$",
+            "^[a]$$",
+            "^[a]+[b]$",
+            "^[a]|b$",
+            "^(?:[a])$",
+            "^a$",
+            r"^\b$",
+            "^[a]{3,2}$",
+            "^[a]{1001}$",
+            "^[a]**$",
+            "^$",
+            "",
+        ] {
+            assert_eq!(r(p), None, "{p}");
+        }
     }
 
     #[test]
