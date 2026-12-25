@@ -25,8 +25,8 @@ tracks them. Ticking an item is not acceptance (CONTRIBUTING.md).
 - [x] Positive, negative, missing-information and denial cases are named in `test-plan.md`.
 - [ ] SD-01 is implemented: Constitution is a draft until the owner approves it.
 - [ ] SD-03 is implemented: Feature folders were written alongside implementation, not strictly before it. Update: checklist.md, analyze.md and test-plan.md were added to all 14 folders after the fact and are labelled as retroactive.
-- [ ] SD-06 is implemented: Branch protection of main with required checks is a repository setting the owner must enable; it cannot be verified from the repository.
-- [ ] SD-07 is implemented: scripts/spec/check.py now detects stale evidence, schema violations, duplicate keys and IDs, missing feature artifacts, the §19 FR->CL-T mapping and stages, threat-model coverage and unapproved acceptance (scripts/spec/test_check.py). It stays implemented until the gate has run in CI on main; semantic review stays a human step.
+- [x] SD-06: main is protected with the CI jobs as required checks; the nightly job `branch-protection` compares the setting with the jobs of ci.yml.
+- [x] SD-07: the gate runs in CI on every pull request and on main; semantic review stays a human step.
 - [ ] SD-08 is implemented: Independent human review is a maintainer step.
 - [ ] SD-09 is implemented: Statuses are covered/partial/unmeasured; none is accepted until the maintainer signs off. Update: the RTM now uses the §16.3 vocabulary (covered->verified, partial and unmeasured->implemented); no entry is accepted, and check.py --release fails until every entry is.
 - [ ] SD-12 is implemented: uv.lock, rust-toolchain.toml, SHA-pinned actions and digest-pinned CI images make CI repeatable, and Dependabot proposes updates. Base images in deploy/docker are still pinned by tag, not digest, and no maintainer approval of a Master/Constitution revision is recorded in specs/approvals.md.

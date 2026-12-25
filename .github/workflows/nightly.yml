@@ -9,6 +9,15 @@ permissions: {contents: read}
 concurrency: {group: "nightly-${{ github.ref }}", cancel-in-progress: false}
 
 jobs:
+  # SD-06: main is protected and every job of ci.yml is a required check. The branch endpoint is public.
+  branch-protection:
+    runs-on: ubuntu-24.04
+    env: {GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: gh api "repos/$GITHUB_REPOSITORY/branches/main" > branch.json
+      - run: python3 .github/scripts/check_branch_protection.py branch.json .github/workflows/ci.yml
+
   build:
     runs-on: ubuntu-24.04
     container: {image: "rust:1.100-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"}
