@@ -148,7 +148,7 @@ repository, across JSON Schema, OpenAPI, GraphQL, PostgreSQL, MySQL, OData and C
 
 | Cases | Label agreement | False `PROVED` | Validated counterexamples |
 |:---:|:---:|:---:|:---:|
-| 220 | 220 / 220 | **0** | 93 / 93 |
+| 226 | 226 / 226 | **0** | 97 / 97 |
 
 ## What works today
 

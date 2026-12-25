@@ -2,13 +2,13 @@
 
 | metric | value |
 |---|---|
-| cases | 220 |
-| label agreement | 220/220 |
+| cases | 226 |
+| label agreement | 226/226 |
 | false PROVED | 0 |
-| validated counterexamples | 93/93 |
-| holdout resolved (eligible) | 66/66 |
+| validated counterexamples | 97/97 |
+| holdout resolved (eligible) | 68/68 |
 | inconclusive cases | 12 |
-| wall time | 27.7 s |
+| wall time | 27.9 s |
 
 ## Baselines
 
