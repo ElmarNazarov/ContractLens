@@ -140,8 +140,9 @@ jobs:
         with: {name: conformance, path: conformance.json}
 
   # Web UI (CL-FR-32, CL-NFR-19, CL-T-30): types, Vitest, the production build, then Playwright with axe in
-  # English and Russian: every screen with recorded responses and the keyboard-only walkthrough against
-  # the real server.
+  # English and Russian: every screen with recorded responses, then the keyboard-only walkthrough and the
+  # analysis and governance screens against the real server. The tests start a second server in team mode
+  # from CONTRACTLENS_SERVER_BIN, with tokens generated for the run.
   web:
     needs: rust
     runs-on: ubuntu-24.04
@@ -166,6 +167,7 @@ jobs:
           cp ../bin/wasm32-unknown-unknown/wasm/contractlens_wasm_runtime.wasm ../bin/release/contractlens_runtime.wasm
           ../bin/release/contractlens-server --bind 127.0.0.1:8080 --data "$RUNNER_TEMP/contractlens" > ../server.log 2>&1 &
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/health
+          export CONTRACTLENS_SERVER_BIN="$GITHUB_WORKSPACE/bin/release/contractlens-server"
           PLAYWRIGHT_JUNIT_OUTPUT_FILE="$GITHUB_WORKSPACE/web-e2e.xml" pnpm test:e2e --reporter=list,junit
       - run: python .github/scripts/no_skips.py --junit web-unit.xml --junit web-e2e.xml
         working-directory: .

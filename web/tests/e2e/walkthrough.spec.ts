@@ -4,17 +4,9 @@
 // drift the source schema and see the proof turn stale. Runs in English and Russian; every
 // screen is checked with axe (no serious or critical violations) and for the rule that no
 // result short of a current proof is green (CL-FR-32, CL-NFR-19, CL-T-30, CL-NFR-17).
-import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { expectAccessible, expectNeverGreen, expectNothingGreen, fill, langOf, msg, press, tabTo, type Lang } from "./helpers";
-
-const read = (p: string) => readFileSync(new URL(`../../../examples/status-collision/${p}`, import.meta.url), "utf8");
-const ERP = read("schemas/erp-openapi.yaml");
-const ACCOUNTING = read("schemas/accounting.schema.json");
-const MAPPING = read("mappings/order-to-invoice.yaml");
-// The fixed mapping keeps the name so that it becomes revision 2 of the same mapping.
-const FIXED = read("mappings/order-to-invoice.explicit-loss.yaml").replace(/^name: .*$/m, "name: order-to-invoice");
-const ERP_DRIFTED = ERP.replace("enum: [pending, reserved, shipped, cancelled]", "enum: [pending, reserved, shipped, cancelled, returned]");
+import { ACCOUNTING, ERP, ERP_DRIFTED, FIXED, MAPPING } from "./live";
 
 test.describe.configure({ mode: "serial" });
 

@@ -61,7 +61,8 @@ web:
     {{pnpm}} test
     {{pnpm}} build
 
-# The walkthrough tests need contractlens-server in personal mode on CONTRACTLENS_API_URL (127.0.0.1:8080).
+# The walkthrough and live tests need contractlens-server in personal mode on CONTRACTLENS_API_URL
+# (127.0.0.1:8080). The team tests start their own server from CONTRACTLENS_SERVER_BIN.
 # Playwright with axe in English and Russian, after `just web`.
 web-e2e *args:
     {{pnpm}} exec playwright install chromium
