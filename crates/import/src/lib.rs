@@ -212,6 +212,7 @@ fn typed_nodes(t: &Ty) -> usize {
         match t {
             Ty::Record { fields, .. } => stack.extend(fields.iter().map(|f| &f.ty)),
             Ty::Vector { item, .. } => stack.push(item),
+            Ty::Nullable { of } => stack.push(of),
             Ty::Enum { values } => n += values.len(),
             _ => {}
         }
