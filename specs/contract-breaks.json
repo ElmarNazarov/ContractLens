@@ -1,0 +1,4 @@
+{
+  "description": "Intended breaking changes of the published contracts in schemas/, checked by scripts/spec/contract_compat.py (SD-04). An entry has the exact finding the check prints and a reason. Remove it when the check reports it as unused, which is when the base already contains the change.",
+  "accepted": []
+}
