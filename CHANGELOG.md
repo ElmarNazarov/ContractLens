@@ -10,10 +10,6 @@ First feature-complete build against the Master spec.
 
 - `totality` could be PROVED for nested decimals of different scales although the runtime fails with
   `E_OVERFLOW`; the overflow check is now part of the encoding at every depth.
-- Narrowing a domain by `closed`, `decimalScale`, `minMinor` or `maxMinor` now needs a domain reviewer like
-  every other weakening.
-- Adding or comparing amounts whose currencies are in different fields is refused, and so is a decimal bound
-  that cannot be read exactly.
 - Drift of a type that is referenced by the members of a GraphQL union is reported for every entity that
   uses the union, and the typed node budget counts nullable items and the cases of tagged unions.
 - A mapping could be PROVED although `null` breaks it, because of two JSON Schema and OpenAPI import errors:
@@ -23,6 +19,10 @@ First feature-complete build against the Master spec.
   Import such schemas and verify their mappings again.
 - `const` next to `enum`, and an `enum` whose values do not have the declared `type`, are no longer ignored.
 - A PostgreSQL `timestamptz(p)` precision is no longer ignored at import.
+- Narrowing a domain by `closed`, `decimalScale`, `minMinor` or `maxMinor` now needs a domain reviewer like
+  every other weakening.
+- Adding or comparing amounts whose currencies are in different fields is refused, and so is a decimal bound
+  that cannot be read exactly.
 
 ### Added
 
