@@ -23,18 +23,16 @@ Governance surface (all project-scoped; non-members get 404, missing permission 
 | CL-FR-10 | Mapping registry — versioned editable spec, direction/mode, allowed loss, intended invariant, approval and schema revision | verified |
 | CL-FR-37 | Data governance — PII sample classification, complement field control, retention/revoke/audit export, no leak | implemented |
 | CL-NFR-15 | API metadata p95 ≤500ms with 50 concurrent clients; 20 admitted small verification jobs cluster reference, fair queue | implemented (unmeasured) |
-| CL-NFR-16 | Worker restart recover≤5m, idempotent steps and no ambiguous proof commit, cleanup | implemented |
+| CL-NFR-16 | Worker restart recover≤5m, idempotent steps and no ambiguous proof commit, cleanup | verified |
 | CL-NFR-17 | Source+mapping+proof scope digests and revocable approval; schema drift invalidates linked proof | verified |
 | CL-T-01 | project isolation and revoke schema/obligation/download access (FR01) | verified |
 | CL-T-09 | immutable mapping revision and loss policy approval; changing mode stale (FR10/18) | verified |
-| CL-T-33 | PII/complement deny, cross-project access, solver cancellation/worker restore/quotas, retention (FR37/38) | implemented |
+| CL-T-33 | PII/complement deny, cross-project access, solver cancellation/worker restore/quotas, retention (FR37/38) | verified |
 | SD-04 | изменения public contracts соответствуют schemas; compatibility and regeneration tests. | verified |
 
 ## Known gaps
 
 - CL-FR-37: Expired or deleted data stays in backups until they rotate out; the time until it is gone everywhere depends on the operator's backup rotation.
 - CL-NFR-15: p95 17.6 ms over 85,793 requests with 50 clients and 20 running jobs, no errors, fair queue. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results.
-- CL-NFR-16: Worker crash recovery is tested in one process; killing a worker container of a running stack is not automated.
-- CL-T-33: Worker recovery is tested in one process, not by killing a container of a running stack.
 
 Non-goals and decisions are recorded in `decisions.md`.

@@ -86,6 +86,7 @@ rotation"), keep `.pg_password`, and remove `PG_PASSWORD` and `CONTRACTLENS_TOKE
 
 - Crashed or killed worker: its jobs are reclaimed after `leaseMs` (120 s) by any live worker and
   run again (`attempts` increments; jobs fail after their retry budget). No manual action.
+  CI exercises this by killing the worker container during a job (`scripts/ops/worker_crash.py`).
 - Worker stuck (heartbeat fresh, no progress): `GET /v1/verification-jobs/{id}/events` shows the
   last obligation; cancel the job (`POST .../cancel`, Operator role) and restart the worker.
   Cancellation is cooperative between obligations; the remaining obligations end UNKNOWN, never

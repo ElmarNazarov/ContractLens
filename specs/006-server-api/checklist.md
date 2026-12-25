@@ -25,12 +25,12 @@ tracks them. Ticking an item is not acceptance (CONTRIBUTING.md).
 - [x] Positive, negative, missing-information and denial cases are named in `test-plan.md`.
 - [ ] CL-FR-37 is implemented: Audit export and approval revocation exist; scheduled retention expiry of evidence (30d/7d/90d defaults) is not automated yet.
 - [ ] CL-NFR-15 is implemented: Latency under 50 concurrent clients not load-tested.
-- [ ] CL-NFR-16 is implemented: Leases (120 s) with heartbeat and retry are implemented; a crash/restart recovery test is not automated.
-- [ ] CL-T-33 is implemented: Worker restore and retention expiry are not tested automatically.
+- [x] CL-NFR-16: CI kills the worker container of a Compose stack during a job; the job finishes on the second attempt after its lease (120 s) lapses (`scripts/ops/worker_crash.py`).
+- [x] CL-T-33: worker recovery (`scripts/ops/worker_crash.py`) and retention expiry (`crates/server/tests/retention.rs`) are tested automatically.
 - [x] SD-04: the published contracts are compared with the previous release or `main`, and unlisted breaking changes fail CI.
 
 ## Measurability
 
 - [ ] CL-NFR-15 has a reproducible test or measurement artifact (Latency under 50 concurrent clients not load-tested.)
-- [ ] CL-NFR-16 has a reproducible test or measurement artifact (Leases (120 s) with heartbeat and retry are implemented; a crash/restart recovery test is not automated.)
+- [x] CL-NFR-16 has a reproducible test or measurement artifact (`scripts/ops/worker_crash.py`)
 - [x] CL-NFR-17 has a reproducible test or measurement artifact
