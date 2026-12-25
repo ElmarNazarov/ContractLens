@@ -8,7 +8,7 @@ Local reference install via Docker Compose, team profile with PostgreSQL, Helm c
 
 | ID | Requirement | Status |
 |---|---|---|
-| CL-FR-36 | CI integration — GitHub/GitLab contract drift/regression gate, signed/scoped webhook, no unapproved PR publish | implemented |
+| CL-FR-36 | CI integration — GitHub/GitLab contract drift/regression gate, signed/scoped webhook, no unapproved PR publish | verified |
 | CL-FR-38 | Team and execution — OIDC, scoped jobs, quotas, isolated solver/WASM, Helm/recovery/backup | implemented |
 | CL-NFR-18 | ≥85% branch coverage target critical grammar/type/encoding/authority/security, property and differential mandatory | verified |
 | CL-NFR-20 | No unresolved critical/high applicable security issues, SBOM/license scan, signed artifacts | implemented |
@@ -19,7 +19,6 @@ Local reference install via Docker Compose, team profile with PostgreSQL, Helm c
 
 ## Known gaps
 
-- CL-FR-36: Webhooks are bound per project with per-project secret directories and enqueue drift jobs (tested on the default store); the PostgreSQL delivery-idempotency path has no automated test without a database (CONTRACTLENS_TEST_DATABASE_URL), and webhook secret rotation is a manual operator step.
 - CL-FR-38: The tests against a real identity provider, an S3 server and a kind cluster run in the nightly workflow, not on every change; restore times on reference hardware are not published.
 - CL-NFR-20: The images of the web UI, MCP server and AI worker have no known fixable high or critical finding, but some findings in the Debian base have no fix yet. Keyless signing of a release has not been exercised.
 - CL-NFR-21: Scheduled backups, verified restore and a timed restore drill exist; RPO/RTO on the reference environment were not measured.
