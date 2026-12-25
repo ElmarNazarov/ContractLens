@@ -14,6 +14,9 @@ First feature-complete build against the Master spec.
   every other weakening.
 - Adding or comparing amounts whose currencies are in different fields is refused, and so is a decimal bound
   that cannot be read exactly.
+- Web UI: a policy change refused because someone else changed the policy first now says so; the form was
+  replaced without a word. After proposing annotations, the author is no longer offered their approval.
+  Replacing or forgetting the access token drops what was read with it.
 
 ### Added
 

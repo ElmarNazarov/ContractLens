@@ -70,7 +70,7 @@ describe("decisions", () => {
 
 describe("settings", () => {
   test("an Admin cannot change the parts reserved to an Owner", () => {
-    wrap(<PolicyForm policy={policy} project={project} caller={callerOf(project, null, "bob")} />);
+    wrap(<PolicyForm onConflict={() => {}} policy={policy} project={project} caller={callerOf(project, null, "bob")} />);
     const self = screen.getByLabelText("Authors may approve their own work");
     expect(self.closest("fieldset")!.disabled).toBe(true);
     expect(screen.getByText("Only an Owner can change this part.")).toBeTruthy();
@@ -80,7 +80,7 @@ describe("settings", () => {
   test("relaxing a safeguard needs an explicit agreement", async () => {
     const user = userEvent.setup();
     const sent = serve({ "PUT /v1/projects/prj_1/policy": "{}" });
-    wrap(<PolicyForm policy={policy} project={project} caller={callerOf(project, null, "ann")} />);
+    wrap(<PolicyForm onConflict={() => {}} policy={policy} project={project} caller={callerOf(project, null, "ann")} />);
     const save = screen.getByRole("button", { name: "Save policy" }) as HTMLButtonElement;
     await user.click(screen.getByLabelText("Forbid unproved exports entirely"));
     expect(save.disabled).toBe(true);
