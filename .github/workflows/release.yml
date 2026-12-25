@@ -31,9 +31,9 @@ jobs:
       commit: ${{ steps.meta.outputs.commit }}
       epoch: ${{ steps.meta.outputs.epoch }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ inputs.ref || github.ref }}"}
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.13"}
       - id: meta
         env: {TAG: "${{ github.event_name == 'push' && github.ref_name || '' }}"}
@@ -61,7 +61,7 @@ jobs:
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends z3=4.13.3-1 python3 python3-venv nodejs npm git ca-certificates
       - run: npm install -g --no-audit --no-fund npm@10.9.11  # `npm sbom` needs npm >= 10
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ needs.prepare.outputs.commit }}"}
       - run: rustup target add wasm32-unknown-unknown
       - run: |
@@ -87,9 +87,9 @@ jobs:
           echo "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8  /tmp/syft.tgz" | sha256sum -c - && tar -xzf /tmp/syft.tgz -C /usr/local/bin syft
           UV=/opt/tools/bin/uv bash scripts/ops/sbom.sh sbom
           python3 scripts/release/archive.py sbom dist/sbom.tar.gz --mtime "$EPOCH"
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: runtime, path: runtime/}
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: dist-linux, path: dist/}
 
   # macOS arm64 and Windows x86_64 CLI: smoke level, never "certified" (docs/compatibility.md). Z3 comes from
@@ -106,11 +106,11 @@ jobs:
     env: {STAGE: "contractlens-${{ needs.prepare.outputs.version }}-${{ matrix.target }}", EPOCH: "${{ needs.prepare.outputs.epoch }}", CONTRACTLENS_PYTHON: python, PYTHON: python}
     defaults: {run: {shell: bash}}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ needs.prepare.outputs.commit }}"}
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.13"}
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: runtime, path: runtime}
       - run: pip install z3-solver==4.13.3.0
       - run: |
@@ -130,22 +130,22 @@ jobs:
           $stage = Join-Path $PWD $env:STAGE
           $env:CONTRACTLENS_SOLVER = "python:" + (Join-Path $stage "z3_runner.py")
           ./scripts/smoke-portable.ps1 -Cli (Join-Path $stage "contractlens.exe")
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: "dist-${{ matrix.target }}", path: dist/}
 
   packages:
     needs: prepare
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ needs.prepare.outputs.commit }}"}
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.13"}
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: "22"}
       - run: pip install uv==0.14.0 && bash scripts/release/build-packages.sh dist
         env: {SOURCE_DATE_EPOCH: "${{ needs.prepare.outputs.epoch }}"}
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: dist-packages, path: dist/}
 
   # Linux x86_64 images, scanned, with CycloneDX and SPDX SBOMs. The publish job pushes these exact images.
@@ -154,7 +154,7 @@ jobs:
     runs-on: ubuntu-24.04
     defaults: {run: {shell: bash}}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ needs.prepare.outputs.commit }}"}
       - run: |
           docker build -f deploy/docker/server.Dockerfile -t contractlens/server:release .
@@ -175,7 +175,7 @@ jobs:
           done
           python3 .github/scripts/check_sbom.py images/*.json
       - run: docker save contractlens/server:release contractlens/web:release contractlens/mcp:release contractlens/ai-worker:release | gzip > images/images.tar.gz
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: images, path: images/, retention-days: 7}
 
   # The complete release with a throwaway key and registry, checked by the same script users run.
@@ -189,13 +189,13 @@ jobs:
     defaults: {run: {shell: bash}}
     env: {EPOCH: "${{ needs.prepare.outputs.epoch }}", VERSION: "${{ needs.prepare.outputs.version }}"}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ needs.prepare.outputs.commit }}"}
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {pattern: "dist-*", path: dist, merge-multiple: true}
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: images, path: images}
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: {version: v4.3.3}
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with: {cosign-release: v3.1.7}
@@ -206,7 +206,7 @@ jobs:
           cosign generate-key-pair --output-key-prefix "$RUNNER_TEMP/dry-run"
           cosign signing-config create --out "$RUNNER_TEMP/offline.json"
           bash scripts/release/assemble.sh dist localhost:5000/contractlens "$VERSION" images --key "$RUNNER_TEMP/dry-run" --signing-config "$RUNNER_TEMP/offline.json"
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: release-dry-run, path: dist/}
 
   publish:
@@ -227,13 +227,13 @@ jobs:
       CERTIFICATE_IDENTITY: https://github.com/${{ github.workflow_ref }}
       CERTIFICATE_OIDC_ISSUER: https://token.actions.githubusercontent.com
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ needs.prepare.outputs.commit }}", persist-credentials: false}
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {pattern: "dist-*", path: dist, merge-multiple: true}
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: images, path: images}
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: {version: v4.3.3}
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with: {cosign-release: v3.1.7}
