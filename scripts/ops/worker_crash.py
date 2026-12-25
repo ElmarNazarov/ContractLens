@@ -19,7 +19,8 @@ from typing import Any
 
 from compose_smoke import Api
 
-FIELDS = 120
+# Long enough to be interrupted, and below the limit of 100 obligations per proof: all of them are decided.
+FIELDS = 90
 SAMPLES = 20000
 DONE = {"succeeded", "failed", "cancelled"}
 
