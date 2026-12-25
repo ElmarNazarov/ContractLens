@@ -113,26 +113,38 @@ fn openapi_30_nullable_items_are_nullable_items() {
     let s = doc("{type: string, nullable: true}");
     assert_eq!(item(&ty(&s, "R", "v")), (Ty::string(), true));
     assert!(s.unsupported.is_empty(), "{:?}", s.unsupported);
-    // The enum does not list null, so `nullable` alone does not settle whether null is legal.
+    // The enum does not list null, so `nullable` does not make it legal.
     let s = doc("{type: string, nullable: true, enum: [a]}");
-    assert!(matches!(
-        item(&ty(&s, "R", "v")),
-        (Ty::Opaque { .. }, false)
-    ));
-    assert!(retained(&s, "/components/schemas/R/properties/v", "items"));
+    let a = Ty::Enum {
+        values: vec!["a".into()],
+    };
+    assert_eq!(item(&ty(&s, "R", "v")), (a, false));
+    assert!(s.unsupported.is_empty(), "{:?}", s.unsupported);
 }
 
 #[test]
-fn json_schema_items_with_contradicting_or_unmodeled_null_stay_opaque() {
+fn json_schema_items_are_not_nullable_when_a_keyword_refuses_null() {
     for items in [
-        // One keyword allows null, the other refuses it.
         json!({"type": ["string", "null"], "enum": ["a"]}),
         json!({"type": "string", "enum": ["a", null]}),
         // null matches both branches, so `oneOf` refuses it.
-        json!({"oneOf": [{"type": ["string", "null"]}, {"type": "null"}]}),
+        json!({"oneOf": [{"type": ["string", "null"], "enum": ["a", null]}, {"type": "null"}]}),
+    ] {
+        let s = js(list(items.clone()), json!({}));
+        let t = ty(&s, "R", "v");
+        assert!(accepts(&t, json!(["a"])), "{items}");
+        assert!(!accepts(&t, json!([null])), "{items}");
+        assert!(s.unsupported.is_empty(), "{items}: {:?}", s.unsupported);
+    }
+}
+
+#[test]
+fn json_schema_items_with_unmodeled_null_stay_opaque() {
+    for items in [
         // No constraint at all.
         json!(true),
         json!({"type": ["number", "null"]}),
+        json!({"type": ["string", "null"], "if": {"type": "null"}, "then": false}),
     ] {
         let s = js(list(items.clone()), json!({}));
         assert!(
@@ -452,4 +464,165 @@ fn union_cases_count_against_the_node_budget() {
     };
     assert_eq!(n(200), Some("LIMIT_NODES".into()));
     assert_eq!(n(142), None);
+}
+
+// ---------------------------------------------------------------- null of a field
+
+/// Whether the field `v` accepts null, and whether anything was retained.
+fn null_field(v: J, defs: J) -> (bool, bool) {
+    let s = js(v, defs);
+    let t = s.resolve_entity(Some("R")).unwrap();
+    let f = t.field_at(&["v".to_string()]).unwrap();
+    (f.nullable, !s.unsupported.is_empty())
+}
+
+#[test]
+fn a_field_is_nullable_exactly_when_all_its_keywords_accept_null() {
+    let defs = || {
+        json!({
+            "Maybe": {"type": ["string", "null"]},
+            "Never": {"type": "string"},
+            "A": {"$ref": "#/$defs/B"},
+            "B": {"allOf": [{"$ref": "#/$defs/Maybe"}]},
+        })
+    };
+    for (v, nullable) in [
+        (json!({"$ref": "#/$defs/Maybe"}), true),
+        (json!({"$ref": "#/$defs/A", "description": "d"}), true),
+        (json!({"allOf": [{"$ref": "#/$defs/A"}]}), true),
+        (
+            json!({"anyOf": [{"$ref": "#/$defs/Maybe"}, {"type": "null"}]}),
+            true,
+        ),
+        (json!({"$ref": "#/$defs/Never"}), false),
+        (
+            json!({"oneOf": [{"$ref": "#/$defs/Never"}, {"type": "null"}]}),
+            true,
+        ),
+        // null matches both branches.
+        (
+            json!({"oneOf": [{"$ref": "#/$defs/Maybe"}, {"type": "null"}]}),
+            false,
+        ),
+        (json!({"type": ["string", "null"], "enum": ["a"]}), false),
+        (json!({"type": "string", "enum": ["a", null]}), false),
+        (
+            json!({"type": ["string", "null"], "enum": ["a", null]}),
+            true,
+        ),
+        (json!({"enum": ["a", null]}), true),
+        (json!({"type": ["string", "null"], "const": "a"}), false),
+        (json!({"enum": ["a", "b", null], "const": "a"}), false),
+        (json!({"properties": {"x": {"type": "string"}}}), false),
+    ] {
+        assert_eq!(null_field(v.clone(), defs()), (nullable, false), "{v}");
+    }
+}
+
+#[test]
+fn null_that_is_not_settled_is_widened_and_retained() {
+    let defs = || {
+        json!({
+            "Maybe": {"type": ["string", "null"]},
+            "If": {"type": ["string", "null"], "if": {"type": "null"}, "then": false},
+        })
+    };
+    for v in [
+        // Keywords next to `$ref` count in some dialects only.
+        json!({"$ref": "#/$defs/Maybe", "type": "string"}),
+        json!({"$ref": "#/$defs/If"}),
+    ] {
+        assert_eq!(null_field(v.clone(), defs()), (true, true), "{v}");
+        let s = js(v.clone(), defs());
+        assert!(
+            s.unsupported.iter().any(|u| u.path == "/properties/v"),
+            "{v}: {:?}",
+            s.unsupported
+        );
+    }
+    // A keyword that refuses null settles it, whatever the others say.
+    let v = json!({"type": "string", "not": {"minLength": 3}});
+    assert_eq!(null_field(v, defs()), (false, true));
+}
+
+#[test]
+fn values_that_satisfy_only_one_of_enum_const_and_type_are_not_accepted() {
+    let s = js(json!({"enum": ["a", "b"], "const": "a"}), json!({}));
+    assert_eq!(
+        ty(&s, "R", "v"),
+        Ty::Enum {
+            values: vec!["a".into()]
+        }
+    );
+    let s = js(json!({"type": "integer", "enum": ["a"]}), json!({}));
+    assert!(retained(&s, "/properties/v", "type"));
+}
+
+#[test]
+fn null_in_openapi_follows_the_version() {
+    let null = |version: &str, v: &str| {
+        let y = format!(
+            "openapi: {version}\ninfo: {{title: t, version: '1'}}\npaths: {{}}\ncomponents:\n  schemas:\n    Maybe: {{type: string, nullable: true}}\n    Obj: {{type: object, required: [k], properties: {{k: {{type: string, enum: [o]}}}}}}\n    Alt: {{type: object, required: [k], properties: {{k: {{type: string, enum: [p]}}}}}}\n    R:\n      type: object\n      properties:\n        v: {v}\n"
+        );
+        let s = load(&y, Format::OpenApi);
+        let t = s.resolve_entity(Some("R")).unwrap();
+        let f = t.field_at(&["v".to_string()]).unwrap();
+        (f.nullable, !s.unsupported.is_empty())
+    };
+    let (o, m) = ("3.0.3", "{$ref: '#/components/schemas/Maybe'}");
+    assert_eq!(null(o, m), (true, false));
+    // `nullable` is not a keyword in 3.1; it is retained at the definition.
+    assert_eq!(null("3.1.0", m), (false, true));
+    assert_eq!(
+        null(o, "{type: string, nullable: true, enum: [a]}"),
+        (false, false)
+    );
+    assert_eq!(
+        null(o, "{type: string, nullable: true, enum: [a, null]}"),
+        (true, false)
+    );
+    // 3.0 has no `const`: it does not refuse null for certain.
+    assert_eq!(
+        null(o, "{type: string, nullable: true, const: a}"),
+        (true, true)
+    );
+    // The branches refuse null; `nullable` cannot add it back.
+    let union = "oneOf: [{$ref: '#/components/schemas/Obj'}, {$ref: '#/components/schemas/Alt'}]";
+    assert_eq!(
+        null(o, &format!("{{type: object, nullable: true, {union}}}")),
+        (false, false)
+    );
+    assert_eq!(
+        null(o, &format!("{{nullable: true, {union}}}")),
+        (false, true)
+    );
+}
+
+#[test]
+fn null_of_an_approved_remote_definition_reaches_the_field() {
+    let remote = r##"{"$defs": {"M": {"$ref": "#/$defs/N"}, "N": {"type": ["string", "null"]}, "S": {"type": "string"}}}"##;
+    let mut opts = ImportOptions::new();
+    opts.approved_refs.insert(
+        "https://x.test/d.json".into(),
+        (
+            contractlens_core::digest::sha256(remote.as_bytes()),
+            remote.into(),
+        ),
+    );
+    // `A` is converted before `Z`, which is the first schema that reads the document.
+    let d = json!({"title": "R", "type": "object", "$defs": {
+        "A": {"type": "object", "properties": {"v": {"$ref": "#/$defs/Z"}}},
+        "Z": {"$ref": "https://x.test/d.json#/$defs/M"},
+    }, "properties": {
+        "v": {"$ref": "https://x.test/d.json#/$defs/M"},
+        "s": {"$ref": "https://x.test/d.json#/$defs/S"},
+    }})
+    .to_string();
+    let s = import("s", &d, Format::JsonSchema, &opts).unwrap();
+    let nullable = |e: &str, f: &str| {
+        let t = s.resolve_entity(Some(e)).unwrap();
+        t.field_at(&[f.to_string()]).unwrap().nullable
+    };
+    assert!(nullable("R", "v") && nullable("A", "v") && !nullable("R", "s"));
+    assert!(s.unsupported.is_empty(), "{:?}", s.unsupported);
 }

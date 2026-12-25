@@ -29,8 +29,8 @@ outside the certified regex subset is retained as an unsupported constraint, for
 ## D-002-03: Nullable items, timestamp profiles and charsets (CL-FR-03, CL-FR-04, CL-FR-05, CL-FR-06, CL-FR-07)
 
 - JSON Schema and OpenAPI: items are nullable when the keywords of the item schema, or of the local
-  definition it refers to, accept `null`. When they contradict each other (`type: [string, "null"]`
-  with an `enum` that has no `null`), the items stay opaque and the constraint is retained.
+  definition it refers to, accept `null` (D-002-04). When that is not known, the items stay opaque and
+  the constraint is retained.
 - GraphQL: a list element without `!` is a nullable item. OData v4: `Nullable="true"` on a collection
   is about its items; without the attribute a client cannot assume a default, so the collection stays
   opaque and the constraint is retained.
@@ -47,3 +47,15 @@ outside the certified regex subset is retained as an unsupported constraint, for
   other, and for identifiers, which have no charset.
 - OData `Unicode="false"` and SQL character sets stay retained constraints.
 - Drift reports a change of item nullability as `nullable_changed` at the path of the items.
+
+## D-002-04: Whether a JSON Schema or OpenAPI field accepts null (CL-FR-03, CL-T-03)
+
+- Every keyword has to accept `null`: `type` (with `nullable` in OpenAPI 3.0), `enum`, `const`, `not`, `allOf`,
+  `oneOf`, `anyOf`, and the definition behind `$ref`, also through a chain or an approved remote document.
+  `type: [string, "null"]` with an `enum` that has no `null` refuses it, and so does a `oneOf` with two branches
+  that accept it. In OpenAPI 3.0 `nullable: true` does not add `null` to an `enum` or to a union (OAS 3.0.3).
+- When that is not known, the field is nullable and a constraint is retained: the source domain is not
+  narrowed and target validity stays unknown. This applies to `if`, to a `not` that is not only about null, to
+  keywords next to `$ref` that would change the answer (dialects differ on whether they count), and to
+  `const` in OpenAPI 3.0, which does not define it.
+- A schema with `properties` and no `type` is read as an object, so it does not accept `null`.

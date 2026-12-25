@@ -130,3 +130,180 @@ fn a_declared_timestamp_precision_is_not_widened() {
         assert_eq!(status(&r, "target_validity"), st, "{max}");
     }
 }
+
+/// Entity `R` whose field `v` has the schema `v`, next to the definitions `defs`; as JSON Schema
+/// and as OpenAPI of the given version.
+fn js_defs(v: &str, defs: &str) -> String {
+    format!(
+        r#"{{"title":"R","type":"object","additionalProperties":false,"required":["v"],"properties":{{"v":{v}}},"$defs":{{{defs}}}}}"#
+    )
+}
+
+fn oas(version: &str, v: &str, defs: &str) -> String {
+    let sep = if defs.is_empty() { "" } else { "," };
+    format!(
+        r#"{{"openapi":"{version}","info":{{"title":"t","version":"1"}},"paths":{{}},"components":{{"schemas":{{"R":{{"type":"object","additionalProperties":false,"required":["v"],"properties":{{"v":{v}}}}}{sep}{defs}}}}}}}"#
+    )
+}
+
+/// What a mapping between two schemas shows for an obligation: its status, or a compile error.
+fn outcome(src: (&str, Format), tgt: (&str, Format), mapping: &str, id: &str) -> String {
+    match run(src, tgt, mapping) {
+        Ok(r) => {
+            let o = r.result(id).unwrap();
+            // A counterexample is a concrete input that the interpreter replayed.
+            let replayed = o.witness.as_ref().is_some_and(|w| w.validated);
+            assert_eq!(o.status == Status::Counterexample, replayed, "{o:#?}");
+            format!("{:?}", o.status)
+        }
+        Err(e) => e.join(","),
+    }
+}
+
+const FILL: &str = "{op: coalesce, value: {op: field, path: v}, on_null: {op: lit, value: a}}";
+
+/// The source accepts `{"v": null}`, the target refuses it, and `FILL` maps null and "a" to "a".
+#[test]
+fn null_accepted_through_a_reference_reaches_the_proofs() {
+    let tgt = js(r#"{"type":"string","maxLength":5}"#);
+    let tgt = (tgt.as_str(), Format::JsonSchema);
+    let d = "#/$defs";
+    let c = "#/components/schemas";
+    let maybe = r#""Maybe":{"type":["string","null"],"maxLength":5}"#;
+    let maybe30 = r#""Maybe":{"type":"string","nullable":true,"maxLength":5}"#;
+    let chain = |p: &str, m: &str| {
+        format!(r#"{m},"A":{{"$ref":"{p}/B"}},"B":{{"allOf":[{{"$ref":"{p}/Maybe"}}]}}"#)
+    };
+    let mut wrong = vec![];
+    for (name, src, f) in [
+        (
+            "ref",
+            js_defs(&format!(r#"{{"$ref":"{d}/Maybe"}}"#), maybe),
+            Format::JsonSchema,
+        ),
+        (
+            "chain",
+            js_defs(&format!(r#"{{"$ref":"{d}/A"}}"#), &chain(d, maybe)),
+            Format::JsonSchema,
+        ),
+        (
+            "allOf",
+            js_defs(&format!(r#"{{"allOf":[{{"$ref":"{d}/Maybe"}}]}}"#), maybe),
+            Format::JsonSchema,
+        ),
+        (
+            "ref 3.0",
+            oas("3.0.3", &format!(r#"{{"$ref":"{c}/Maybe"}}"#), maybe30),
+            Format::OpenApi,
+        ),
+        (
+            "allOf 3.0",
+            oas(
+                "3.0.3",
+                &format!(r#"{{"allOf":[{{"$ref":"{c}/Maybe"}}]}}"#),
+                maybe30,
+            ),
+            Format::OpenApi,
+        ),
+        (
+            "chain 3.1",
+            oas("3.1.0", &format!(r#"{{"$ref":"{c}/A"}}"#), &chain(c, maybe)),
+            Format::OpenApi,
+        ),
+    ] {
+        let copy = outcome((&src, f), tgt, COPY, "target_validity");
+        let fill = outcome((&src, f), tgt, FILL, "collision:v");
+        if copy != "Counterexample" || fill != "Counterexample" {
+            wrong.push(format!("{name}: copy {copy}, fill {fill}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The source can be null; every target refuses null because one of its keywords does.
+#[test]
+fn null_is_refused_when_one_keyword_of_the_target_refuses_it() {
+    let src = js(r#"{"type":["string","null"],"enum":["a","b",null]}"#);
+    let mut wrong = vec![];
+    for (name, tgt, f) in [
+        (
+            "enum",
+            js(r#"{"type":["string","null"],"enum":["a","b"]}"#),
+            Format::JsonSchema,
+        ),
+        (
+            "type",
+            js(r#"{"type":"string","enum":["a","b",null]}"#),
+            Format::JsonSchema,
+        ),
+        (
+            "enum 3.0",
+            oas(
+                "3.0.3",
+                r#"{"type":"string","nullable":true,"enum":["a","b"]}"#,
+                "",
+            ),
+            Format::OpenApi,
+        ),
+        (
+            "type 3.0",
+            oas("3.0.3", r#"{"type":"string","enum":["a","b",null]}"#, ""),
+            Format::OpenApi,
+        ),
+        (
+            "enum 3.1",
+            oas(
+                "3.1.0",
+                r#"{"type":["string","null"],"enum":["a","b"]}"#,
+                "",
+            ),
+            Format::OpenApi,
+        ),
+        (
+            "both branches",
+            js(r#"{"oneOf":[{"type":["string","null"],"enum":["a","b",null]},{"type":"null"}]}"#),
+            Format::JsonSchema,
+        ),
+    ] {
+        let copy = outcome(
+            (&src, Format::JsonSchema),
+            (&tgt, f),
+            COPY,
+            "target_validity",
+        );
+        if copy != "Counterexample" {
+            wrong.push(format!("{name}: {copy}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let one = js(r#"{"type":["string","null"],"const":"a"}"#);
+    let src = js(r#"{"type":["string","null"],"enum":["a",null]}"#);
+    assert_eq!(
+        outcome(
+            (&src, Format::JsonSchema),
+            (&one, Format::JsonSchema),
+            COPY,
+            "target_validity"
+        ),
+        "Counterexample"
+    );
+}
+
+/// Null that the importer cannot settle never gives a proof on the target side.
+#[test]
+fn unsettled_null_of_the_target_is_unknown() {
+    let src = js(r#"{"type":["string","null"]}"#);
+    let tgt = js_defs(
+        r##"{"$ref":"#/$defs/D"}"##,
+        r#""D":{"type":["string","null"],"if":{"type":"null"},"then":false}"#,
+    );
+    assert_eq!(
+        outcome(
+            (&src, Format::JsonSchema),
+            (&tgt, Format::JsonSchema),
+            COPY,
+            "target_validity"
+        ),
+        "Unknown"
+    );
+}

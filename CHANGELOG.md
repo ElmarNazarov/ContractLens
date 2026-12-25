@@ -16,6 +16,12 @@ First feature-complete build against the Master spec.
   that cannot be read exactly.
 - Drift of a type that is referenced by the members of a GraphQL union is reported for every entity that
   uses the union, and the typed node budget counts nullable items and the cases of tagged unions.
+- A mapping could be PROVED although `null` breaks it, because of two JSON Schema and OpenAPI import errors:
+  a field whose `$ref` or `allOf` leads to a definition that accepts null was imported as not nullable, and
+  a field whose `type`, `enum`, `const` or `oneOf` disagree about null was imported as nullable. A field is
+  now nullable only when all of its keywords accept null; what cannot be settled is widened and retained.
+  Import such schemas and verify their mappings again.
+- `const` next to `enum`, and an `enum` whose values do not have the declared `type`, are no longer ignored.
 - A PostgreSQL `timestamptz(p)` precision is no longer ignored at import.
 
 ### Added

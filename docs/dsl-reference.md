@@ -492,7 +492,7 @@ target whose items are not nullable: handle the nulls with `vmap` and `coalesce`
 
 Importers produce nullable items from JSON Schema and OpenAPI `items` that accept `null`, GraphQL lists
 such as `[Int]`, and OData v4 collections with `Nullable="true"`. The list, or its items, stay `opaque`
-when the item type is not modelled, when keywords contradict each other about `null`, or when an OData
+when the item type is not modelled, when it is not known whether an item accepts `null`, or when an OData
 collection does not state `Nullable`. PostgreSQL arrays are always `opaque`. A GraphQL or OData list with
 nullable items of a recursive type is `opaque` too.
 
