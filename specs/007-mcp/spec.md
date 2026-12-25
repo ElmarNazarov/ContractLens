@@ -12,10 +12,10 @@ so; no tool can approve, publish or reach external systems. Results carry stalen
 | ID | Requirement | Status |
 |---|---|---|
 | CL-FR-33 | MCP — typed read/verify/compile jobs, approval, references, no external calls or production mutation | verified |
-| CL-T-30 | REST/CLI/SDK/MCP same auth/jobs/results, no production mutation; UI keyboard (FR31–33) | implemented |
+| CL-T-30 | REST/CLI/SDK/MCP same auth/jobs/results, no production mutation; UI keyboard (FR31–33) | verified |
 
 ## Known gaps
 
-- CL-T-30: The newer web screens are tested with recorded responses, not against a live server.
+None recorded in the RTM.
 
 Non-goals and decisions are recorded in `decisions.md`.
