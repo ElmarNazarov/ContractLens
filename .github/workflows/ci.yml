@@ -67,7 +67,8 @@ jobs:
       # A real S3 server, so that the S3 store tests run instead of skipping (SD-08).
       - run: bash .github/scripts/start-s3.sh >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked --release -- --nocapture 2>&1 | tee cargo-test.log
-      - run: cargo test -p contractlens-server --locked --release --test api postgres_backend_lifecycle -- --nocapture 2>&1 | tee cargo-pg.log
+      # The API and webhook suites again on PostgreSQL, one fresh schema per test (CL-T-32, CL-FR-36).
+      - run: CONTRACTLENS_TEST_BACKEND=postgres cargo test -p contractlens-server --locked --release --test api --test hooks_lists -- --nocapture 2>&1 | tee cargo-pg.log
       - run: python3 .github/scripts/no_skips.py --log cargo-test.log --log cargo-pg.log
       - run: cargo run --locked --release -p contractlens-cli --bin contractlens-bench -- bench/cases --baseline --out bench/results
       - run: PATH=/opt/venv/bin:$PATH bash scripts/e2e.sh 2>&1 | tee e2e.log

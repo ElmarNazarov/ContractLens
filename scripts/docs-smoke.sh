@@ -7,7 +7,8 @@
 #                                         matches DIR/contractlens --help
 #   scripts/docs-smoke.sh --links-only    only the offline link check (no binaries needed)
 #   scripts/docs-smoke.sh --compose       Compose team stack from this checkout: init secrets, up,
-#                                         health, one verification job through the API, down -v
+#                                         health, one verification job through the API, a job whose worker is
+#                                         killed and that another worker finishes, down -v
 #
 # Needs python3 and bash; --compose needs Docker with the compose plugin and refuses to touch an
 # existing deploy/compose/.env.
@@ -44,5 +45,7 @@ case "$mode" in
     [ -n "$token" ] || { echo "docs-smoke: init.sh printed no token" >&2; exit 1; }
     dc up -d --build --wait --wait-timeout 600
     "$PY" scripts/ops/compose_smoke.py --url http://127.0.0.1:8080 --token "$token" || { dc logs --tail 80; exit 1; }
+    "$PY" scripts/ops/worker_crash.py --url http://127.0.0.1:8080 --token "$token" -- \
+      docker compose -p contractlens-smoke -f "$compose_dir/docker-compose.yml" || { dc logs --tail 80; exit 1; }
     echo "COMPOSE SMOKE PASSED" ;;
 esac
