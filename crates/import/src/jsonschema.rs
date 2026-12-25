@@ -7,9 +7,11 @@
 //! only in OpenAPI 3.0 documents, on a schema that declares `type` and is not a `$ref`),
 //! local `$ref` to `$defs`/`definitions`/`components/schemas`, single-branch `allOf`,
 //! `deprecated`, and `oneOf`/`anyOf` of object schemas told apart by one required string
-//! property (a tagged union). A `pattern` is kept when it is in the certified regex subset, with
-//! its JSON Schema search semantics. Everything else is retained as an opaque type or constraint with its JSON
-//! pointer. Fields and diagnostics carry the source line of their pointer.
+//! property (a tagged union). Array items that accept `null` are nullable items; items whose
+//! keywords contradict each other about `null` are retained. A `pattern` is kept when it is in the
+//! certified regex subset, with its JSON Schema search semantics; one that is a single anchored,
+//! repeated character class becomes a charset with length bounds. Everything else is retained as
+//! an opaque type or constraint with its JSON pointer. Fields and diagnostics carry the source line of their pointer.
 //!
 //! OpenAPI payloads: request bodies and responses (also through local `components/requestBodies`,
 //! `components/responses` and `components/pathItems` references) whose media type is
@@ -116,6 +118,35 @@ fn local_def(r: &str) -> Option<(String, String)> {
         .find_map(|pre| r.strip_prefix(pre))
         .filter(|n| !n.contains('/'))
         .map(|n| (r[1..].to_string(), n.replace("~1", "/").replace("~0", "~")))
+}
+
+/// The string type of a pattern and length bounds. A pattern that is one repeated character class
+/// is a charset with length bounds, which the proofs can use; it is kept as a pattern when its
+/// bounds and the declared ones exclude each other.
+fn string_type(pattern: Option<String>, min_len: u32, max_len: Option<u32>) -> Ty {
+    if let Some((class, lo, hi)) = pattern
+        .as_deref()
+        .and_then(contractlens_core::regex_subset::repeated_class)
+    {
+        let lo = lo.max(min_len);
+        let hi = hi.into_iter().chain(max_len).min();
+        if hi.is_none_or(|h| lo <= h) {
+            return Ty::String {
+                min_len: lo,
+                max_len: hi,
+                pattern: None,
+                format: None,
+                charset: Some(class),
+            };
+        }
+    }
+    Ty::String {
+        min_len,
+        max_len,
+        pattern,
+        format: None,
+        charset: None,
+    }
 }
 
 fn esc(k: &str) -> String {
@@ -672,6 +703,70 @@ impl Ctx<'_> {
         }
     }
 
+    /// Whether the schema accepts `null`, when its own keywords (or those of the local definition
+    /// it refers to) settle it. `None` when nothing in it is about null, or when that depends on
+    /// a keyword or reference not looked into. `budget` bounds the schemas visited.
+    fn admits_null(&self, v: &Value, budget: &mut usize) -> Option<bool> {
+        *budget = budget.checked_sub(1)?;
+        let obj = v.as_object()?;
+        let decides = |k: &str| {
+            matches!(
+                k,
+                "type" | "enum" | "const" | "allOf" | "oneOf" | "anyOf" | "not" | "if"
+            )
+        };
+        if let Some(r) = obj.get("$ref") {
+            if !self.remote_stack.is_empty() || obj.keys().any(|k| decides(k)) {
+                return None;
+            }
+            let (ptr, _) = local_def(r.as_str()?)?;
+            return self.admits_null(self.doc.pointer(&ptr)?, budget);
+        }
+        if obj.contains_key("not") || obj.contains_key("if") {
+            return None;
+        }
+        let mut all: Vec<Option<bool>> = vec![];
+        if let Some(t) = obj.get("type") {
+            let named = t == "null" || t.as_array().is_some_and(|a| a.iter().any(|x| x == "null"));
+            let keyword =
+                self.dialect() == Dialect::Oas30 && obj.get("nullable") == Some(&Value::Bool(true));
+            all.push(Some(named || keyword));
+        }
+        if let Some(e) = obj.get("enum") {
+            all.push(Some(e.as_array()?.contains(&Value::Null)));
+        }
+        if let Some(c) = obj.get("const") {
+            all.push(Some(c.is_null()));
+        }
+        for comb in ["allOf", "oneOf", "anyOf"] {
+            let Some(branches) = obj.get(comb) else {
+                continue;
+            };
+            let r: Vec<Option<bool>> = branches
+                .as_array()?
+                .iter()
+                .map(|b| self.admits_null(b, budget))
+                .collect();
+            let unknown = r.contains(&None);
+            let accepting = r.iter().filter(|x| **x == Some(true)).count();
+            all.push(match comb {
+                "allOf" if r.contains(&Some(false)) => Some(false),
+                "anyOf" if accepting > 0 => Some(true),
+                "oneOf" if accepting > 1 => Some(false),
+                _ if unknown => None,
+                "allOf" => Some(true),
+                _ => Some(accepting == 1),
+            });
+        }
+        if all.contains(&Some(false)) {
+            Some(false)
+        } else if all.is_empty() || all.contains(&None) {
+            None
+        } else {
+            Some(true)
+        }
+    }
+
     /// Convert a schema node into (type, nullable).
     fn conv(&mut self, v: &Value, ptr: &str, depth: usize) -> (Ty, bool) {
         if depth > self.opts.limits.max_depth {
@@ -1117,14 +1212,10 @@ impl Ctx<'_> {
                                         "string format is not validated",
                                     );
                                 }
-                                let pat = self.pattern(obj, ptr);
-                                Ty::String {
-                                    min_len: self.min_facet(obj, "minLength", ptr),
-                                    max_len: self.max_facet(obj, "maxLength", ptr),
-                                    pattern: pat,
-                                    format: None,
-                                    charset: None,
-                                }
+                                let pattern = self.pattern(obj, ptr);
+                                let min_len = self.min_facet(obj, "minLength", ptr);
+                                let max_len = self.max_facet(obj, "maxLength", ptr);
+                                string_type(pattern, min_len, max_len)
                             }
                         }
                     }
@@ -1134,7 +1225,11 @@ impl Ctx<'_> {
                     let item = match obj.get("items") {
                         Some(it) => {
                             let (t, n) = self.conv(it, &format!("{ptr}/items"), depth + 1);
-                            if n {
+                            if !matches!(t, Ty::Opaque { .. })
+                                && self.admits_null(it, &mut 1000) == Some(true)
+                            {
+                                Ty::Nullable { of: Box::new(t) }
+                            } else if n {
                                 self.unsupported(
                                     ptr,
                                     "items",

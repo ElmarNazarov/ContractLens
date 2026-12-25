@@ -7,7 +7,8 @@
 //! is named `name_type` (with a `SCHEMA_NAME_COLLISION` warning). Tables whose columns come
 //! from elsewhere (`INHERITS`, `LIKE`, `PARTITION OF`, `AS SELECT`) are opaque. PostgreSQL arrays
 //! are opaque (their elements may be null and dimensions are not enforced). `DEFAULT` does not
-//! restrict values: it is noted, not retained as a constraint.
+//! restrict values: it is noted, not retained as a constraint. The precision of a timestamp with
+//! time zone limits its fraction digits.
 use crate::ImportOptions;
 use contractlens_core::decimal::parse_decimal;
 use contractlens_core::diag::{Diagnostic, Span};
@@ -224,6 +225,23 @@ fn strs(inner: &[(T, usize)]) -> Vec<String> {
         .collect()
 }
 
+/// Fraction-of-second digits declared by `timestamptz(p)` or `timestamp(p) with time zone`:
+/// PostgreSQL stores 0 to 6 and lowers a larger `p` with a warning. `None` for anything else.
+fn ts_precision(args: &[(T, usize)]) -> Option<u32> {
+    match args {
+        [(T::Num(n), _)] => n.parse().ok().filter(|p| *p <= 6),
+        _ => None,
+    }
+}
+
+/// A timestamp with time zone and the profile its precision declares.
+fn timestamp(args: &Option<Vec<(T, usize)>>) -> Ty {
+    Ty::Timestamp {
+        precision: args.as_deref().and_then(ts_precision),
+        offset: Default::default(),
+    }
+}
+
 /// Parse a column type starting at token index i; returns (type, next index).
 fn col_type(toks: &[(T, usize)], i: usize, enum_types: &EnumTypes) -> (Ty, usize) {
     let Some((schema, name, mut i)) = qualified(toks, i) else {
@@ -339,11 +357,11 @@ fn col_type(toks: &[(T, usize)], i: usize, enum_types: &EnumTypes) -> (Ty, usize
         }
         "boolean" | "bool" => Ty::Bool,
         "date" => Ty::Date,
-        "timestamptz" => Ty::timestamp(),
+        "timestamptz" => timestamp(&args),
         "timestamp" | "datetime" => {
             if follows(i, &["with", "time", "zone"]) {
                 i += 3;
-                Ty::timestamp()
+                timestamp(&args)
             } else {
                 if follows(i, &["without", "time", "zone"]) {
                     i += 3;
@@ -942,6 +960,16 @@ pub fn import(
                     reason: reason.into(),
                 })
             };
+            if f.ty == Ty::timestamp()
+                && let Some((g, _)) = qualified(&item, 1).and_then(|(_, _, i)| group(&item, i))
+            {
+                retain(
+                    &mut s,
+                    "PRECISION",
+                    tokens_text(&g),
+                    "timestamp precision outside 0 to 6 is not modeled",
+                );
+            }
             while j < item.len() {
                 let t = &item[j].0;
                 if kw(t, "not") && item.get(j + 1).is_some_and(|t| kw(&t.0, "null")) {

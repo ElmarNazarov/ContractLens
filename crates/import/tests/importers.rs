@@ -154,7 +154,9 @@ fn graphql_lists_nullability_and_recursion() {
     assert!(matches!(field(&t, "id").ty, Ty::Identifier { .. }) && !field(&t, "id").nullable);
     assert!(matches!(field(&t, "status").ty, Ty::Enum { .. }));
     assert!(matches!(field(&t, "serials").ty, Ty::Vector { .. }) && !field(&t, "serials").nullable);
-    assert!(matches!(field(&t, "tags").ty, Ty::Opaque { .. }));
+    assert!(
+        matches!(&field(&t, "tags").ty, Ty::Vector { item, .. } if matches!(**item, Ty::Nullable { .. }))
+    );
     assert!(
         matches!(&field(&t, "parent").ty, Ty::Opaque { reason } if reason.contains("recursive"))
     );

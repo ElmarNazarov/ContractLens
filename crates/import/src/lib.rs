@@ -314,6 +314,116 @@ pub fn finish(mut s: SchemaIr) -> SchemaIr {
     s
 }
 
+/// The strongly connected component of every entity in the reference graph: two entities have
+/// the same one exactly when each reaches the other.
+fn components(s: &SchemaIr) -> BTreeMap<String, usize> {
+    let names: Vec<&String> = s.entities.keys().collect();
+    let index: BTreeMap<&String, usize> = names.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+    let mut next = vec![vec![]; names.len()];
+    let mut prev = vec![vec![]; names.len()];
+    for (i, t) in s.entities.values().enumerate() {
+        let mut r = vec![];
+        drift::refs(t, &mut r);
+        r.sort();
+        r.dedup();
+        for j in r.iter().filter_map(|n| index.get(n).copied()) {
+            next[i].push(j);
+            prev[j].push(i);
+        }
+    }
+    // Kosaraju: finishing order of the graph, then the reversed graph in reverse order.
+    let mut order = vec![];
+    let mut seen = vec![false; names.len()];
+    for root in 0..names.len() {
+        if std::mem::replace(&mut seen[root], true) {
+            continue;
+        }
+        let mut stack = vec![(root, 0usize)];
+        while let Some((i, k)) = stack.last_mut() {
+            match next[*i].get(*k) {
+                Some(&j) => {
+                    *k += 1;
+                    if !std::mem::replace(&mut seen[j], true) {
+                        stack.push((j, 0));
+                    }
+                }
+                None => {
+                    order.push(*i);
+                    stack.pop();
+                }
+            }
+        }
+    }
+    let mut comp = vec![usize::MAX; names.len()];
+    for (c, root) in order.into_iter().rev().enumerate() {
+        let mut stack = vec![root];
+        while let Some(i) = stack.pop() {
+            if comp[i] == usize::MAX {
+                comp[i] = c;
+                stack.extend(&prev[i]);
+            }
+        }
+    }
+    names.into_iter().cloned().zip(comp).collect()
+}
+
+/// Turn every list with nullable items whose item is a reference that cannot be read (recursive,
+/// unresolved or an opaque entity) into one opaque field, and return the (entity, field) pairs
+/// changed. The runtime skips an opaque field, but refuses every item of a list of opaque items.
+pub(crate) fn keep_unreadable_lists_opaque(
+    s: &mut SchemaIr,
+    reason: &str,
+) -> Vec<(String, String)> {
+    fn leaf(t: &Ty) -> &Ty {
+        match t {
+            Ty::Vector { item, .. } => leaf(item),
+            Ty::Nullable { of } => leaf(of),
+            t => t,
+        }
+    }
+    fn go(t: &mut Ty, unreadable: &dyn Fn(&Ty) -> bool, reason: &str) -> bool {
+        match t {
+            Ty::Vector { item, .. } => match &mut **item {
+                Ty::Nullable { of } if unreadable(leaf(of)) => {
+                    *t = Ty::Opaque {
+                        reason: reason.into(),
+                    };
+                    true
+                }
+                Ty::Nullable { of } => go(of, unreadable, reason),
+                item => go(item, unreadable, reason),
+            },
+            _ => false,
+        }
+    }
+    let comp = components(s);
+    let opaque: Vec<String> = s
+        .entities
+        .iter()
+        .filter(|(_, t)| matches!(t, Ty::Opaque { .. }))
+        .map(|(n, _)| n.clone())
+        .collect();
+    let mut changed = vec![];
+    for (n, t) in s.entities.iter_mut() {
+        let Ty::Record { fields, .. } = t else {
+            continue;
+        };
+        let unreadable = |t: &Ty| match t {
+            Ty::Ref { name } => match comp.get(name) {
+                Some(c) => comp[n] == *c || opaque.binary_search(name).is_ok(),
+                None => true,
+            },
+            _ => false,
+        };
+        for f in fields {
+            if go(&mut f.ty, &unreadable, reason) {
+                changed.push((n.clone(), f.name.clone()));
+            }
+        }
+    }
+    changed
+}
+
 /// A deterministic entity name derived from `base` that is not in `taken`: `base` itself when
 /// free, else `base_2`, `base_3`, ...
 pub(crate) fn fresh_name(base: &str, taken: &dyn Fn(&str) -> bool) -> String {

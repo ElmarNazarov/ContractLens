@@ -1,10 +1,12 @@
 //! OData v3/v4 CSDL `$metadata` subset (CL-FR-06). The document is supplied by the caller
 //! (never fetched). DTDs/entities are rejected. Entity, complex and enum types are modeled;
-//! navigation properties, unknown EDM types, v4 collections with nullable items, value
-//! restricting facets that are not modeled (`Unicode="false"`, `FixedLength="true"`, temporal
-//! `Precision`) and every annotation term other than documentation-only Core terms are retained
-//! as unsupported. `Core.Revisions` marks deprecated properties and enum members. Term aliases
-//! declared by `edmx:Include` or `Schema` are resolved to their vocabulary namespace.
+//! navigation properties, unknown EDM types, value restricting facets that are not modeled
+//! (`Unicode="false"`, `FixedLength="true"`, a `DateTimeOffset` `Precision` above 9) and every
+//! annotation term other than documentation-only Core terms are retained as unsupported. A v4
+//! collection has nullable items when it declares `Nullable="true"`; without the attribute, or
+//! when the item type is opaque or recursive, it is retained as unsupported. `Core.Revisions`
+//! marks deprecated properties and enum members. Term aliases declared by `edmx:Include` or
+//! `Schema` are resolved to their vocabulary namespace.
 //!
 //! Types are identified by namespace: a type keeps its short name as entity name when no other
 //! namespace declares the same name, otherwise it is named `Namespace_Name` (dots replaced by
@@ -84,6 +86,21 @@ impl Types {
             self.entity_names
                 .get(&resolve_alias(qualified, &self.aliases))
         })
+    }
+}
+
+/// Most fraction-of-second digits of a timestamp profile (OData allows up to 12).
+const MAX_TS_DIGITS: u32 = 9;
+
+/// Reason of a collection whose items may be null but are not modeled as such.
+const NULLABLE_ITEMS: &str = "collection with nullable items";
+
+fn nullable_items(path: String) -> OpaqueConstraint {
+    OpaqueConstraint {
+        path,
+        keyword: "Nullable".into(),
+        value: serde_json::Value::Bool(true),
+        reason: "nullable collection items are not modeled".into(),
     }
 }
 
@@ -176,7 +193,10 @@ fn scalar_type(t: &str, a: &BTreeMap<String, String>, types: &Types) -> Ty {
         "Edm.Double" | "Edm.Single" => Ty::Opaque {
             reason: format!("{t} is binary floating point"),
         },
-        "Edm.DateTimeOffset" => Ty::timestamp(),
+        "Edm.DateTimeOffset" => Ty::Timestamp {
+            precision: num("Precision").filter(|p| *p <= MAX_TS_DIGITS),
+            offset: Default::default(),
+        },
         "Edm.Date" => Ty::Date,
         "Edm.DateTime" => Ty::Opaque {
             reason: "Edm.DateTime (v3) has no offset; culture/time zone unknown".into(),
@@ -210,10 +230,13 @@ fn unmodeled_facets(item: &str, a: &BTreeMap<String, String>) -> Vec<(&'static s
             out.push(("FixedLength", "fixed-length strings are not modeled"));
         }
     }
-    if item == "Edm.DateTimeOffset" && a.contains_key("Precision") {
+    if item == "Edm.DateTimeOffset"
+        && a.get("Precision")
+            .is_some_and(|p| p.parse::<u32>().map_or(true, |p| p > MAX_TS_DIGITS))
+    {
         out.push((
             "Precision",
-            "fractional-second precision of temporal values is not modeled",
+            "fractional-second precision above 9 digits is not modeled",
         ));
     }
     out
@@ -473,17 +496,32 @@ pub fn import(
                     let required = !nullable;
                     if v4 && tstr.starts_with("Collection(") {
                         // v4: Nullable applies to the items; a collection itself is never null.
-                        if nullable {
-                            s.unsupported.push(OpaqueConstraint {
-                                path: format!("{tn}/{pname}"),
-                                keyword: "Nullable".into(),
-                                value: serde_json::Value::Bool(true),
-                                reason: "nullable collection items are not modeled".into(),
-                            });
-                            ty = Ty::Opaque {
-                                reason: "collection with nullable items".into(),
-                            };
-                        }
+                        // Without the attribute a client cannot assume a default for the items.
+                        let declared = a.get("Nullable").is_some_and(|v| v == "true");
+                        ty = match ty {
+                            Ty::Vector {
+                                item,
+                                min_len,
+                                max_len,
+                                unique,
+                            } if declared
+                                && !matches!(*item, Ty::Opaque { .. } | Ty::Vector { .. }) =>
+                            {
+                                Ty::Vector {
+                                    item: Box::new(Ty::Nullable { of: item }),
+                                    min_len,
+                                    max_len,
+                                    unique,
+                                }
+                            }
+                            _ if nullable => {
+                                s.unsupported.push(nullable_items(format!("{tn}/{pname}")));
+                                Ty::Opaque {
+                                    reason: NULLABLE_ITEMS.into(),
+                                }
+                            }
+                            t => t,
+                        };
                         nullable = false;
                     }
                     if !empty {
@@ -619,6 +657,10 @@ pub fn import(
             "",
             "no EntityType/ComplexType/EnumType found",
         )]);
+    }
+    for (entity, field) in crate::keep_unreadable_lists_opaque(&mut s, NULLABLE_ITEMS) {
+        s.unsupported
+            .push(nullable_items(format!("{entity}/{field}")));
     }
     Ok(s)
 }

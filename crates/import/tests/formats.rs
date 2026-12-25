@@ -692,7 +692,7 @@ fn odata_value_restricting_facets_are_retained_and_vendor_attributes_ignored() {
         r#"<Schema Namespace="N" xmlns="http://docs.oasis-open.org/odata/ns/edm">
   <ComplexType Name="C">
     <Property Name="a" Type="Edm.String" Unicode="false"/>
-    <Property Name="t" Type="Edm.DateTimeOffset" Precision="3"/>
+    <Property Name="t" Type="Edm.DateTimeOffset" Precision="12"/>
     <Property Name="f" Type="Edm.String" MaxLength="4" FixedLength="true"/>
     <Property Name="v" Type="Edm.String" sap:Nullable="false" sap:MaxLength="2"/>
   </ComplexType>
