@@ -61,7 +61,7 @@ test("contract editor: personal data and unfinished complements are called out",
 
 test("a weakening refused on the mapping screen leads to its review", async ({ page }, info) => {
   const lang = langOf(info);
-  await mockGov(page, { answer: { "/v1/mappings/map_g/approve": { status: 403, body: { code: "APPROVAL_REQUIRED", detail: "this revision weakens the contract", errors: PENDING.weakenings } } } });
+  await mockGov(page, { answer: { "/v1/mappings/map_g/approve": { status: 409, body: { code: "APPROVAL_REQUIRED", detail: "this revision weakens the contract", errors: PENDING.weakenings } } } });
   await page.goto("/mappings/map_g");
   await page.getByRole("button", { name: msg(lang, "mapping.approve") }).first().click();
   const alert = page.getByRole("alert").filter({ hasText: msg(lang, "approvals.weakensRefused") });
