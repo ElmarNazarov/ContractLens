@@ -23,7 +23,7 @@
 | CL-T-01 | acceptance test | validates CL-FR-01 | `crates/server/tests/api.rs` |
 | CL-T-09 | acceptance test | validates CL-FR-10, CL-FR-18 | `crates/server/tests/api.rs` |
 | CL-T-33 | acceptance test | validates CL-FR-37, CL-FR-38 | `crates/server/tests/api.rs` |
-| SD-04 | process gate | — | `scripts/gen-openapi.py`; `schemas/openapi.json`; `crates/server/tests/openapi.rs` |
+| SD-04 | process gate | — | `scripts/gen-openapi.py`; `schemas/openapi.json`; `crates/server/tests/openapi.rs`; `scripts/spec/test_contract_compat.py` |
 
 ## Contracts
 

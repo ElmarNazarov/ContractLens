@@ -27,6 +27,5 @@ CL-FR-01, CL-FR-10, CL-FR-37, CL-NFR-15, CL-NFR-16, CL-NFR-17, CL-T-01, CL-T-09,
 - CL-NFR-15 (implemented): Latency under 50 concurrent clients not load-tested.
 - CL-NFR-16 (verified): CI kills the worker container of a Compose stack during a job; the job finishes on the second attempt after its lease (120 s) lapses (`scripts/ops/worker_crash.py`).
 - CL-T-33 (verified): Worker recovery as for CL-NFR-16; retention expiry in `crates/server/tests/retention.rs`.
-- SD-04 (implemented): The previous release's contracts are not compared automatically for breaking changes: v1 stays additive by review of the schemas/ diff.
 
 Gaps are tracked as tasks, never deleted from the spec (spec §16.3 Converge).

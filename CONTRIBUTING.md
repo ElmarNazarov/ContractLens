@@ -14,6 +14,12 @@ ContractLens follows spec-driven development. The short version:
    `python scripts/spec/check.py` (maintainers, after a Master spec change: rerun the evidence, then
    `python scripts/spec/check.py --stamp`). Changes of the API, the document formats or the MCP tools
    regenerate `schemas/` (`just contracts`) in the same change; review that diff (SD-04).
+
+   `just contract-compat` lists every breaking change of those contracts since the latest release or,
+   before the first one, since `main`; CI fails on them. Keep v1 additive. An intended break goes into
+   [`specs/contract-breaks.json`](specs/contract-breaks.json) with the exact finding and a reason, and is
+   reviewed like code. Remove the entry when the check reports it as unused, which is as soon as the base
+   contains the change.
 5. **Open a pull request** with the template filled in. CI must pass; a maintainer reviews the
    semantics. Agents and CI never stand in for that review (SD-08).
 
@@ -29,6 +35,7 @@ just py-test        # MCP, AI worker, Python SDK
 just web            # web UI tests and build
 just bench          # ContractLensBench, must report zero false PROVED
 just spec-check     # requirement traceability gate
+just contract-compat  # breaking changes of the published contracts
 just docs-smoke     # documentation links and anchors, offline
 just docs-smoke-full  # documented commands and the CLI reference, against the release build
 ```

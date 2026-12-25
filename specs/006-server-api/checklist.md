@@ -27,7 +27,7 @@ tracks them. Ticking an item is not acceptance (CONTRIBUTING.md).
 - [ ] CL-NFR-15 is implemented: Latency under 50 concurrent clients not load-tested.
 - [x] CL-NFR-16: CI kills the worker container of a Compose stack during a job; the job finishes on the second attempt after its lease (120 s) lapses (`scripts/ops/worker_crash.py`).
 - [x] CL-T-33: worker recovery (`scripts/ops/worker_crash.py`) and retention expiry (`crates/server/tests/retention.rs`) are tested automatically.
-- [ ] SD-04 is implemented: The previous release's contracts are not compared automatically for breaking changes: v1 stays additive by review of the schemas/ diff.
+- [x] SD-04: the published contracts are compared with the previous release or `main`, and unlisted breaking changes fail CI.
 
 ## Measurability
 

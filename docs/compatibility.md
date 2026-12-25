@@ -54,6 +54,8 @@ maintainer accepts its evidence (spec §16.3, CL-T-34).
 | CLI | exit codes 0/2/3/4/5 and 128+n | [`docs/reference/cli.md`](reference/cli.md) |
 
 The contracts are generated from the code and checked by the tests; `just contracts` regenerates them.
+CI compares them with the latest release (before the first one, with `main`) and fails on a breaking change
+that is not listed with a reason in [`specs/contract-breaks.json`](../specs/contract-breaks.json).
 An editor can validate a mapping while you type, for example with the YAML language server:
 `# yaml-language-server: $schema=<path or URL of mapping.v1.json>`.
 

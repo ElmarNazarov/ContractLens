@@ -28,12 +28,11 @@ Governance surface (all project-scoped; non-members get 404, missing permission 
 | CL-T-01 | project isolation and revoke schema/obligation/download access (FR01) | verified |
 | CL-T-09 | immutable mapping revision and loss policy approval; changing mode stale (FR10/18) | verified |
 | CL-T-33 | PII/complement deny, cross-project access, solver cancellation/worker restore/quotas, retention (FR37/38) | verified |
-| SD-04 | изменения public contracts соответствуют schemas; compatibility and regeneration tests. | implemented |
+| SD-04 | изменения public contracts соответствуют schemas; compatibility and regeneration tests. | verified |
 
 ## Known gaps
 
 - CL-FR-37: Expired or deleted data stays in backups until they rotate out; the time until it is gone everywhere depends on the operator's backup rotation.
 - CL-NFR-15: p95 17.6 ms over 85,793 requests with 50 clients and 20 running jobs, no errors, fair queue. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results.
-- SD-04: The previous release's contracts are not compared automatically for breaking changes: v1 stays additive by review of the schemas/ diff.
 
 Non-goals and decisions are recorded in `decisions.md`.
