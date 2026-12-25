@@ -3,7 +3,7 @@
 // Every change is shown before it is sent and is bound to the version it was made from.
 import { useState } from "react";
 import { isOwner, can, membersOf, allows, policyChanges, type Caller, type Role } from "@/lib/access";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { keys } from "@/lib/queries";
 import { govKeys, useGovAction, usePolicyVersions } from "@/lib/queries.gov";
@@ -29,7 +29,9 @@ export function PolicyValue({ field, v }: { field: string; v: any }) {
   return <>{String(v ?? "—")}</>;
 }
 
-export function PolicyForm({ policy, project, caller }: { policy: Json; project: Json; caller: Caller }) {
+/** `onConflict` gets the refusal of a change made from an outdated version, and null once a
+ *  change is saved: the current policy replaces this form, so the page has to show it. */
+export function PolicyForm({ policy, project, caller, onConflict }: { policy: Json; project: Json; caller: Caller; onConflict: (e: ApiError | null) => void }) {
   const { t } = useI18n();
   const base = editable(policy);
   const [draft, setDraft] = useState<Json>(base);
@@ -42,13 +44,24 @@ export function PolicyForm({ policy, project, caller }: { policy: Json; project:
     () => api("PUT", `/v1/projects/${project.id}/policy`, { baseVersion: policy.version, ...Object.fromEntries(changes.map((c) => [c.field, c.field === "retention" ? Object.fromEntries(RETENTION.map((k) => [k, Number(draft.retention[k])])) : c.to])) }),
     () => [govKeys.policy(project.id), govKeys.policyVersions(project.id), keys.project(project.id)],
   );
+  // Awaited rather than given to `mutate`: the per-call callbacks do not run once the new
+  // version has replaced this form.
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await save.mutateAsync(undefined);
+      onConflict(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) onConflict(err);
+    }
+  };
   const manage = can(caller, "manage") !== "no";
   const owner = isOwner(caller) !== "no";
   const reviewers = membersOf(project).filter((m) => allows(m.role as Role, "approve")).map((m) => m.id);
   const named: string[] = draft.domainReviewers;
   const options = [...reviewers, ...base.domainReviewers.filter((x: string) => !reviewers.includes(x))];
   return (
-    <form className="grid-form" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined); }}>
+    <form className="grid-form" onSubmit={submit}>
       {!manage && <p className="marker" role="note">{t("policy.needManager")}</p>}
       <fieldset disabled={!manage}>
         <legend>{t("policy.gates")}</legend>
@@ -94,7 +107,7 @@ export function PolicyForm({ policy, project, caller }: { policy: Json; project:
         <button type="submit" disabled={!manage || changes.length === 0 || badDays.length > 0 || (weaker && !agreed) || save.isPending}>{t("policy.save")}</button>
         <button type="button" className="link" disabled={changes.length === 0} onClick={() => set(base)}>{t("policy.discard")}</button>
       </div>
-      <ErrorBox error={save.error} />
+      <ErrorBox error={save.error instanceof ApiError && save.error.status === 409 ? null : save.error} />
     </form>
   );
 }

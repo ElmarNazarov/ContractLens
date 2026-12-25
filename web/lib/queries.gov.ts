@@ -1,6 +1,7 @@
 "use client";
 // Server state of the governance screens: policy, approval requests, annotation sets,
 // members, service principals, quota and audit (CL-FR-01, CL-FR-08, CL-FR-10, CL-FR-37).
+import { useSyncExternalStore } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { callerOf, type Caller } from "./access";
 import { api, ApiError, token } from "./api";
@@ -71,11 +72,15 @@ export const useRevisionOwner = (pid: string | undefined, rid: string | undefine
   });
 
 // The caller's id as the server wrote it on a document created here. Kept in memory for the
-// current token only.
+// current token only. Screens that are open when it is learned are drawn again with it.
 let learned: { token: string | null; id: string } | null = null;
+const watchers = new Set<() => void>();
+const watch = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f); }; };
 export function learnCaller(doc: Json | null | undefined): void {
   const id = doc?.requestedBy ?? doc?.createdBy;
-  if (typeof id === "string") learned = { token: token(), id };
+  if (typeof id !== "string") return;
+  learned = { token: token(), id };
+  watchers.forEach((f) => f());
 }
 const knownId = () => (learned && learned.token === token() ? learned.id : null);
 
@@ -83,7 +88,8 @@ const knownId = () => (learned && learned.token === token() ? learned.id : null)
 export function useCaller(pid: string | undefined): Caller {
   const project = useProject(pid ?? "", !!pid);
   const sps = useServicePrincipals(pid);
-  return callerOf(project.data, sps.data === undefined ? null : sps.data !== null, knownId());
+  const id = useSyncExternalStore(watch, knownId, () => null);
+  return callerOf(project.data, sps.data === undefined ? null : sps.data !== null, id);
 }
 
 /** A governance mutation: invalidates `invalidate` (and the audit trail of the project) and

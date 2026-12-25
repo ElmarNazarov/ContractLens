@@ -246,9 +246,8 @@ CL-FR-32:
   feature: specs/010-web-ui
   stage: 18
   tests: [CL-T-30]
-  status: implemented
-  evidence: [web/tests/unit/components.test.tsx, web/tests/unit/verdict.test.ts, web/tests/unit/witness.test.ts, web/tests/e2e/screens.spec.ts, web/tests/e2e/walkthrough.spec.ts, web/tests/e2e/gov.screens.spec.ts, web/tests/e2e/flow.screens.spec.ts]
-  gap: "The keyboard walkthrough runs against a real server; the governance, drift, composition and field graph screens are tested with recorded responses only."
+  status: verified
+  evidence: [web/tests/unit/components.test.tsx, web/tests/unit/verdict.test.ts, web/tests/unit/witness.test.ts, web/tests/e2e/screens.spec.ts, web/tests/e2e/walkthrough.spec.ts, web/tests/e2e/gov.screens.spec.ts, web/tests/e2e/flow.screens.spec.ts, web/tests/e2e/live.spec.ts, web/tests/e2e/team.spec.ts]
   textSha256: 14bd75c2fbf7b692
 CL-FR-33:
   feature: specs/007-mcp
@@ -653,9 +652,8 @@ CL-T-30:
   feature: specs/007-mcp
   stage: 17
   validates: [CL-FR-31, CL-FR-32, CL-FR-33]
-  status: implemented
-  evidence: [integrations/mcp/tests/test_tools.py::test_tools_lifecycle, sdk/python/tests/test_sdk.py::test_sdk_lifecycle, scripts/e2e.sh, scripts/conformance.py, crates/server/tests/openapi.rs]
-  gap: "The newer web screens are tested with recorded responses, not against a live server."
+  status: verified
+  evidence: [integrations/mcp/tests/test_tools.py::test_tools_lifecycle, sdk/python/tests/test_sdk.py::test_sdk_lifecycle, scripts/e2e.sh, scripts/conformance.py, crates/server/tests/openapi.rs, web/tests/e2e/walkthrough.spec.ts, web/tests/e2e/live.spec.ts, web/tests/e2e/team.spec.ts]
   textSha256: 2585a74b103d7634
 CL-T-31:
   feature: specs/013-plugins

@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useState } from "react";
+import type { ApiError } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { usePolicyContext } from "@/lib/queries.gov";
 import { ErrorBox, Loading } from "../../../ui";
@@ -13,6 +15,7 @@ export default function ProjectSettings() {
   const { id } = useParams<{ id: string }>();
   const { t } = useI18n();
   const { caller, project, policy, error } = usePolicyContext(id);
+  const [conflict, setConflict] = useState<ApiError | null>(null);
   const head = (
     <>
       <p><Link href="/">{t("nav.projects")}</Link></p>
@@ -29,7 +32,8 @@ export default function ProjectSettings() {
       <section aria-labelledby="policy-h">
         <h2 id="policy-h" className="first">{t("policy.title")}</h2>
         <p className="muted small">{t("policy.versionN", { n: policy.version })} · <code>{String(policy.hash).slice(0, 23)}…</code>{policy.updatedBy && <> · <code>{policy.updatedBy}</code> · <When ms={policy.updatedAt} /></>}</p>
-        <PolicyForm key={policy.version} policy={policy} project={project} caller={caller} />
+        {conflict && <><ErrorBox error={conflict} /><p className="scope" role="note">{t("policy.reloaded")}</p></>}
+        <PolicyForm key={policy.version} policy={policy} project={project} caller={caller} onConflict={setConflict} />
         <PolicyHistory projectId={id} />
       </section>
       <section className="section" aria-labelledby="members-h"><h2 id="members-h">{t("members.title")}</h2><Members project={project} caller={caller} /></section>
