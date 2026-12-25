@@ -63,10 +63,12 @@ if [ -z "$BUNDLE" ]; then
   python3 - > "$FX" <<'PY'
 import json
 order = {"title":"Order","type":"object","required":["id","status"],"properties":{"id":{"type":"string","maxLength":20},"status":{"type":"string","enum":["new","paid","void"]}}}
-invoice = {"title":"Invoice","type":"object","required":["ref","state"],"properties":{"ref":{"type":"string","maxLength":20},"state":{"type":"string","enum":["open","done"]}}}
+invoice = {"title":"Invoice","type":"object","required":["ref","state"],"properties":{"ref":{"type":"string","maxLength":20},"state":{"type":"string","enum":["open","done","void"]}}}
+# No equivalence and no accepted loss: a contract weakening needs a second domain reviewer even
+# where self-approval is allowed, and the drill may have a single token.
 mapping = ("apiVersion: contractlens.io/v1\nname: order-invoice\nsource: erp#Order\ntarget: acc#Invoice\n"
-  "mode: preserve_selected\npreserve: [id, {path: status, equiv: [[paid, void]]}]\nlossPolicy: {reviewer: finance}\n"
-  "mapping:\n  ref: {op: field, path: id}\n  state: {op: map_enum, value: {op: field, path: status}, cases: {new: open, paid: done, void: done}}\n")
+  "mode: preserve_selected\npreserve: [id, status]\n"
+  "mapping:\n  ref: {op: field, path: id}\n  state: {op: map_enum, value: {op: field, path: status}, cases: {new: open, paid: done, void: void}}\n")
 print(json.dumps({"erp": {"name":"erp","format":"jsonschema","text":json.dumps(order)},
                   "acc": {"name":"acc","format":"jsonschema","text":json.dumps(invoice)},
                   "mapping": {"text": mapping}}))

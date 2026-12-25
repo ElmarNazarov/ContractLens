@@ -24,6 +24,15 @@ printf '{"identities":[{"name":"contractlens","credentials":[{"accessKey":"%s","
 printf '{"accessKeyId":"%s","secretAccessKey":"%s"}\n' "$key" "$secret" > "$work/credentials.json"
 chmod 0644 "$work/s3.json" "$work/credentials.json"
 
+root=$(pwd)
+# The test network has no way out, so dependencies are fetched and the test is compiled before it.
+if [ -z "${CL_S3_TEST_COMMAND:-}" ]; then
+  MSYS_NO_PATHCONV=1 docker run --rm \
+    -v "$root:/src" -v cl-cargo:/usr/local/cargo/registry -v "${CL_TARGET_VOLUME:-cl-target}:/target" \
+    -e CARGO_TARGET_DIR=/target -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" \
+    -w /src contractlens-dev:local cargo test --locked -p contractlens-server --test s3 --no-run
+fi
+
 docker network create --internal "$NET" >/dev/null
 MSYS_NO_PATHCONV=1 docker run -d --name "$NAME" --network "$NET" -v "$host_work/s3.json:/etc/seaweedfs/s3.json:ro" \
   "$IMAGE" server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json >/dev/null
@@ -39,7 +48,6 @@ done
 
 [ "$ready" = 1 ] || { echo "the S3 test server did not become ready" >&2; docker logs --tail 20 "$NAME" >&2; exit 1; }
 
-root=$(pwd)
 MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" \
   -v "$root:/src" -v cl-cargo:/usr/local/cargo/registry -v "${CL_TARGET_VOLUME:-cl-target}:/target" \
   -v "$host_work/credentials.json:/run/secrets/s3.json:ro" \
@@ -47,4 +55,4 @@ MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" \
   -e CONTRACTLENS_TEST_S3_ENDPOINT="http://$NAME:8333" \
   -e CONTRACTLENS_TEST_S3_BUCKET=contractlens-test \
   -e CONTRACTLENS_TEST_S3_CREDENTIALS_FILE=/run/secrets/s3.json \
-  -w /src contractlens-dev:local bash -c "${CL_S3_TEST_COMMAND:-cargo test -p contractlens-server --test s3 -- --nocapture}"
+  -w /src contractlens-dev:local bash -c "${CL_S3_TEST_COMMAND:-cargo test --locked --offline -p contractlens-server --test s3 -- --nocapture}"
