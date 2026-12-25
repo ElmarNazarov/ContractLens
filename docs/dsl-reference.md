@@ -60,12 +60,12 @@ Importers turn schemas into these types.
 | `int` | `42` | signed 64-bit, optional `min`, `max` |
 | `decimal` | `12.34` or `"12.34"` | exact scaled integer with `precision` and `scale`; never a float |
 | `enum` | `"paid"` | a closed set of strings |
-| `string` | `"text"` | optional length bounds, `pattern`, `format` |
+| `string` | `"text"` | optional length bounds, `pattern`, `charset`, `format` |
 | `identifier` | `"007"` | exact string with an optional `namespace`; leading zeros matter |
-| `timestamp` | `"2024-05-01T10:00:00Z"` | RFC 3339 with an offset |
+| `timestamp` | `"2024-05-01T10:00:00Z"` | RFC 3339 with an offset, optional limit on fraction digits |
 | `date` | `"2024-05-01"` | |
 | `record` | `{...}` | open or closed; a closed record rejects undeclared fields |
-| `vector` | `[...]` | ordered, optional length bounds and uniqueness |
+| `vector` | `[...]` | ordered, optional length bounds and uniqueness; items may be nullable |
 | `opaque` | anything | a construct the importer could not model; reading it is an error |
 
 Units, dimensions and currencies are annotations of numeric fields, checked by the type checker; see
@@ -490,6 +490,12 @@ A record is never accepted where a union is expected; build it with `tagged`.
 List items may also be nullable, as the type `{kind: nullable, of: ...}`. Such a list does not fit a
 target whose items are not nullable: handle the nulls with `vmap` and `coalesce`.
 
+Importers produce nullable items from JSON Schema and OpenAPI `items` that accept `null`, GraphQL lists
+such as `[Int]`, and OData v4 collections with `Nullable="true"`. The list, or its items, stay `opaque`
+when the item type is not modelled, when keywords contradict each other about `null`, or when an OData
+collection does not state `Nullable`. PostgreSQL arrays are always `opaque`. A GraphQL or OData list with
+nullable items of a recursive type is `opaque` too.
+
 Reading, matching and building unions is provable.
 
 <!-- feature: join-lookup -->
@@ -545,6 +551,10 @@ A timestamp type may limit its fraction digits (`precision`, 0 to 9) and require
 which accepts `Z` and `+00:00`). A value outside that profile is outside the domain, and a wider profile
 cannot be assigned to a narrower one.
 
+Importers set `precision` from PostgreSQL `timestamptz(p)` and `timestamp(p) with time zone` (0 to 6) and
+from the `Precision` of an OData `Edm.DateTimeOffset` (0 to 9). A larger value is kept as an unmodelled
+constraint. Without a declared precision, any number of digits is accepted.
+
 <!-- feature: regex-subset -->
 
 ### Patterns and character sets
@@ -560,6 +570,7 @@ always match the whole string.
   approximates it.
 
 `charset` on a string type is one character class, for example `[A-Z0-9]`, that every character must
-belong to.
+belong to. A JSON Schema or OpenAPI `pattern` that is one anchored class with an optional quantifier, such
+as `^[A-Z]{3}$`, is imported as a charset with length bounds, so proofs can use the length.
 
 The runtime enforces both. A target field with a pattern or charset keeps `target_validity` UNKNOWN.

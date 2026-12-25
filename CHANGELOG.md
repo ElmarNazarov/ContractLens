@@ -14,6 +14,9 @@ First feature-complete build against the Master spec.
   every other weakening.
 - Adding or comparing amounts whose currencies are in different fields is refused, and so is a decimal bound
   that cannot be read exactly.
+- Drift of a type that is referenced by the members of a GraphQL union is reported for every entity that
+  uses the union, and the typed node budget counts nullable items.
+- A PostgreSQL `timestamptz(p)` precision is no longer ignored at import.
 
 ### Added
 
@@ -24,7 +27,8 @@ First feature-complete build against the Master spec.
 - Mapping DSL with spans and limits, type checker, canonical transform IR, reference interpreter,
   inverse synthesis and lens mode with an approved complement.
 - Schema importers: JSON Schema, OpenAPI 3.0/3.1, GraphQL SDL, PostgreSQL/MySQL DDL, OData CSDL,
-  typed CSV; schema drift with role-aware severity.
+  typed CSV; schema drift with role-aware severity. Nullable list items, timestamp precision and
+  single-class patterns (as charsets with length bounds) are imported where the source states them.
 - Verifier: separate obligations, SMT-LIB encoding for Z3, interpreter-validated and minimized
   counterexamples, empirical fallback, multi-hop composition, deterministic repair suggestions.
 - Declared invariants (`invariants`) and preserved relations (`preserve` with `to` and `relation`)

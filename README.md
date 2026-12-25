@@ -183,7 +183,6 @@ These are known gaps, open to contributions. There are no promised dates.
 
 - [ ] **Performance:** published latency and throughput on the reference hardware
 - [ ] **Proofs:** joins, time zone conversions and string building, which run but stay `UNKNOWN`
-- [ ] **Importers:** nullable list items, character sets and timestamp profiles from source schemas
 - [ ] **Units:** a decision on a dedicated type for values with a unit ([ADR-0005](docs/adr/0005-unit-value.md))
 - [ ] **Web UI:** live-server browser tests for every screen
 - [ ] **First release:** an independent clean install, an external security review and signed binaries
