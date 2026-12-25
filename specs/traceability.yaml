@@ -269,7 +269,7 @@ CL-FR-35:
   stage: 18
   tests: [CL-T-31]
   status: verified
-  evidence: [crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, plugins/avro, plugins/avro/src/lib.rs::arrays_with_nullable_items_stay_opaque, plugins/avro/src/lib.rs::same_short_name_in_two_namespaces_stays_distinct, plugins/avro/src/lib.rs::decimals_beyond_the_canonical_range_are_opaque, crates/compile/tests/plugin_avro.rs::annotations_apply_to_namespaced_avro_entities, crates/compile/src/plugin.rs::plugin_types_are_revalidated, crates/compile/src/plugin.rs::pins_accept_bare_or_prefixed_hex, crates/compile/tests/plugin_adapter.rs::reference_plugins_pass_the_contract_suite, crates/compile/tests/plugin_adapter.rs::limits_cancel_and_budget_are_typed, crates/compile/tests/plugin_adapter.rs::the_suite_fails_bad_plugins, crates/verify/tests/plugin_ops.rs::a_correct_plugin_is_tested_but_never_proved, crates/cli/tests/plugin_adapter.rs::a_plugin_operation_is_unknown_and_blocks_verified_gates, crates/server/tests/plugins.rs::an_installed_plugin_imports_with_provenance_limits_and_audit]
+  evidence: [crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, plugins/avro, plugins/avro/src/lib.rs::arrays_with_nullable_scalar_items_have_nullable_items, plugins/avro/src/lib.rs::same_short_name_in_two_namespaces_stays_distinct, plugins/avro/src/lib.rs::decimals_beyond_the_canonical_range_are_opaque, crates/compile/tests/plugin_avro.rs::annotations_apply_to_namespaced_avro_entities, crates/compile/src/plugin.rs::plugin_types_are_revalidated, crates/compile/src/plugin.rs::pins_accept_bare_or_prefixed_hex, crates/compile/tests/plugin_adapter.rs::reference_plugins_pass_the_contract_suite, crates/compile/tests/plugin_adapter.rs::limits_cancel_and_budget_are_typed, crates/compile/tests/plugin_adapter.rs::the_suite_fails_bad_plugins, crates/verify/tests/plugin_ops.rs::a_correct_plugin_is_tested_but_never_proved, crates/cli/tests/plugin_adapter.rs::a_plugin_operation_is_unknown_and_blocks_verified_gates, crates/server/tests/plugins.rs::an_installed_plugin_imports_with_provenance_limits_and_audit]
   textSha256: 7b9a21aabcc12f4a
 CL-FR-36:
   feature: specs/011-deploy-ci
@@ -664,7 +664,7 @@ CL-T-31:
   stage: 15
   validates: [CL-FR-34, CL-FR-35]
   status: verified
-  evidence: [services/ai-worker/tests/test_worker.py::test_off_by_default, crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, crates/compile/src/plugin.rs::plugin_types_are_revalidated, plugins/avro/src/lib.rs::arrays_with_nullable_items_stay_opaque]
+  evidence: [services/ai-worker/tests/test_worker.py::test_off_by_default, crates/cli/tests/plugin.rs::avro_plugin_is_sandboxed_and_pinned, crates/compile/src/plugin.rs::plugin_types_are_revalidated, plugins/avro/src/lib.rs::arrays_with_nullable_scalar_items_have_nullable_items]
   textSha256: 7ec6e266e9d9521c
 CL-T-32:
   feature: specs/011-deploy-ci
