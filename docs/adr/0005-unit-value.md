@@ -1,6 +1,6 @@
 # ADR-0005: UnitValue is an annotated number, not a separate type
 
-Status: proposed. Acceptance is the maintainer's decision.
+Status: accepted by the maintainer.
 
 Requirements: CL-FR-07, CL-FR-08, CL-FR-14; spec §7.1.
 
@@ -66,8 +66,8 @@ How an operation changes the inferred unit:
   changing the field's type.
 - Adding an annotation changes the schema digest. Results that depended on the old digest become
   stale.
-- The canonical type list differs from the wording of spec §7.1. Accepting this ADR means accepting
-  that difference for CL-FR-07.
+- The canonical type list differs from the wording of spec §7.1. The maintainer accepted that
+  difference for CL-FR-07 with this ADR.
 
 ## What would change this decision
 

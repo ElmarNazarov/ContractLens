@@ -184,7 +184,7 @@ except for this version string; the golden digests were regenerated for that rea
 
 ## D-001-16: UnitValue as an annotated number (CL-FR-07, CL-FR-08, CL-FR-14)
 
-Proposed in [ADR-0005](../../docs/adr/0005-unit-value.md), awaiting maintainer acceptance: a value with
+Accepted in [ADR-0005](../../docs/adr/0005-unit-value.md): a value with
 a unit stays an `Int` or `Decimal`, and its unit, dimension and currency field are annotations checked
 by the type checker. The grammar, operations and limits are documented for users in
 [`docs/dsl-reference.md`](../../docs/dsl-reference.md).

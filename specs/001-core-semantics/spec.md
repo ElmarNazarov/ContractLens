@@ -8,7 +8,7 @@ Missing is distinct from null; decimals are exact scaled integers; the DSL is de
 
 | ID | Requirement | Status |
 |---|---|---|
-| CL-FR-07 | Canonical type system — missing vs null, exact decimals, enum, unit dimensions, IDs, records/bounded arrays and constraints | implemented |
+| CL-FR-07 | Canonical type system — missing vs null, exact decimals, enum, unit dimensions, IDs, records/bounded arrays and constraints | verified |
 | CL-FR-08 | Semantic annotation — field domain/unit/identity/authority/provenance and approved equality relation | verified |
 | CL-FR-11 | DSL parser — grammar, AST, diagnostic path/span, complexity limits, no arbitrary eval | verified |
 | CL-FR-12 | Type checker — source/target compatibility, totality/exhaustiveness, explicit narrowing/conversion, no implicit unsafe casts | verified |
@@ -27,7 +27,6 @@ Missing is distinct from null; decimals are exact scaled integers; the DSL is de
 
 ## Known gaps
 
-- CL-FR-07: UnitValue is a number with a checked unit, dimension and currency annotation, not a distinct type (ADR-0005, proposed, awaits the maintainer's decision).
 - CL-NFR-07: p95 13.7 ms (preserve_selected) and 24.6 ms (bijective) for a 1000-node mapping. Measured on a machine that is not the reference one (7 vCPU, 5 GiB container), so the result is not certified; see bench/perf/results.
 
 Non-goals and decisions are recorded in `decisions.md`.

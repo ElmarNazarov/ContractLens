@@ -18,3 +18,4 @@ handle of the maintainer), notes (scope, conditions, link to the review).
 |---|---|---|---|---|
 | 2026-12-25 | master-spec | 65e3b1f30f2f319a8c11c098e42b4cc78fbc55b0841a5ba5a05a25149934c526 | ElmarNazarov | Current revision |
 | 2026-12-25 | constitution | 3fa37aec681c4548f97423e27631039e1863a33264c45dc39e8a7b939254cc43 | ElmarNazarov | Current revision |
+| 2026-12-26 | ADR-0005 | b39dfbde34cd962bde1cc8dcd50f3aed2a94d2900a9d35d4d5e2dff0bd60a914 | ElmarNazarov | Accepted; SHA-256 of docs/adr/0005-unit-value.md |
