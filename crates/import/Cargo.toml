@@ -10,6 +10,6 @@ workspace = true
 
 [dependencies]
 contractlens-core = { path = "../core" }
-quick-xml = "0.42.0"
+quick-xml = "0.43.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
