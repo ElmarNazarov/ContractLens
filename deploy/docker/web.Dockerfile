@@ -14,7 +14,7 @@ RUN pnpm build \
  && ln -s /tmp/contractlens-routes-manifest.json .next/standalone/.next/routes-manifest.json
 
 # Only the node binary is copied, so npm, corepack and yarn (and their advisories) are not in the image.
-FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
