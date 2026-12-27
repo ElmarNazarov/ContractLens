@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "ContractLens MCP server: typed tools over the ContractLens API (stdio and authenticated Streamable HTTP)"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["mcp==2.4.0", "httpx>=0.28,<0.30"]
+dependencies = ["mcp==2.4.1", "httpx>=0.28,<0.30"]
 
 [project.optional-dependencies]
 test = ["pytest>=9,<10"]
